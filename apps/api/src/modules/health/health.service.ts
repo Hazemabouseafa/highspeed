@@ -1,6 +1,7 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { AppEnv, GpsProviderMode, NodeEnvironment } from '../../config/env';
+import { GpsService, type GpsReadinessTelemetry } from '../gps/gps.service';
 import { PrismaService, type DatabasePingResult } from '../prisma/prisma.service';
 import { RedisService, type RedisPingResult } from '../redis/redis.service';
 
@@ -35,6 +36,7 @@ export interface ReadinessResponse {
       provider: string;
       errorCode?: string;
     };
+    gps: GpsReadinessTelemetry;
   };
 }
 
@@ -46,6 +48,9 @@ export class HealthService {
     @Optional()
     @Inject(ConfigService)
     private readonly configService?: ConfigService<AppEnv>,
+    @Optional()
+    @Inject(GpsService)
+    private readonly gpsService?: GpsService,
   ) {}
 
   getLiveness(): LivenessResponse {
@@ -94,6 +99,28 @@ export class HealthService {
       process.env.ALLOW_MOCK_GPS_IN_PRODUCTION === 'true';
 
     const gpsValid = !(nodeEnv === 'production' && gpsProvider === 'mock' && !allowMockInProd);
+    const gpsTelemetry: GpsReadinessTelemetry = this.gpsService
+      ? await this.gpsService.getReadinessTelemetry().catch(() => ({
+          provider: gpsProvider,
+          configured: false,
+          healthy: false,
+          circuitState: 'CLOSED' as const,
+          lastSuccessfulSyncAt: null,
+          errorCode: gpsValid ? 'GPS_PROVIDER_UNAVAILABLE' : 'GPS_MOCK_FORBIDDEN_IN_PRODUCTION',
+        }))
+      : {
+          provider: gpsProvider,
+          configured: gpsValid && gpsProvider === 'mock',
+          healthy: gpsValid && gpsProvider === 'mock',
+          circuitState: 'CLOSED',
+          lastSuccessfulSyncAt: null,
+          ...(gpsValid
+            ? gpsProvider === 'itrack'
+              ? { errorCode: 'ITRACK_CONTRACT_NOT_FINALIZED' }
+              : {}
+            : { errorCode: 'GPS_MOCK_FORBIDDEN_IN_PRODUCTION' }),
+        };
+
     const ready = dbPing.dbOk && dbPing.postgisOk && redisPing.ok && gpsValid;
 
     return {
@@ -123,6 +150,7 @@ export class HealthService {
             provider: gpsProvider,
             ...(gpsValid ? {} : { errorCode: 'GPS_MOCK_FORBIDDEN_IN_PRODUCTION' }),
           },
+          gps: gpsTelemetry,
         },
       },
     };

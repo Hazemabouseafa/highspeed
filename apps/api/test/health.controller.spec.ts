@@ -139,6 +139,12 @@ describe('HealthModule & HTTP security bootstrap (/api/v1/health, /api/v1/ready)
     expect(res.body.checks.postgis.version).toContain('3.4');
     expect(res.body.checks.redis.status).toBe('up');
     expect(res.body.checks.gpsConfig.status).toBe('ok');
+    expect(res.body.checks.gps).toMatchObject({
+      provider: 'mock',
+      configured: true,
+      healthy: true,
+      circuitState: 'CLOSED',
+    });
   });
 
   it('GET /api/v1/ready returns 503 degraded when PostgreSQL SELECT 1 fails', async () => {
@@ -276,5 +282,11 @@ describe('HealthModule & HTTP security bootstrap (/api/v1/health, /api/v1/ready)
     expect(res.body.status).toBe('degraded');
     expect(res.body.checks.gpsConfig.status).toBe('invalid');
     expect(res.body.checks.gpsConfig.errorCode).toBe('GPS_MOCK_FORBIDDEN_IN_PRODUCTION');
+    expect(res.body.checks.gps).toMatchObject({
+      provider: 'mock',
+      configured: false,
+      healthy: false,
+      errorCode: 'GPS_MOCK_FORBIDDEN_IN_PRODUCTION',
+    });
   });
 });

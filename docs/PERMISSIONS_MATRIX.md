@@ -83,7 +83,7 @@ Legend: `Yes` = granted by default in `DEFAULT_ROLE_PERMISSIONS`; `No` = denied 
 | Method & Path | Auth / Public | `@Roles` | `@RequirePermissions` | Ownership / Extra Security Controls |
 |---|---|---|---|---|
 | `GET /api/v1/health` | `@Public()` | — | — | `@SkipThrottle()`, process liveness |
-| `GET /api/v1/ready` | `@Public()` | — | — | `@SkipThrottle()`, Postgres/PostGIS/Redis/GPS config readiness |
+| `GET /api/v1/ready` | `@Public()` | — | — | `@SkipThrottle()`, Postgres/PostGIS/Redis/GPS config + `checks.gps` adapter health & circuit-state telemetry |
 | `GET /api/v1/settings/public` | `@Public()` | — | — | Whitelisted non-secret company identity & policy defaults only |
 | `GET /api/v1/routes` | `@Public()` | — | — | Active, non-archived fixed routes with ordered stops; excludes internal default driver/vehicle IDs |
 | `GET /api/v1/routes/:id` | `@Public()` | — | — | Active, non-archived fixed route detail with ordered stops; UUID param validated |
@@ -129,11 +129,23 @@ Legend: `Yes` = granted by default in `DEFAULT_ROLE_PERMISSIONS`; `No` = denied 
 | `PATCH /api/v1/admin/trips/:id` | JWT Required | `ADMIN` | `trips:manage` | Row-locked assignment & pricing/capacity adjustment (only in `SCHEDULED`/`ACCEPTING_REQUESTS`, capacity >= `bookedSeatsCount`) |
 | `POST /api/v1/admin/trips/:id/status` | JWT Required | `ADMIN` | `trips:manage` | Row-locked state-machine transition via `assertTripTransition`; `CANCELLED` requires `reason`; `DRIVER_ASSIGNED`/`READY`/`IN_PROGRESS` require driver+vehicle |
 
-### 4.2 Planned Phase 3–4 Domain Endpoints (Locked Authorization Contract)
+### 4.2 Implemented in Phase 3 (Task 3.1 — GPS Telemetry)
+
+| Method & Path | Auth / Public | `@Roles` | `@RequirePermissions` | Ownership / Extra Security Controls |
+|---|---|---|---|---|
+| `GET /api/v1/admin/gps/health` | JWT Required | `ADMIN` | `gps:read` | Sanitized GPS provider health, circuit state, open/recent `GpsProviderOutage` log, and device freshness counts (zero `ITRACK_*` secret exposure) |
+| `GET /api/v1/admin/gps/devices` | JWT Required | `ADMIN` | `gps:read` | Paginated `GPSDevice` listing (`providerKey`, `isActive`, `freshness`, `linked`, `search`), metadata redacted |
+| `POST /api/v1/admin/gps/devices` | JWT Required | `ADMIN` | `gps:manage` | Transactional `GPSDevice` registration + optional `Vehicle` link; rejects `ARCHIVED` vehicle (`409`) and duplicate IMEI/unit/vehicle links (`409`); logs `GPS_DEVICE_CREATED` |
+| `PATCH /api/v1/admin/gps/devices/:id` | JWT Required | `ADMIN` | `gps:manage` | Row-locked update (`label`, `imei`, `isActive`, `vehicleId` bind/unbind); rejects `ARCHIVED` vehicle (`409`) and empty/reason-only payloads (`400`); logs `GPS_DEVICE_UPDATED` |
+| `GET /api/v1/admin/gps/positions/live` | JWT Required | `ADMIN` | `gps:read` | Active non-archived vehicles with latest position, real-time `LocationFreshness` classification (`LIVE`/`STALE`/`OFFLINE`/`UNKNOWN`), speed, heading, and `lastGpsRecordedAt` |
+| `GET /api/v1/admin/gps/vehicles/:vehicleId/history` | JWT Required | `ADMIN` | `gps:read` | Paginated `GPSPosition` history (`from`, `to`, `page`, `limit <= 100`, `includeSpikes`) with UUID & date-range validation |
+| `POST /api/v1/admin/gps/poll-now` | JWT Required | `ADMIN` | `gps:manage` | Executes one `GpsProviderAdapter` poll + `GpsIngestionService` + staleness sweep; blocks `GPS_PROVIDER=mock` in production without override (`403`); records/resolves `GpsProviderOutage` and logs `GPS_POLL_EXECUTED`/`GPS_POLL_FAILED` |
+
+### 4.3 Planned Phase 3–4 Domain Endpoints (Locked Authorization Contract)
 
 | Domain Module | Planned Endpoints | Required Roles | Required Permissions | Ownership Enforcement |
 |---|---|---|---|---|
-| **GPS Telemetry** | `/api/v1/admin/gps/*`, `/api/v1/webhooks/gps/:provider` | `ADMIN` (admin), HMAC/token-verified provider (webhook) | `gps:read`, `gps:manage` | Provider webhooks verify shared secret/signature before ingestion |
+| **GPS Telemetry (Webhooks)** | `/api/v1/webhooks/gps/:provider` | HMAC/token-verified provider | — | Provider webhooks verify shared secret/signature before ingestion (gated on `docs/ITRACK_INTEGRATION_CONTRACT.md` §5) |
 | **Fixed Routes & Trips (Worker & Extensions)** | Phase 3 rolling trip-generator worker job (`TripGeneratorService`) | Background Worker (internal) | — | Reuses `TripGeneratorService.generateTripsForRoute` idempotently (`@@unique([routeId, scheduledDepartureAt])`) |
 | **Flexible Trip Requests** | `/api/v1/trip-requests` (create/own), `/api/v1/driver/trip-requests/*` (open/accept), `/api/v1/admin/trip-requests/*` | `CUSTOMER`, `DRIVER`, `ADMIN` | `trip_requests:create`, `read_own`, `read_open`, `accept`, `manage` | Customer sees only own (`assertCustomerOwns`); driver accept is atomic `WHERE status = 'OPEN'` |
 | **Bookings** | `/api/v1/bookings/*`, `/api/v1/driver/trips/:id/passengers`, `/api/v1/admin/bookings/*` | `CUSTOMER`, `DRIVER`, `ADMIN` | `bookings:create`, `read_own`, `read_assigned`, `manage` | Customer read/cancel verified via `assertCustomerOwns`; driver manifest verified via `assertDriverOwns(user, trip.driverId)` |
@@ -177,6 +189,10 @@ Every authorization failure in `RolesGuard`, `PermissionsGuard`, or `OwnershipSe
 - `TRIP_UPDATED`
 - `TRIP_STATUS_UPDATED`
 - `TRIP_CANCELLED`
+- `GPS_DEVICE_CREATED`
+- `GPS_DEVICE_UPDATED`
+- `GPS_POLL_EXECUTED`
+- `GPS_POLL_FAILED`
 
 ---
 

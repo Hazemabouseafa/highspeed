@@ -33,6 +33,32 @@ export function sanitizeErrorMessage(message: string): string {
   return sanitizeCredentialsInText(message).replace(SQL_SNIPPET_PATTERN, '[REDACTED_SQL]');
 }
 
+/**
+ * Redacts credentials, URLs, SQL snippets, and optional known literal secret strings from text.
+ */
+export function redactSensitiveText(
+  text: string,
+  extraSecrets?: readonly (string | null | undefined)[],
+): string {
+  let sanitized = sanitizeErrorMessage(text);
+  if (extraSecrets && extraSecrets.length > 0) {
+    const distinctSecrets = Array.from(
+      new Set(
+        extraSecrets
+          .filter((secret): secret is string => typeof secret === 'string' && secret.trim().length >= 3)
+          .map((secret) => secret.trim()),
+      ),
+    ).sort((a, b) => b.length - a.length);
+
+    for (const secret of distinctSecrets) {
+      if (sanitized.includes(secret)) {
+        sanitized = sanitized.split(secret).join(REDACTED_VALUE);
+      }
+    }
+  }
+  return sanitized;
+}
+
 function isPlainOrRecordObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null) return false;
   if (Array.isArray(value)) return false;

@@ -7,6 +7,7 @@ import { validateEnv, type AppEnv } from './config/env';
 import { AuditModule } from './modules/audit/audit.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { DriversModule } from './modules/drivers/drivers.module';
+import { GpsModule } from './modules/gps/gps.module';
 import { HealthModule } from './modules/health/health.module';
 import { PrismaModule } from './modules/prisma/prisma.module';
 import { JwtAuthGuard } from './modules/rbac/guards/jwt-auth.guard';
@@ -50,6 +51,7 @@ import { VehiclesModule } from './modules/vehicles/vehicles.module';
     VehiclesModule,
     RoutesModule,
     TripsModule,
+    GpsModule,
     HealthModule,
   ],
   providers: [

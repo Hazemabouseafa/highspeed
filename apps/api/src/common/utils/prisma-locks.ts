@@ -1,6 +1,6 @@
 import type { Prisma } from '@prisma/client';
 
-export type LockableFleetTable = 'vehicles' | 'drivers' | 'routes' | 'trips';
+export type LockableFleetTable = 'vehicles' | 'drivers' | 'routes' | 'trips' | 'gps_devices';
 
 type RawQueryTx = Prisma.TransactionClient & {
   $queryRaw?: (query: TemplateStringsArray, ...values: unknown[]) => Promise<unknown>;
@@ -32,6 +32,9 @@ export async function lockRowForUpdate(
       return;
     case 'trips':
       await rawTx.$queryRaw`SELECT id FROM trips WHERE id = ${id}::uuid FOR UPDATE`;
+      return;
+    case 'gps_devices':
+      await rawTx.$queryRaw`SELECT id FROM gps_devices WHERE id = ${id}::uuid FOR UPDATE`;
       return;
   }
 }
