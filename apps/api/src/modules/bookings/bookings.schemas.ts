@@ -829,11 +829,18 @@ function mapCustomerTripDto(trip: BookingRowForDto['trip']): CustomerBookingTrip
   };
 }
 
-export function toCustomerBookingSummaryDto(row: BookingRowForDto): CustomerBookingSummaryDto {
-  const seatNumbers = (row.seatAllocations ?? [])
-    .filter((s) => s.isActive || row.status === 'CANCELLED' || row.status === 'EXPIRED')
+export function extractBookingSeatNumbers(
+  seatAllocations: ReadonlyArray<{ seatNumber: number; isActive: boolean }> | undefined,
+  status: BookingStatus,
+): number[] {
+  return (seatAllocations ?? [])
+    .filter((s) => s.isActive || status === 'CANCELLED' || status === 'EXPIRED')
     .map((s) => s.seatNumber)
     .sort((a, b) => a - b);
+}
+
+export function toCustomerBookingSummaryDto(row: BookingRowForDto): CustomerBookingSummaryDto {
+  const seatNumbers = extractBookingSeatNumbers(row.seatAllocations, row.status);
 
   return {
     id: row.id,

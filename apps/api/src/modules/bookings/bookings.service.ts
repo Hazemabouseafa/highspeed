@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
@@ -13,7 +14,6 @@ import {
   BookingType as SharedBookingType,
   PaymentMethod as SharedPaymentMethod,
   PaymentStatus as SharedPaymentStatus,
-  TripKind as SharedTripKind,
   type UserRole,
 } from '@smart-fleet/shared/enums';
 import {
@@ -40,6 +40,7 @@ import {
   SAFE_BOOKING_TRIP_FOR_ADMIN_SELECT,
   SAFE_BOOKING_TRIP_FOR_CUSTOMER_SELECT,
   SAFE_BOOKING_VEHICLE_SELECT,
+  extractBookingSeatNumbers,
   toAdminBookingDetailDto,
   toCustomerBookingDetailDto,
   toCustomerBookingSummaryDto,
@@ -59,7 +60,7 @@ import {
   type PaginatedDriverManifestResponse,
 } from './bookings.schemas';
 import { IdempotencyService } from './idempotency.service';
-import { PricingService } from './pricing.service';
+import { PricingService, assertFixedTripBookable } from './pricing.service';
 
 export interface BookingsActorContext {
   userId?: string | null;
@@ -79,13 +80,6 @@ export interface CancelBookingOutcome {
   booking: CustomerBookingDetailDto | AdminBookingDetailDto;
   cancellation: CancellationQuoteDto;
 }
-
-const BOOKABLE_TRIP_STATUSES = new Set<string>([
-  'SCHEDULED',
-  'ACCEPTING_REQUESTS',
-  'DRIVER_ASSIGNED',
-  'READY',
-]);
 
 const DEFAULT_DRIVER_MANIFEST_STATUSES: BookingStatus[] = [
   'PENDING',
@@ -269,33 +263,7 @@ export class BookingsService {
           });
         }
 
-        if (trip.tripKind !== SharedTripKind.FIXED_ROUTE) {
-          throw new ConflictException({
-            errorCode: 'DIRECT_BOOKING_FIXED_ONLY',
-            message: 'الحجز المباشر متاح لرحلات الخطوط الثابتة فقط؛ للرحلات المرنة استخدم طلب رحلة مرنة',
-          });
-        }
-
-        if (!BOOKABLE_TRIP_STATUSES.has(trip.status)) {
-          throw new ConflictException({
-            errorCode: 'TRIP_NOT_BOOKABLE',
-            message: 'الرحلة ليست في حالة تسمح باستقبال حجوزات جديدة',
-          });
-        }
-
-        if (trip.scheduledDepartureAt.getTime() <= nowUtc.getTime()) {
-          throw new ConflictException({
-            errorCode: 'TRIP_ALREADY_DEPARTED',
-            message: 'انتهى موعد المغادرة المحدد لهذه الرحلة',
-          });
-        }
-
-        if (!trip.route || !trip.route.isActive || trip.route.archivedAt !== null) {
-          throw new ConflictException({
-            errorCode: 'ROUTE_INACTIVE',
-            message: 'المسار المرتبط بهذه الرحلة غير نشط أو مؤرشف',
-          });
-        }
+        assertFixedTripBookable(trip, nowUtc);
 
         if (trip.vehicle && (trip.vehicle.status === 'ARCHIVED' || trip.vehicle.status === 'MAINTENANCE')) {
           throw new ConflictException({
@@ -787,6 +755,52 @@ export class BookingsService {
       });
     }
 
+    const driver = (await this.prisma.driver.findUnique({
+      where: { id: user.driverId },
+      select: {
+        id: true,
+        status: true,
+        archivedAt: true,
+        user: { select: { status: true } },
+      },
+    })) as unknown as {
+      id: string;
+      status: string;
+      archivedAt: Date | null;
+      user: { status: string } | null;
+    } | null;
+
+    if (
+      !driver ||
+      driver.status === 'SUSPENDED' ||
+      driver.status === 'ARCHIVED' ||
+      driver.archivedAt !== null ||
+      driver.user?.status !== 'ACTIVE'
+    ) {
+      await this.auditService.record({
+        actorUserId: actor.userId ?? user.id,
+        actorRole: actor.actorRole ?? user.primaryRole,
+        action: 'AUTH_FORBIDDEN',
+        entityType: 'Driver',
+        entityId: user.driverId,
+        afterState: {
+          reason: 'DRIVER_ACCOUNT_NOT_ACTIVE',
+          driverStatus: driver?.status ?? null,
+          driverArchivedAt: driver?.archivedAt ? driver.archivedAt.toISOString() : null,
+          userStatus: driver?.user?.status ?? null,
+          tripId,
+        },
+        ipAddress: actor.ipAddress ?? null,
+        userAgent: actor.userAgent ?? null,
+        traceId: actor.traceId ?? null,
+      });
+
+      throw new ForbiddenException({
+        errorCode: 'DRIVER_ACCOUNT_NOT_ACTIVE',
+        message: 'حساب السائق موقوف أو مؤرشف ولا يمكنه عرض بيانات الركاب',
+      });
+    }
+
     const trip = await this.prisma.trip.findUnique({
       where: { id: tripId },
       select: { id: true, driverId: true },
@@ -861,10 +875,7 @@ export class BookingsService {
       paymentMethod: row.paymentMethod,
       paymentStatus: row.paymentStatus,
       seatCount: row.seatCount,
-      seatNumbers: (row.seatAllocations ?? [])
-        .filter((s) => s.isActive)
-        .map((s) => s.seatNumber)
-        .sort((a, b) => a - b),
+      seatNumbers: extractBookingSeatNumbers(row.seatAllocations, row.status),
       totalAmount: serializeDecimalMoney(row.totalAmount),
       currency: row.currency,
       notes: row.notes ?? null,
@@ -963,175 +974,201 @@ export class BookingsService {
     isAdminView: boolean;
   }): Promise<CancelBookingOutcome> {
     const nowUtc = new Date();
-    let postCommitEvent: BookingUpdatedPayload | null = null;
+    const maxLockAttempts = 3;
 
-    const outcome = await this.prisma.$transaction(async (tx) => {
-      await lockRowForUpdate(tx, 'bookings', params.bookingId);
-
-      const booking = await tx.booking.findUnique({
+    for (let attempt = 0; attempt < maxLockAttempts; attempt += 1) {
+      const preRead = await this.prisma.booking.findUnique({
         where: { id: params.bookingId },
-        select: {
-          id: true,
-          bookingCode: true,
-          customerId: true,
-          tripId: true,
-          bookingType: true,
-          status: true,
-          paymentStatus: true,
-          seatCount: true,
-          totalAmount: true,
-        },
+        select: { id: true, tripId: true },
       });
 
-      if (!booking) {
+      if (!preRead) {
         throw new NotFoundException({
           errorCode: 'BOOKING_NOT_FOUND',
           message: 'الحجز غير موجود',
         });
       }
 
-      await lockRowForUpdate(tx, 'trips', booking.tripId);
+      const txResult = await this.prisma.$transaction(async (tx) => {
+        // Enforce strict global lock order across apps/api: `trips` BEFORE `bookings`.
+        await lockRowForUpdate(tx, 'trips', preRead.tripId);
+        await lockRowForUpdate(tx, 'bookings', params.bookingId);
 
-      try {
-        assertBookingTransition(booking.status, SharedBookingStatus.CANCELLED);
-      } catch (err) {
-        if (err instanceof InvalidStateTransitionError) {
-          throw new ConflictException({
-            errorCode: 'INVALID_STATE_TRANSITION',
-            message: `لا يمكن إلغاء الحجز في حالته الحالية (${booking.status})`,
+        const booking = await tx.booking.findUnique({
+          where: { id: params.bookingId },
+          select: {
+            id: true,
+            bookingCode: true,
+            customerId: true,
+            tripId: true,
+            bookingType: true,
+            status: true,
+            paymentStatus: true,
+            seatCount: true,
+            totalAmount: true,
+          },
+        });
+
+        if (!booking) {
+          throw new NotFoundException({
+            errorCode: 'BOOKING_NOT_FOUND',
+            message: 'الحجز غير موجود',
           });
         }
-        throw err;
-      }
 
-      const trip = await tx.trip.findUnique({
-        where: { id: booking.tripId },
-        select: {
-          id: true,
-          driverId: true,
-          scheduledDepartureAt: true,
-          bookedSeatsCount: true,
-        },
-      });
+        if (booking.tripId !== preRead.tripId) {
+          return { retry: true as const };
+        }
 
-      if (!trip) {
-        throw new NotFoundException({
-          errorCode: 'TRIP_NOT_FOUND',
-          message: 'الرحلة المرتبطة بالحجز غير موجودة',
+        try {
+          assertBookingTransition(booking.status, SharedBookingStatus.CANCELLED);
+        } catch (err) {
+          if (err instanceof InvalidStateTransitionError) {
+            throw new ConflictException({
+              errorCode: 'INVALID_STATE_TRANSITION',
+              message: `لا يمكن إلغاء الحجز في حالته الحالية (${booking.status})`,
+            });
+          }
+          throw err;
+        }
+
+        const trip = await tx.trip.findUnique({
+          where: { id: booking.tripId },
+          select: {
+            id: true,
+            driverId: true,
+            scheduledDepartureAt: true,
+            bookedSeatsCount: true,
+          },
         });
-      }
 
-      const cancellation = await this.pricingService.evaluateCancellationPolicy({
-        totalAmount: booking.totalAmount,
-        scheduledDepartureAt: trip.scheduledDepartureAt,
-        nowUtc,
-        paymentStatus: booking.paymentStatus,
-        waivePenalty: params.waivePenalty,
-        tx,
-      });
+        if (!trip) {
+          throw new NotFoundException({
+            errorCode: 'TRIP_NOT_FOUND',
+            message: 'الرحلة المرتبطة بالحجز غير موجودة',
+          });
+        }
 
-      await tx.booking.update({
-        where: { id: booking.id },
-        data: {
-          status: SharedBookingStatus.CANCELLED,
-          cancelledAt: nowUtc,
-          cancelledByUserId: params.actorUserId,
-          cancellationReason: params.reason.slice(0, 500),
-        },
-      });
+        const cancellation = await this.pricingService.evaluateCancellationPolicy({
+          totalAmount: booking.totalAmount,
+          scheduledDepartureAt: trip.scheduledDepartureAt,
+          nowUtc,
+          paymentStatus: booking.paymentStatus,
+          waivePenalty: params.waivePenalty,
+          tx,
+        });
 
-      await tx.bookingSeat.updateMany({
-        where: { bookingId: booking.id, isActive: true },
-        data: { isActive: false, releasedAt: nowUtc },
-      });
-
-      await tx.bookingVehicle.updateMany({
-        where: { bookingId: booking.id, isActive: true },
-        data: { isActive: false, releasedAt: nowUtc },
-      });
-
-      const nextBookedSeats = Math.max(0, trip.bookedSeatsCount - booking.seatCount);
-      await tx.trip.update({
-        where: { id: trip.id },
-        data: { bookedSeatsCount: nextBookedSeats },
-      });
-
-      await tx.bookingStatusHistory.create({
-        data: {
-          bookingId: booking.id,
-          fromStatus: booking.status,
-          toStatus: SharedBookingStatus.CANCELLED,
-          changedByUserId: params.actorUserId,
-          actorRole: params.actorRole,
-          reason: params.reason.slice(0, 500),
-          createdAt: nowUtc,
-        },
-      });
-
-      await this.auditService.record(
-        {
-          actorUserId: params.actor.userId ?? params.actorUserId,
-          actorRole: params.actor.actorRole ?? params.actorRole,
-          action: 'BOOKING_CANCELLED',
-          entityType: 'Booking',
-          entityId: booking.id,
-          beforeState: {
-            status: booking.status,
-            paymentStatus: booking.paymentStatus,
-            bookedSeatsCount: trip.bookedSeatsCount,
-          },
-          afterState: {
+        await tx.booking.update({
+          where: { id: booking.id },
+          data: {
             status: SharedBookingStatus.CANCELLED,
-            cancelledAt: nowUtc.toISOString(),
-            reason: params.reason.slice(0, 500),
-            waivePenalty: params.waivePenalty,
-            cancellation,
-            bookedSeatsCount: nextBookedSeats,
+            cancelledAt: nowUtc,
+            cancelledByUserId: params.actorUserId,
+            cancellationReason: params.reason.slice(0, 500),
           },
-          ipAddress: params.actor.ipAddress ?? null,
-          userAgent: params.actor.userAgent ?? null,
-          traceId: params.actor.traceId ?? null,
-        },
-        tx,
-      );
+        });
 
-      const select = params.isAdminView
-        ? ADMIN_BOOKING_DETAIL_SELECT
-        : CUSTOMER_BOOKING_DETAIL_SELECT;
+        await tx.bookingSeat.updateMany({
+          where: { bookingId: booking.id, isActive: true },
+          data: { isActive: false, releasedAt: nowUtc },
+        });
 
-      const updatedRow = (await tx.booking.findUnique({
-        where: { id: booking.id },
-        select,
-      })) as unknown as BookingRowForDto | null;
+        await tx.bookingVehicle.updateMany({
+          where: { bookingId: booking.id, isActive: true },
+          data: { isActive: false, releasedAt: nowUtc },
+        });
 
-      if (!updatedRow) {
-        throw new Error('Failed to load cancelled booking');
+        const nextBookedSeats = Math.max(0, trip.bookedSeatsCount - booking.seatCount);
+        await tx.trip.update({
+          where: { id: trip.id },
+          data: { bookedSeatsCount: nextBookedSeats },
+        });
+
+        await tx.bookingStatusHistory.create({
+          data: {
+            bookingId: booking.id,
+            fromStatus: booking.status,
+            toStatus: SharedBookingStatus.CANCELLED,
+            changedByUserId: params.actorUserId,
+            actorRole: params.actorRole,
+            reason: params.reason.slice(0, 500),
+            createdAt: nowUtc,
+          },
+        });
+
+        await this.auditService.record(
+          {
+            actorUserId: params.actor.userId ?? params.actorUserId,
+            actorRole: params.actor.actorRole ?? params.actorRole,
+            action: 'BOOKING_CANCELLED',
+            entityType: 'Booking',
+            entityId: booking.id,
+            beforeState: {
+              status: booking.status,
+              paymentStatus: booking.paymentStatus,
+              bookedSeatsCount: trip.bookedSeatsCount,
+            },
+            afterState: {
+              status: SharedBookingStatus.CANCELLED,
+              cancelledAt: nowUtc.toISOString(),
+              reason: params.reason.slice(0, 500),
+              waivePenalty: params.waivePenalty,
+              cancellation,
+              bookedSeatsCount: nextBookedSeats,
+            },
+            ipAddress: params.actor.ipAddress ?? null,
+            userAgent: params.actor.userAgent ?? null,
+            traceId: params.actor.traceId ?? null,
+          },
+          tx,
+        );
+
+        const select = params.isAdminView
+          ? ADMIN_BOOKING_DETAIL_SELECT
+          : CUSTOMER_BOOKING_DETAIL_SELECT;
+
+        const updatedRow = (await tx.booking.findUnique({
+          where: { id: booking.id },
+          select,
+        })) as unknown as BookingRowForDto | null;
+
+        if (!updatedRow) {
+          throw new Error('Failed to load cancelled booking');
+        }
+
+        const bookingDto = params.isAdminView
+          ? toAdminBookingDetailDto(updatedRow, cancellation)
+          : toCustomerBookingDetailDto(updatedRow, cancellation);
+
+        const event: BookingUpdatedPayload = {
+          bookingId: booking.id,
+          bookingCode: booking.bookingCode,
+          customerId: booking.customerId,
+          tripId: booking.tripId,
+          driverId: trip.driverId,
+          previousStatus: booking.status,
+          status: SharedBookingStatus.CANCELLED,
+          paymentStatus: booking.paymentStatus,
+          releasedSeats: booking.seatCount,
+          updatedAt: nowUtc.toISOString(),
+        };
+
+        return {
+          retry: false as const,
+          outcome: { booking: bookingDto, cancellation },
+          event,
+        };
+      });
+
+      if (!txResult.retry) {
+        this.realtimePublisher?.publishBookingUpdated(txResult.event);
+        return txResult.outcome;
       }
-
-      const bookingDto = params.isAdminView
-        ? toAdminBookingDetailDto(updatedRow, cancellation)
-        : toCustomerBookingDetailDto(updatedRow, cancellation);
-
-      postCommitEvent = {
-        bookingId: booking.id,
-        bookingCode: booking.bookingCode,
-        customerId: booking.customerId,
-        tripId: booking.tripId,
-        driverId: trip.driverId,
-        previousStatus: booking.status,
-        status: SharedBookingStatus.CANCELLED,
-        paymentStatus: booking.paymentStatus,
-        releasedSeats: booking.seatCount,
-        updatedAt: nowUtc.toISOString(),
-      };
-
-      return { booking: bookingDto, cancellation };
-    });
-
-    if (postCommitEvent) {
-      this.realtimePublisher?.publishBookingUpdated(postCommitEvent);
     }
 
-    return outcome;
+    throw new ConflictException({
+      errorCode: 'BOOKING_CONCURRENT_MODIFICATION',
+      message: 'تعذر إتمام إلغاء الحجز بسبب تعديل متزامن، يرجى المحاولة مجدداً',
+    });
   }
 }

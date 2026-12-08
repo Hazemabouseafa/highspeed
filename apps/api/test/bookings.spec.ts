@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { INestApplication } from '@nestjs/common';
+import { ConflictException, type INestApplication } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import { Prisma } from '@prisma/client';
@@ -11,7 +11,10 @@ import { configureApp } from '../src/bootstrap';
 import { validateEnv } from '../src/config/env';
 import { PasswordService } from '../src/modules/auth/password.service';
 import { BookingsService } from '../src/modules/bookings/bookings.service';
-import { IdempotencyService } from '../src/modules/bookings/idempotency.service';
+import {
+  IdempotencyService,
+  computeCanonicalPayloadHash,
+} from '../src/modules/bookings/idempotency.service';
 import { PricingService } from '../src/modules/bookings/pricing.service';
 import { PrismaService } from '../src/modules/prisma/prisma.service';
 import {
@@ -1231,7 +1234,10 @@ function createInMemoryBookingsPrisma() {
           idempotencyKey: data.idempotencyKey,
           requestHash: data.requestHash,
           responseStatus: data.responseStatus ?? null,
-          responseBody: data.responseBody === Prisma.DbNull ? null : (data.responseBody ?? null),
+          responseBody:
+            data.responseBody === Prisma.DbNull || data.responseBody === Prisma.JsonNull
+              ? null
+              : (data.responseBody ?? null),
           expiresAt: data.expiresAt,
           createdAt: now,
           updatedAt: now,
@@ -1247,7 +1253,7 @@ function createInMemoryBookingsPrisma() {
           ...existing,
           ...data,
           responseBody:
-            data.responseBody === Prisma.DbNull
+            data.responseBody === Prisma.DbNull || data.responseBody === Prisma.JsonNull
               ? null
               : data.responseBody !== undefined
                 ? data.responseBody
@@ -1256,6 +1262,29 @@ function createInMemoryBookingsPrisma() {
         };
         idempotencyRecords[idx] = updated;
         return { ...updated };
+      }),
+      updateMany: vi.fn().mockImplementation(async ({ where, data }) => {
+        let count = 0;
+        for (let i = 0; i < idempotencyRecords.length; i += 1) {
+          const rec = idempotencyRecords[i]!;
+          if (where?.id && rec.id !== where.id) continue;
+          if (where?.expiresAt?.lte && rec.expiresAt.getTime() > where.expiresAt.lte.getTime()) {
+            continue;
+          }
+          idempotencyRecords[i] = {
+            ...rec,
+            ...data,
+            responseBody:
+              data.responseBody === Prisma.DbNull || data.responseBody === Prisma.JsonNull
+                ? null
+                : data.responseBody !== undefined
+                  ? data.responseBody
+                  : rec.responseBody,
+            updatedAt: new Date(),
+          };
+          count += 1;
+        }
+        return { count };
       }),
     },
     systemSetting: {
@@ -1552,6 +1581,7 @@ describe('BookingsModule, PricingService, IdempotencyService & Trip Cancellation
     allowSeatBooking?: boolean;
     allowFullVehicleBooking?: boolean;
     routeActive?: boolean;
+    routeArchivedAt?: Date | null;
   }) {
     const now = Date.now();
     const routeId = randomUUID();
@@ -1596,7 +1626,7 @@ describe('BookingsModule, PricingService, IdempotencyService & Trip Cancellation
       departureTimes: ['09:00'],
       estimatedDurationMinutes: 60,
       isActive: opts?.routeActive ?? true,
-      archivedAt: null,
+      archivedAt: opts?.routeArchivedAt ?? null,
       createdAt: new Date(),
       updatedAt: new Date(),
     });
@@ -2564,5 +2594,536 @@ describe('BookingsModule, PricingService, IdempotencyService & Trip Cancellation
       .set('Authorization', `Bearer ${driver2.token}`);
     expect(manifestForbidden.status).toBe(403);
     expect(prismaMock.auditLogs.some((a) => a.action === 'AUTH_FORBIDDEN')).toBe(true);
+  });
+
+  it('blocks SUSPENDED and ARCHIVED operational drivers from listDriverTripBookings with 403 DRIVER_ACCOUNT_NOT_ACTIVE and AUTH_FORBIDDEN audit before reading passenger PII', async () => {
+    const driver = await seedUserAndLogin({
+      phone: '01010000071',
+      email: 'driver-guard@fleet.test',
+      fullName: 'سائق موقوف',
+      primaryRole: 'DRIVER',
+    });
+    const customer = await seedUserAndLogin({
+      phone: '01010000072',
+      email: 'cust-guard@fleet.test',
+      fullName: 'راكب محمي',
+      primaryRole: 'CUSTOMER',
+    });
+
+    const { tripId } = seedFixedRouteAndTrip({
+      capacity: 4,
+      driverId: driver.driverId,
+    });
+
+    const createRes = await request(app!.getHttpServer())
+      .post('/api/v1/bookings')
+      .set('Authorization', `Bearer ${customer.token}`)
+      .set('Idempotency-Key', 'drv-guard-bk-1')
+      .send({ tripId, bookingType: 'SEAT', seatCount: 1, paymentMethod: 'CASH' });
+    expect(createRes.status).toBe(201);
+
+    const okRes = await request(app!.getHttpServer())
+      .get(`/api/v1/driver/trips/${tripId}/bookings`)
+      .set('Authorization', `Bearer ${driver.token}`);
+    expect(okRes.status).toBe(200);
+    expect(okRes.body.items).toHaveLength(1);
+
+    const driverRow = prismaMock.drivers.find((d) => d.id === driver.driverId)!;
+
+    // 1. Operational driver SUSPENDED while User.status remains ACTIVE -> 403 before passenger query
+    driverRow.status = 'SUSPENDED';
+    prismaMock.booking.findMany.mockClear();
+    const auditCountBeforeSusp = prismaMock.auditLogs.length;
+
+    const suspRes = await request(app!.getHttpServer())
+      .get(`/api/v1/driver/trips/${tripId}/bookings`)
+      .set('Authorization', `Bearer ${driver.token}`);
+    expect(suspRes.status).toBe(403);
+    expect(suspRes.body.errorCode).toBe('DRIVER_ACCOUNT_NOT_ACTIVE');
+    expect(JSON.stringify(suspRes.body)).not.toContain('راكب محمي');
+    expect(JSON.stringify(suspRes.body)).not.toContain('10000072');
+    expect(prismaMock.booking.findMany).not.toHaveBeenCalled();
+
+    const suspAudits = prismaMock.auditLogs.slice(auditCountBeforeSusp);
+    expect(
+      suspAudits.some(
+        (a) =>
+          a.action === 'AUTH_FORBIDDEN' &&
+          (a.afterState as { reason?: string } | null)?.reason === 'DRIVER_ACCOUNT_NOT_ACTIVE',
+      ),
+    ).toBe(true);
+
+    // 2. Operational driver ARCHIVED while User.status remains ACTIVE -> 403 before passenger query
+    driverRow.status = 'ARCHIVED';
+    prismaMock.booking.findMany.mockClear();
+    const auditCountBeforeArch = prismaMock.auditLogs.length;
+
+    const archRes = await request(app!.getHttpServer())
+      .get(`/api/v1/driver/trips/${tripId}/passengers`)
+      .set('Authorization', `Bearer ${driver.token}`);
+    expect(archRes.status).toBe(403);
+    expect(archRes.body.errorCode).toBe('DRIVER_ACCOUNT_NOT_ACTIVE');
+    expect(JSON.stringify(archRes.body)).not.toContain('راكب محمي');
+    expect(JSON.stringify(archRes.body)).not.toContain('10000072');
+    expect(prismaMock.booking.findMany).not.toHaveBeenCalled();
+
+    const archAudits = prismaMock.auditLogs.slice(auditCountBeforeArch);
+    expect(
+      archAudits.some(
+        (a) =>
+          a.action === 'AUTH_FORBIDDEN' &&
+          (a.afterState as { reason?: string } | null)?.reason === 'DRIVER_ACCOUNT_NOT_ACTIVE',
+      ),
+    ).toBe(true);
+
+    // 3. Driver status ACTIVE but archivedAt set -> 403 DRIVER_ACCOUNT_NOT_ACTIVE
+    driverRow.status = 'ACTIVE';
+    driverRow.archivedAt = new Date();
+    prismaMock.booking.findMany.mockClear();
+
+    const archivedAtRes = await request(app!.getHttpServer())
+      .get(`/api/v1/driver/trips/${tripId}/bookings`)
+      .set('Authorization', `Bearer ${driver.token}`);
+    expect(archivedAtRes.status).toBe(403);
+    expect(archivedAtRes.body.errorCode).toBe('DRIVER_ACCOUNT_NOT_ACTIVE');
+    expect(prismaMock.booking.findMany).not.toHaveBeenCalled();
+
+    // 4. Missing driver row -> 403 DRIVER_ACCOUNT_NOT_ACTIVE
+    driverRow.archivedAt = null;
+    prismaMock.driver.findUnique.mockResolvedValueOnce(null);
+    prismaMock.booking.findMany.mockClear();
+
+    const missingDrvRes = await request(app!.getHttpServer())
+      .get(`/api/v1/driver/trips/${tripId}/bookings`)
+      .set('Authorization', `Bearer ${driver.token}`);
+    expect(missingDrvRes.status).toBe(403);
+    expect(missingDrvRes.body.errorCode).toBe('DRIVER_ACCOUNT_NOT_ACTIVE');
+    expect(prismaMock.booking.findMany).not.toHaveBeenCalled();
+  });
+
+  it('enforces trips -> bookings lock order during cancellation and retries cleanly if booking.tripId changes before lock acquisition', async () => {
+    const admin = await seedUserAndLogin({
+      phone: '01010000080',
+      email: 'admin-lock@fleet.test',
+      fullName: 'مدير القفل',
+      primaryRole: 'ADMIN',
+    });
+    const customer = await seedUserAndLogin({
+      phone: '01010000081',
+      email: 'cust-lock@fleet.test',
+      fullName: 'عميل القفل',
+      primaryRole: 'CUSTOMER',
+    });
+
+    const { tripId } = seedFixedRouteAndTrip({ capacity: 4 });
+    const bk1Res = await request(app!.getHttpServer())
+      .post('/api/v1/bookings')
+      .set('Authorization', `Bearer ${customer.token}`)
+      .set('Idempotency-Key', 'lock-order-bk-1')
+      .send({ tripId, bookingType: 'SEAT', seatCount: 1, paymentMethod: 'CASH' });
+    expect(bk1Res.status).toBe(201);
+
+    const locksBeforeCustCancel = prismaMock.rowLocks.length;
+    const cancelRes = await request(app!.getHttpServer())
+      .post(`/api/v1/bookings/${bk1Res.body.id}/cancel`)
+      .set('Authorization', `Bearer ${customer.token}`)
+      .send({ reason: 'اختبار ترتيب الأقفال' });
+    expect(cancelRes.status).toBe(200);
+    expect(prismaMock.rowLocks.slice(locksBeforeCustCancel)).toEqual([
+      { table: 'trips', id: tripId },
+      { table: 'bookings', id: bk1Res.body.id },
+    ]);
+
+    // Create second booking and simulate pre-read tripId drift before tx lock acquisition
+    const bk2Res = await request(app!.getHttpServer())
+      .post('/api/v1/bookings')
+      .set('Authorization', `Bearer ${customer.token}`)
+      .set('Idempotency-Key', 'lock-order-bk-2')
+      .send({ tripId, bookingType: 'SEAT', seatCount: 2, paymentMethod: 'CASH' });
+    expect(bk2Res.status).toBe(201);
+
+    // Also verify bookedSeatsCount floor stays >= 0
+    prismaMock.trips.find((t) => t.id === tripId)!.bookedSeatsCount = 1;
+
+    const staleTripId = randomUUID();
+    prismaMock.booking.findUnique.mockResolvedValueOnce({
+      id: bk2Res.body.id,
+      tripId: staleTripId,
+    });
+
+    const locksBeforeRetry = prismaMock.rowLocks.length;
+    const adminCancelRes = await request(app!.getHttpServer())
+      .post(`/api/v1/admin/bookings/${bk2Res.body.id}/cancel`)
+      .set('Authorization', `Bearer ${admin.token}`)
+      .send({ reason: 'إعادة المحاولة بعد تغير الرحلة', waivePenalty: false });
+    expect(adminCancelRes.status).toBe(200);
+    expect(adminCancelRes.body.booking.status).toBe('CANCELLED');
+    expect(prismaMock.trips.find((t) => t.id === tripId)?.bookedSeatsCount).toBe(0);
+    expect(prismaMock.rowLocks.slice(locksBeforeRetry)).toEqual([
+      { table: 'trips', id: staleTripId },
+      { table: 'bookings', id: bk2Res.body.id },
+      { table: 'trips', id: tripId },
+      { table: 'bookings', id: bk2Res.body.id },
+    ]);
+  });
+
+  it('recovers cleanly from IdempotencyConcurrentInsertError on P2002 and expired-key overwrite races (count === 0)', async () => {
+    const payload = { tripId: randomUUID(), bookingType: 'SEAT', seatCount: 1 };
+    const matchingHash = computeCanonicalPayloadHash(payload);
+    const otherHash = computeCanonicalPayloadHash({ ...payload, seatCount: 2 });
+    const nowUtc = new Date('2026-12-08T12:00:00.000Z');
+    const expiredAt = new Date('2026-12-08T11:00:00.000Z');
+    const futureAt = new Date('2026-12-09T12:00:00.000Z');
+
+    // 1. P2002 winner recovery -> returns winner response without running runInTx
+    {
+      const txFindUnique = vi.fn().mockResolvedValue(null);
+      const txCreate = vi.fn().mockRejectedValue(makeUniqueError('user_id, endpoint, idempotency_key'));
+      const outerFindUnique = vi.fn().mockResolvedValue({
+        id: randomUUID(),
+        requestHash: matchingHash,
+        responseStatus: 201,
+        responseBody: { id: 'winner-booking-1' },
+        expiresAt: futureAt,
+      });
+      const svc = new IdempotencyService({
+        $transaction: async <T>(fn: (tx: unknown) => Promise<T>) =>
+          fn({ idempotencyRecord: { findUnique: txFindUnique, create: txCreate } }),
+        idempotencyRecord: { findUnique: outerFindUnique },
+      } as never);
+
+      const runInTx = vi.fn();
+      const res = await svc.execute<{ id: string }>({
+        userId: randomUUID(),
+        endpoint: 'POST /api/v1/bookings',
+        idempotencyKey: 'race-p2002-recover',
+        payload,
+        nowUtc,
+        runInTx,
+      });
+      expect(res).toEqual({
+        statusCode: 201,
+        body: { id: 'winner-booking-1' },
+        replayed: true,
+      });
+      expect(runInTx).not.toHaveBeenCalled();
+    }
+
+    // 2. P2002 hash mismatch -> 409 IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_PAYLOAD
+    {
+      const svc = new IdempotencyService({
+        $transaction: async <T>(fn: (tx: unknown) => Promise<T>) =>
+          fn({
+            idempotencyRecord: {
+              findUnique: vi.fn().mockResolvedValue(null),
+              create: vi.fn().mockRejectedValue(makeUniqueError('user_id, endpoint, idempotency_key')),
+            },
+          }),
+        idempotencyRecord: {
+          findUnique: vi.fn().mockResolvedValue({
+            id: randomUUID(),
+            requestHash: otherHash,
+            responseStatus: 201,
+            responseBody: { id: 'winner-other-payload' },
+            expiresAt: futureAt,
+          }),
+        },
+      } as never);
+
+      await expect(
+        svc.execute({
+          userId: randomUUID(),
+          endpoint: 'POST /api/v1/bookings',
+          idempotencyKey: 'race-p2002-mismatch',
+          payload,
+          nowUtc,
+          runInTx: vi.fn(),
+        }),
+      ).rejects.toMatchObject({
+        constructor: ConflictException,
+        response: { errorCode: 'IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_PAYLOAD' },
+      });
+    }
+
+    // 3. P2002 still in-progress (responseStatus: null or missing committed row) -> 409 IDEMPOTENCY_REQUEST_IN_PROGRESS
+    for (const committedRow of [
+      {
+        id: randomUUID(),
+        requestHash: matchingHash,
+        responseStatus: null,
+        responseBody: null,
+        expiresAt: futureAt,
+      },
+      null,
+    ]) {
+      const svc = new IdempotencyService({
+        $transaction: async <T>(fn: (tx: unknown) => Promise<T>) =>
+          fn({
+            idempotencyRecord: {
+              findUnique: vi.fn().mockResolvedValue(null),
+              create: vi.fn().mockRejectedValue(makeUniqueError('user_id, endpoint, idempotency_key')),
+            },
+          }),
+        idempotencyRecord: {
+          findUnique: vi.fn().mockResolvedValue(committedRow),
+        },
+      } as never);
+
+      await expect(
+        svc.execute({
+          userId: randomUUID(),
+          endpoint: 'POST /api/v1/bookings',
+          idempotencyKey: 'race-p2002-in-progress',
+          payload,
+          nowUtc,
+          runInTx: vi.fn(),
+        }),
+      ).rejects.toMatchObject({
+        constructor: ConflictException,
+        response: { errorCode: 'IDEMPOTENCY_REQUEST_IN_PROGRESS' },
+      });
+    }
+
+    // 4. Expired-key overwrite race (updateMany count === 0) -> triggers IdempotencyConcurrentInsertError & recovers winner
+    {
+      const existingId = randomUUID();
+      const txUpdateMany = vi.fn().mockResolvedValue({ count: 0 });
+      const outerFindUnique = vi.fn().mockResolvedValue({
+        id: existingId,
+        requestHash: matchingHash,
+        responseStatus: 201,
+        responseBody: { id: 'expired-race-winner' },
+        expiresAt: futureAt,
+      });
+      const svc = new IdempotencyService({
+        $transaction: async <T>(fn: (tx: unknown) => Promise<T>) =>
+          fn({
+            idempotencyRecord: {
+              findUnique: vi.fn().mockResolvedValue({
+                id: existingId,
+                requestHash: otherHash,
+                responseStatus: 201,
+                responseBody: { id: 'old-expired-booking' },
+                expiresAt: expiredAt,
+              }),
+              updateMany: txUpdateMany,
+            },
+          }),
+        idempotencyRecord: { findUnique: outerFindUnique },
+      } as never);
+
+      const runInTx = vi.fn();
+      const res = await svc.execute<{ id: string }>({
+        userId: randomUUID(),
+        endpoint: 'POST /api/v1/bookings',
+        idempotencyKey: 'race-expired-overwrite',
+        payload,
+        nowUtc,
+        runInTx,
+      });
+
+      expect(txUpdateMany).toHaveBeenCalledWith({
+        where: { id: existingId, expiresAt: { lte: nowUtc } },
+        data: {
+          requestHash: matchingHash,
+          responseStatus: null,
+          responseBody: Prisma.JsonNull,
+          expiresAt: new Date(nowUtc.getTime() + 86_400 * 1000),
+        },
+      });
+      expect(res).toEqual({
+        statusCode: 201,
+        body: { id: 'expired-race-winner' },
+        replayed: true,
+      });
+      expect(runInTx).not.toHaveBeenCalled();
+    }
+
+    // 5. End-to-end non-racing expired IdempotencyRecord overwrite creates a fresh booking via updateMany
+    const cust = await seedUserAndLogin({
+      phone: '01010000085',
+      email: 'cust-expired-idem@fleet.test',
+      fullName: 'عميل منتهي الصلاحية',
+      primaryRole: 'CUSTOMER',
+    });
+    const trip = seedFixedRouteAndTrip({ capacity: 4 });
+    prismaMock.idempotencyRecords.push({
+      id: randomUUID(),
+      userId: cust.userId,
+      endpoint: 'POST /api/v1/bookings',
+      idempotencyKey: 'expired-reuse-key',
+      requestHash: otherHash,
+      responseStatus: 201,
+      responseBody: { id: 'old-expired-id' },
+      expiresAt: new Date(Date.now() - 60_000),
+      createdAt: new Date(Date.now() - 120_000),
+      updatedAt: new Date(Date.now() - 120_000),
+    });
+
+    const overwriteRes = await request(app!.getHttpServer())
+      .post('/api/v1/bookings')
+      .set('Authorization', `Bearer ${cust.token}`)
+      .set('Idempotency-Key', 'expired-reuse-key')
+      .send({ tripId: trip.tripId, bookingType: 'SEAT', seatCount: 1, paymentMethod: 'CASH' });
+    expect(overwriteRes.status).toBe(201);
+    expect(overwriteRes.body.id).not.toBe('old-expired-id');
+  });
+
+  it('rejects non-bookable fixed trips in previewBookingQuote with 409 (FLEXIBLE_TRIP, CANCELLED/COMPLETED/IN_PROGRESS, departed, inactive/archived route)', async () => {
+    const flexTrip = seedFixedRouteAndTrip({ tripKind: 'FLEXIBLE_TRIP' });
+    const cancelledTrip = seedFixedRouteAndTrip({ status: 'CANCELLED' });
+    const completedTrip = seedFixedRouteAndTrip({ status: 'COMPLETED' });
+    const inProgressTrip = seedFixedRouteAndTrip({ status: 'IN_PROGRESS' });
+    const departedTrip = seedFixedRouteAndTrip({ departureOffsetMs: -3_600_000 });
+    const inactiveRouteTrip = seedFixedRouteAndTrip({ routeActive: false });
+    const archivedRouteTrip = seedFixedRouteAndTrip({ routeArchivedAt: new Date() });
+
+    const cases = [
+      { tripId: flexTrip.tripId, errorCode: 'DIRECT_BOOKING_FIXED_ONLY' },
+      { tripId: cancelledTrip.tripId, errorCode: 'TRIP_NOT_BOOKABLE' },
+      { tripId: completedTrip.tripId, errorCode: 'TRIP_NOT_BOOKABLE' },
+      { tripId: inProgressTrip.tripId, errorCode: 'TRIP_NOT_BOOKABLE' },
+      { tripId: departedTrip.tripId, errorCode: 'TRIP_ALREADY_DEPARTED' },
+      { tripId: inactiveRouteTrip.tripId, errorCode: 'ROUTE_INACTIVE' },
+      { tripId: archivedRouteTrip.tripId, errorCode: 'ROUTE_INACTIVE' },
+    ];
+
+    for (const c of cases) {
+      const res = await request(app!.getHttpServer())
+        .post('/api/v1/bookings/quote')
+        .send({
+          tripId: c.tripId,
+          bookingType: 'SEAT',
+          seatCount: 1,
+        });
+      expect(res.status).toBe(409);
+      expect(res.body.errorCode).toBe(c.errorCode);
+    }
+  });
+
+  it('preserves historical allocated seatNumbers sorted ascending on CANCELLED and EXPIRED bookings in driver manifest queries', async () => {
+    const driver = await seedUserAndLogin({
+      phone: '01010000091',
+      email: 'driver-manifest-hist@fleet.test',
+      fullName: 'سائق كشف الملغاة',
+      primaryRole: 'DRIVER',
+    });
+    const cust1 = await seedUserAndLogin({
+      phone: '01010000092',
+      email: 'cust-hist-1@fleet.test',
+      fullName: 'عميل ملغى',
+      primaryRole: 'CUSTOMER',
+    });
+    const cust2 = await seedUserAndLogin({
+      phone: '01010000093',
+      email: 'cust-hist-2@fleet.test',
+      fullName: 'عميل نشط',
+      primaryRole: 'CUSTOMER',
+    });
+
+    const { tripId } = seedFixedRouteAndTrip({
+      capacity: 6,
+      driverId: driver.driverId,
+    });
+
+    const cancelledBkRes = await request(app!.getHttpServer())
+      .post('/api/v1/bookings')
+      .set('Authorization', `Bearer ${cust1.token}`)
+      .set('Idempotency-Key', 'manifest-hist-bk-1')
+      .send({ tripId, bookingType: 'SEAT', seatCount: 2, paymentMethod: 'CASH' });
+    expect(cancelledBkRes.status).toBe(201);
+    expect(cancelledBkRes.body.seatNumbers).toEqual([1, 2]);
+
+    const activeBkRes = await request(app!.getHttpServer())
+      .post('/api/v1/bookings')
+      .set('Authorization', `Bearer ${cust2.token}`)
+      .set('Idempotency-Key', 'manifest-hist-bk-2')
+      .send({ tripId, bookingType: 'SEAT', seatCount: 1, paymentMethod: 'CASH' });
+    expect(activeBkRes.status).toBe(201);
+    expect(activeBkRes.body.seatNumbers).toEqual([3]);
+
+    // Cancel first booking -> BookingSeat rows become isActive=false
+    const cancelRes = await request(app!.getHttpServer())
+      .post(`/api/v1/bookings/${cancelledBkRes.body.id}/cancel`)
+      .set('Authorization', `Bearer ${cust1.token}`)
+      .send({ reason: 'إلغاء العميل' });
+    expect(cancelRes.status).toBe(200);
+
+    // Seed an EXPIRED booking with historical released seats in reverse order [6, 4]
+    const expiredBookingId = randomUUID();
+    prismaMock.bookings.push({
+      id: expiredBookingId,
+      bookingCode: 'SF-EXPHIST1',
+      customerId: cust1.userId,
+      tripId,
+      tripRequestId: null,
+      bookingType: 'SEAT',
+      status: 'EXPIRED',
+      paymentMethod: 'ONLINE',
+      paymentStatus: 'UNPAID',
+      seatCount: 2,
+      unitPrice: new Prisma.Decimal('125.50'),
+      totalAmount: new Prisma.Decimal('251.00'),
+      currency: 'EGP',
+      pickupStopId: null,
+      dropoffStopId: null,
+      pickupAddress: null,
+      dropoffAddress: null,
+      notes: null,
+      holdExpiresAt: new Date(Date.now() - 60_000),
+      confirmedAt: null,
+      cancelledAt: null,
+      cancelledByUserId: null,
+      cancellationReason: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    prismaMock.bookingSeats.push(
+      {
+        id: randomUUID(),
+        bookingId: expiredBookingId,
+        tripId,
+        seatNumber: 6,
+        isActive: false,
+        releasedAt: new Date(),
+        createdAt: new Date(),
+      },
+      {
+        id: randomUUID(),
+        bookingId: expiredBookingId,
+        tripId,
+        seatNumber: 4,
+        isActive: false,
+        releasedAt: new Date(),
+        createdAt: new Date(),
+      },
+    );
+
+    // Default manifest only lists active bookings
+    const defaultManifest = await request(app!.getHttpServer())
+      .get(`/api/v1/driver/trips/${tripId}/bookings`)
+      .set('Authorization', `Bearer ${driver.token}`);
+    expect(defaultManifest.status).toBe(200);
+    expect(defaultManifest.body.items).toHaveLength(1);
+    expect(defaultManifest.body.items[0].bookingId).toBe(activeBkRes.body.id);
+    expect(defaultManifest.body.items[0].seatNumbers).toEqual([3]);
+
+    // Explicit ?status=CANCELLED preserves historical allocated seatNumbers sorted ascending
+    const cancelledManifest = await request(app!.getHttpServer())
+      .get(`/api/v1/driver/trips/${tripId}/bookings?status=CANCELLED`)
+      .set('Authorization', `Bearer ${driver.token}`);
+    expect(cancelledManifest.status).toBe(200);
+    expect(cancelledManifest.body.items).toHaveLength(1);
+    expect(cancelledManifest.body.items[0].bookingId).toBe(cancelledBkRes.body.id);
+    expect(cancelledManifest.body.items[0].seatNumbers).toEqual([1, 2]);
+
+    // Explicit ?status=EXPIRED preserves historical allocated seatNumbers sorted ascending
+    const expiredManifest = await request(app!.getHttpServer())
+      .get(`/api/v1/driver/trips/${tripId}/bookings?status=EXPIRED`)
+      .set('Authorization', `Bearer ${driver.token}`);
+    expect(expiredManifest.status).toBe(200);
+    expect(expiredManifest.body.items).toHaveLength(1);
+    expect(expiredManifest.body.items[0].bookingId).toBe(expiredBookingId);
+    expect(expiredManifest.body.items[0].seatNumbers).toEqual([4, 6]);
   });
 });

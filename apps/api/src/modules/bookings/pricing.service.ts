@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Inject,
   Injectable,
   NotFoundException,
@@ -30,6 +31,51 @@ import {
 
 export const CANCELLATION_POLICY_SETTING_KEY = 'booking.cancellation_policy';
 export const HOLD_TTL_MINUTES_SETTING_KEY = 'booking.hold_ttl_minutes';
+
+export const BOOKABLE_TRIP_STATUSES = new Set<string>([
+  'SCHEDULED',
+  'ACCEPTING_REQUESTS',
+  'DRIVER_ASSIGNED',
+  'READY',
+]);
+
+export function assertFixedTripBookable(
+  trip: {
+    tripKind: string;
+    status: string;
+    scheduledDepartureAt: Date;
+    route: { isActive: boolean; archivedAt: Date | null } | null;
+  },
+  nowUtc: Date,
+): void {
+  if (trip.tripKind !== SharedTripKind.FIXED_ROUTE) {
+    throw new ConflictException({
+      errorCode: 'DIRECT_BOOKING_FIXED_ONLY',
+      message: 'الحجز المباشر متاح لرحلات الخطوط الثابتة فقط؛ للرحلات المرنة استخدم طلب رحلة مرنة',
+    });
+  }
+
+  if (!BOOKABLE_TRIP_STATUSES.has(trip.status)) {
+    throw new ConflictException({
+      errorCode: 'TRIP_NOT_BOOKABLE',
+      message: 'الرحلة ليست في حالة تسمح باستقبال حجوزات جديدة',
+    });
+  }
+
+  if (trip.scheduledDepartureAt.getTime() <= nowUtc.getTime()) {
+    throw new ConflictException({
+      errorCode: 'TRIP_ALREADY_DEPARTED',
+      message: 'انتهى موعد المغادرة المحدد لهذه الرحلة',
+    });
+  }
+
+  if (!trip.route || !trip.route.isActive || trip.route.archivedAt !== null) {
+    throw new ConflictException({
+      errorCode: 'ROUTE_INACTIVE',
+      message: 'المسار المرتبط بهذه الرحلة غير نشط أو مؤرشف',
+    });
+  }
+}
 
 const DEFAULT_HOLD_TTL_MINUTES = 10;
 
@@ -486,24 +532,49 @@ export class PricingService {
       });
     }
 
-    const trip = await this.prisma.trip.findUnique({
+    const nowUtc = new Date();
+    const trip = (await this.prisma.trip.findUnique({
       where: { id: input.tripId },
       select: {
         id: true,
         tripKind: true,
+        status: true,
         routeId: true,
+        scheduledDepartureAt: true,
         totalSeatCapacity: true,
         bookedSeatsCount: true,
         seatPrice: true,
         fullVehiclePrice: true,
+        route: {
+          select: {
+            isActive: true,
+            archivedAt: true,
+          },
+        },
       },
-    });
+    })) as unknown as {
+      id: string;
+      tripKind: TripKind;
+      status: string;
+      routeId: string | null;
+      scheduledDepartureAt: Date;
+      totalSeatCapacity: number;
+      bookedSeatsCount: number;
+      seatPrice: Prisma.Decimal;
+      fullVehiclePrice: Prisma.Decimal;
+      route: {
+        isActive: boolean;
+        archivedAt: Date | null;
+      } | null;
+    } | null;
     if (!trip) {
       throw new NotFoundException({
         errorCode: 'TRIP_NOT_FOUND',
         message: 'الرحلة غير موجودة',
       });
     }
+
+    assertFixedTripBookable(trip, nowUtc);
 
     if (input.pickupStopId || input.dropoffStopId) {
       const pickupStop = input.pickupStopId

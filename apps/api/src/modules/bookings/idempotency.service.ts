@@ -12,7 +12,7 @@ import { idempotencyKeyHeaderSchema } from './bookings.schemas';
 
 const DEFAULT_IDEMPOTENCY_TTL_SECONDS = 86_400; // 24 hours
 
-class IdempotencyConcurrentInsertError extends Error {
+export class IdempotencyConcurrentInsertError extends Error {
   constructor() {
     super('Concurrent idempotency key insertion detected');
     this.name = 'IdempotencyConcurrentInsertError';
@@ -92,7 +92,7 @@ export class IdempotencyService {
     const key = this.validateIdempotencyKey(params.idempotencyKey);
     const nowUtc = params.nowUtc ?? new Date();
     const ttlMs = Math.max(60, params.ttlSeconds ?? DEFAULT_IDEMPOTENCY_TTL_SECONDS) * 1000;
-    const expiresAt = new Date(nowUtc.getTime() + ttlMs);
+    const nextExpiresAt = new Date(nowUtc.getTime() + ttlMs);
     const requestHash = computeCanonicalPayloadHash(params.payload);
 
     try {
@@ -130,16 +130,22 @@ export class IdempotencyService {
             });
           }
 
-          const refreshed = await tx.idempotencyRecord.update({
-            where: { id: existing.id },
+          const refreshed = await tx.idempotencyRecord.updateMany({
+            where: {
+              id: existing.id,
+              expiresAt: { lte: nowUtc },
+            },
             data: {
               requestHash,
               responseStatus: null,
-              responseBody: Prisma.DbNull,
-              expiresAt,
+              responseBody: Prisma.JsonNull,
+              expiresAt: nextExpiresAt,
             },
           });
-          placeholderId = refreshed.id;
+          if (refreshed.count === 0) {
+            throw new IdempotencyConcurrentInsertError();
+          }
+          placeholderId = existing.id;
         } else {
           try {
             const created = await tx.idempotencyRecord.create({
@@ -150,7 +156,7 @@ export class IdempotencyService {
                 requestHash,
                 responseStatus: null,
                 responseBody: Prisma.DbNull,
-                expiresAt,
+                expiresAt: nextExpiresAt,
               },
             });
             placeholderId = created.id;
