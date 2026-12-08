@@ -7,7 +7,9 @@ import {
 } from '@nestjs/common';
 import type { Prisma, VehicleStatus } from '@prisma/client';
 import type { UserRole } from '@smart-fleet/shared/enums';
+import { closeActiveAssignmentInTx } from '../../common/utils/fleet-assignment-tx';
 import { isUniqueConstraintError } from '../../common/utils/prisma-errors';
+import { lockRowForUpdate } from '../../common/utils/prisma-locks';
 import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -250,6 +252,8 @@ export class VehiclesService {
 
     try {
       const updated = await this.prisma.$transaction(async (tx) => {
+        await lockRowForUpdate(tx, 'vehicles', vehicleId);
+
         const existing = await tx.vehicle.findUnique({
           where: { id: vehicleId },
           select: SAFE_VEHICLE_SELECT,
@@ -291,9 +295,10 @@ export class VehiclesService {
               : existing.archivedAt;
 
         if (nextStatus === 'ARCHIVED') {
-          await this.closeActiveVehicleAssignmentInTx(
+          await closeActiveAssignmentInTx(
             tx,
-            vehicleId,
+            this.auditService,
+            { vehicleId },
             nowUtc,
             actor,
             input.reason ?? 'VEHICLE_ARCHIVED',
@@ -377,108 +382,144 @@ export class VehiclesService {
   ): Promise<VehicleAssignmentDto> {
     const normalizedNotes = notes === undefined ? undefined : notes ? notes.trim() || null : null;
 
-    return this.prisma.$transaction(async (tx) => {
-      await this.assertAssignmentEligibleInTx(tx, vehicleId, driverId);
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        // Deterministic lock ordering (vehicles -> drivers) prevents concurrent swap deadlocks.
+        await lockRowForUpdate(tx, 'vehicles', vehicleId);
+        await lockRowForUpdate(tx, 'drivers', driverId);
+        await this.assertAssignmentEligibleInTx(tx, vehicleId, driverId);
 
-      const [activeOnVehicle, activeOnDriver] = await Promise.all([
-        tx.vehicleAssignment.findFirst({
-          where: { vehicleId, isCurrent: true },
-          include: ASSIGNMENT_INCLUDE,
-        }),
-        tx.vehicleAssignment.findFirst({
-          where: { driverId, isCurrent: true },
-          include: ASSIGNMENT_INCLUDE,
-        }),
-      ]);
-
-      // Idempotent return when the exact (vehicleId, driverId) pair is already active.
-      if (activeOnVehicle && activeOnVehicle.driverId === driverId) {
-        if (normalizedNotes !== undefined && normalizedNotes !== activeOnVehicle.notes) {
-          const updatedSame = await tx.vehicleAssignment.update({
-            where: { id: activeOnVehicle.id },
-            data: { notes: normalizedNotes },
+        const [activeOnVehicle, activeOnDriver] = await Promise.all([
+          tx.vehicleAssignment.findFirst({
+            where: { vehicleId, isCurrent: true },
             include: ASSIGNMENT_INCLUDE,
-          });
-          return toVehicleAssignmentDto(updatedSame as unknown as VehicleAssignmentRowForDto);
+          }),
+          tx.vehicleAssignment.findFirst({
+            where: { driverId, isCurrent: true },
+            include: ASSIGNMENT_INCLUDE,
+          }),
+        ]);
+
+        // Idempotent return when the exact (vehicleId, driverId) pair is already active.
+        if (activeOnVehicle && activeOnVehicle.driverId === driverId) {
+          if (normalizedNotes !== undefined && normalizedNotes !== activeOnVehicle.notes) {
+            const updatedSame = await tx.vehicleAssignment.update({
+              where: { id: activeOnVehicle.id },
+              data: { notes: normalizedNotes },
+              include: ASSIGNMENT_INCLUDE,
+            });
+            await this.auditService.record(
+              {
+                actorUserId: actor.userId ?? null,
+                actorRole: actor.actorRole ?? null,
+                action: 'VEHICLE_DRIVER_ASSIGNMENT_UPDATED',
+                entityType: 'VehicleAssignment',
+                entityId: updatedSame.id,
+                beforeState: {
+                  vehicleId,
+                  driverId,
+                  notes: activeOnVehicle.notes ?? null,
+                },
+                afterState: {
+                  vehicleId,
+                  driverId,
+                  notes: normalizedNotes,
+                },
+                ipAddress: actor.ipAddress ?? null,
+                userAgent: actor.userAgent ?? null,
+                traceId: actor.traceId ?? null,
+              },
+              tx,
+            );
+            return toVehicleAssignmentDto(updatedSame as unknown as VehicleAssignmentRowForDto);
+          }
+          return toVehicleAssignmentDto(activeOnVehicle as unknown as VehicleAssignmentRowForDto);
         }
-        return toVehicleAssignmentDto(activeOnVehicle as unknown as VehicleAssignmentRowForDto);
-      }
 
-      const nowUtc = new Date();
-      const closedAssignments: Array<{ id: string; vehicleId: string; driverId: string }> = [];
-      let latestAssignedAtMs = nowUtc.getTime();
+        const nowUtc = new Date();
+        const closedAssignments: Array<{ id: string; vehicleId: string; driverId: string }> = [];
+        let latestAssignedAtMs = nowUtc.getTime();
 
-      if (activeOnVehicle) {
-        closedAssignments.push({
-          id: activeOnVehicle.id,
-          vehicleId: activeOnVehicle.vehicleId,
-          driverId: activeOnVehicle.driverId,
-        });
-        latestAssignedAtMs = Math.max(latestAssignedAtMs, activeOnVehicle.assignedAt.getTime());
-      }
-      if (activeOnDriver && activeOnDriver.id !== activeOnVehicle?.id) {
-        closedAssignments.push({
-          id: activeOnDriver.id,
-          vehicleId: activeOnDriver.vehicleId,
-          driverId: activeOnDriver.driverId,
-        });
-        latestAssignedAtMs = Math.max(latestAssignedAtMs, activeOnDriver.assignedAt.getTime());
-      }
+        if (activeOnVehicle) {
+          closedAssignments.push({
+            id: activeOnVehicle.id,
+            vehicleId: activeOnVehicle.vehicleId,
+            driverId: activeOnVehicle.driverId,
+          });
+          latestAssignedAtMs = Math.max(latestAssignedAtMs, activeOnVehicle.assignedAt.getTime());
+        }
+        if (activeOnDriver && activeOnDriver.id !== activeOnVehicle?.id) {
+          closedAssignments.push({
+            id: activeOnDriver.id,
+            vehicleId: activeOnDriver.vehicleId,
+            driverId: activeOnDriver.driverId,
+          });
+          latestAssignedAtMs = Math.max(latestAssignedAtMs, activeOnDriver.assignedAt.getTime());
+        }
 
-      const effectiveTimestamp = new Date(latestAssignedAtMs);
-      if (closedAssignments.length > 0) {
-        await tx.vehicleAssignment.updateMany({
-          where: {
-            isCurrent: true,
-            OR: [{ vehicleId }, { driverId }],
-          },
+        const effectiveTimestamp = new Date(latestAssignedAtMs);
+        if (closedAssignments.length > 0) {
+          await tx.vehicleAssignment.updateMany({
+            where: {
+              isCurrent: true,
+              OR: [{ vehicleId }, { driverId }],
+            },
+            data: {
+              isCurrent: false,
+              unassignedAt: effectiveTimestamp,
+            },
+          });
+        }
+
+        const created = await tx.vehicleAssignment.create({
           data: {
-            isCurrent: false,
-            unassignedAt: effectiveTimestamp,
-          },
-        });
-      }
-
-      const created = await tx.vehicleAssignment.create({
-        data: {
-          vehicleId,
-          driverId,
-          assignedByUserId: actor.userId ?? null,
-          assignedAt: effectiveTimestamp,
-          unassignedAt: null,
-          isCurrent: true,
-          notes: normalizedNotes ?? null,
-        },
-        include: ASSIGNMENT_INCLUDE,
-      });
-
-      await this.auditService.record(
-        {
-          actorUserId: actor.userId ?? null,
-          actorRole: actor.actorRole ?? null,
-          action: 'VEHICLE_DRIVER_ASSIGNED',
-          entityType: 'VehicleAssignment',
-          entityId: created.id,
-          beforeState:
-            closedAssignments.length > 0
-              ? { closedAssignments }
-              : { previousAssignment: null },
-          afterState: {
-            assignmentId: created.id,
             vehicleId,
             driverId,
-            assignedAt: effectiveTimestamp.toISOString(),
-            ...(normalizedNotes ? { notes: normalizedNotes } : {}),
+            assignedByUserId: actor.userId ?? null,
+            assignedAt: effectiveTimestamp,
+            unassignedAt: null,
+            isCurrent: true,
+            notes: normalizedNotes ?? null,
           },
-          ipAddress: actor.ipAddress ?? null,
-          userAgent: actor.userAgent ?? null,
-          traceId: actor.traceId ?? null,
-        },
-        tx,
-      );
+          include: ASSIGNMENT_INCLUDE,
+        });
 
-      return toVehicleAssignmentDto(created as unknown as VehicleAssignmentRowForDto);
-    });
+        await this.auditService.record(
+          {
+            actorUserId: actor.userId ?? null,
+            actorRole: actor.actorRole ?? null,
+            action: 'VEHICLE_DRIVER_ASSIGNED',
+            entityType: 'VehicleAssignment',
+            entityId: created.id,
+            beforeState:
+              closedAssignments.length > 0
+                ? { closedAssignments }
+                : { previousAssignment: null },
+            afterState: {
+              assignmentId: created.id,
+              vehicleId,
+              driverId,
+              assignedAt: effectiveTimestamp.toISOString(),
+              ...(normalizedNotes ? { notes: normalizedNotes } : {}),
+            },
+            ipAddress: actor.ipAddress ?? null,
+            userAgent: actor.userAgent ?? null,
+            traceId: actor.traceId ?? null,
+          },
+          tx,
+        );
+
+        return toVehicleAssignmentDto(created as unknown as VehicleAssignmentRowForDto);
+      });
+    } catch (error) {
+      if (isUniqueConstraintError(error)) {
+        throw new ConflictException({
+          errorCode: 'VEHICLE_ASSIGNMENT_CONFLICT',
+          message: 'تعارض في تعيين السائق للمركبة، يرجى المحاولة مرة أخرى',
+        });
+      }
+      throw error;
+    }
   }
 
   /**
@@ -491,66 +532,78 @@ export class VehiclesService {
   ): Promise<VehicleAssignmentDto> {
     const normalizedReason = reason ? reason.trim() || null : null;
 
-    return this.prisma.$transaction(async (tx) => {
-      const vehicle = await tx.vehicle.findUnique({
-        where: { id: vehicleId },
-        select: { id: true },
-      });
-      if (!vehicle) {
-        throw new NotFoundException({
-          errorCode: 'VEHICLE_NOT_FOUND',
-          message: 'المركبة غير موجودة',
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        await lockRowForUpdate(tx, 'vehicles', vehicleId);
+
+        const vehicle = await tx.vehicle.findUnique({
+          where: { id: vehicleId },
+          select: { id: true },
         });
-      }
+        if (!vehicle) {
+          throw new NotFoundException({
+            errorCode: 'VEHICLE_NOT_FOUND',
+            message: 'المركبة غير موجودة',
+          });
+        }
 
-      const active = await tx.vehicleAssignment.findFirst({
-        where: { vehicleId, isCurrent: true },
-        include: ASSIGNMENT_INCLUDE,
-      });
-      if (!active) {
-        throw new ConflictException({
-          errorCode: 'VEHICLE_NOT_ASSIGNED',
-          message: 'لا يوجد سائق معين حالياً لهذه المركبة',
+        const active = await tx.vehicleAssignment.findFirst({
+          where: { vehicleId, isCurrent: true },
+          include: ASSIGNMENT_INCLUDE,
         });
-      }
+        if (!active) {
+          throw new ConflictException({
+            errorCode: 'VEHICLE_NOT_ASSIGNED',
+            message: 'لا يوجد سائق معين حالياً لهذه المركبة',
+          });
+        }
 
-      const unassignedAt = new Date(Math.max(Date.now(), active.assignedAt.getTime()));
-      const closed = await tx.vehicleAssignment.update({
-        where: { id: active.id },
-        data: {
-          isCurrent: false,
-          unassignedAt,
-        },
-        include: ASSIGNMENT_INCLUDE,
-      });
-
-      await this.auditService.record(
-        {
-          actorUserId: actor.userId ?? null,
-          actorRole: actor.actorRole ?? null,
-          action: 'VEHICLE_DRIVER_UNASSIGNED',
-          entityType: 'VehicleAssignment',
-          entityId: closed.id,
-          beforeState: {
-            vehicleId: active.vehicleId,
-            driverId: active.driverId,
-            assignedAt: active.assignedAt,
-            isCurrent: true,
-          },
-          afterState: {
+        const unassignedAt = new Date(Math.max(Date.now(), active.assignedAt.getTime()));
+        const closed = await tx.vehicleAssignment.update({
+          where: { id: active.id },
+          data: {
             isCurrent: false,
-            unassignedAt: unassignedAt.toISOString(),
-            ...(normalizedReason ? { reason: normalizedReason } : {}),
+            unassignedAt,
           },
-          ipAddress: actor.ipAddress ?? null,
-          userAgent: actor.userAgent ?? null,
-          traceId: actor.traceId ?? null,
-        },
-        tx,
-      );
+          include: ASSIGNMENT_INCLUDE,
+        });
 
-      return toVehicleAssignmentDto(closed as unknown as VehicleAssignmentRowForDto);
-    });
+        await this.auditService.record(
+          {
+            actorUserId: actor.userId ?? null,
+            actorRole: actor.actorRole ?? null,
+            action: 'VEHICLE_DRIVER_UNASSIGNED',
+            entityType: 'VehicleAssignment',
+            entityId: closed.id,
+            beforeState: {
+              vehicleId: active.vehicleId,
+              driverId: active.driverId,
+              assignedAt: active.assignedAt,
+              isCurrent: true,
+            },
+            afterState: {
+              isCurrent: false,
+              unassignedAt: unassignedAt.toISOString(),
+              ...(normalizedReason ? { reason: normalizedReason } : {}),
+            },
+            ipAddress: actor.ipAddress ?? null,
+            userAgent: actor.userAgent ?? null,
+            traceId: actor.traceId ?? null,
+          },
+          tx,
+        );
+
+        return toVehicleAssignmentDto(closed as unknown as VehicleAssignmentRowForDto);
+      });
+    } catch (error) {
+      if (isUniqueConstraintError(error)) {
+        throw new ConflictException({
+          errorCode: 'VEHICLE_ASSIGNMENT_CONFLICT',
+          message: 'تعارض أثناء إلغاء تعيين السائق',
+        });
+      }
+      throw error;
+    }
   }
 
   /**
@@ -644,55 +697,5 @@ export class VehiclesService {
         message: 'حساب المستخدم الخاص بالسائق غير نشط',
       });
     }
-  }
-
-  private async closeActiveVehicleAssignmentInTx(
-    tx: Prisma.TransactionClient,
-    vehicleId: string,
-    nowUtc: Date,
-    actor: VehiclesActorContext,
-    reason: string,
-  ): Promise<void> {
-    const activeAssignment = await tx.vehicleAssignment.findFirst({
-      where: { vehicleId, isCurrent: true },
-    });
-    if (!activeAssignment) {
-      return;
-    }
-
-    const unassignedAt = new Date(
-      Math.max(nowUtc.getTime(), activeAssignment.assignedAt.getTime()),
-    );
-    await tx.vehicleAssignment.updateMany({
-      where: { vehicleId, isCurrent: true },
-      data: {
-        isCurrent: false,
-        unassignedAt,
-      },
-    });
-
-    await this.auditService.record(
-      {
-        actorUserId: actor.userId ?? null,
-        actorRole: actor.actorRole ?? null,
-        action: 'VEHICLE_DRIVER_UNASSIGNED',
-        entityType: 'VehicleAssignment',
-        entityId: activeAssignment.id,
-        beforeState: {
-          vehicleId: activeAssignment.vehicleId,
-          driverId: activeAssignment.driverId,
-          isCurrent: true,
-        },
-        afterState: {
-          isCurrent: false,
-          unassignedAt: unassignedAt.toISOString(),
-          reason,
-        },
-        ipAddress: actor.ipAddress ?? null,
-        userAgent: actor.userAgent ?? null,
-        traceId: actor.traceId ?? null,
-      },
-      tx,
-    );
   }
 }

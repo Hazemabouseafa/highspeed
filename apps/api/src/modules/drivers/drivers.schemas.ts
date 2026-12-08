@@ -96,9 +96,13 @@ export const updateDriverSchema = z
     notes: z.string().trim().max(500).nullable().optional(),
     reason: z.string().trim().max(500).optional(),
   })
-  .refine((val) => Object.values(val).some((entry) => entry !== undefined), {
-    message: 'يجب توفير حقل واحد على الأقل للتحديث',
-  });
+  .refine(
+    ({ reason: _reason, ...updatable }) =>
+      Object.values(updatable).some((entry) => entry !== undefined),
+    {
+      message: 'يجب توفير حقل واحد على الأقل للتحديث',
+    },
+  );
 
 export type UpdateDriverInput = z.infer<typeof updateDriverSchema>;
 
@@ -131,6 +135,7 @@ export interface DriverDto {
     primaryRole: UserRole;
     status: UserAccountStatus;
     preferredLocale: string;
+    archivedAt: Date | null;
   };
   currentAssignment: DriverCurrentAssignmentSummaryDto | null;
 }
@@ -176,6 +181,7 @@ export interface DriverRowForDto {
     primaryRole: UserRole;
     status: UserAccountStatus;
     preferredLocale: string;
+    archivedAt: Date | null;
   };
   vehicleAssignments?: Array<{
     id: string;
@@ -209,6 +215,7 @@ export function toDriverDto(row: DriverRowForDto): DriverDto {
       primaryRole: row.user.primaryRole,
       status: row.user.status,
       preferredLocale: row.user.preferredLocale,
+      archivedAt: row.user.archivedAt ?? null,
     },
     currentAssignment:
       active && active.vehicle

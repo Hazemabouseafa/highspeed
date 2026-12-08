@@ -8,7 +8,9 @@ import {
 import type { DriverStatus, Prisma, UserAccountStatus } from '@prisma/client';
 import { UserRole } from '@smart-fleet/shared/enums';
 import { normalizeEgyptPhone } from '@smart-fleet/shared/schemas/booking';
+import { closeActiveAssignmentInTx } from '../../common/utils/fleet-assignment-tx';
 import { isUniqueConstraintError } from '../../common/utils/prisma-errors';
+import { lockRowForUpdate } from '../../common/utils/prisma-locks';
 import { AuditService } from '../audit/audit.service';
 import { PasswordService } from '../auth/password.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -227,6 +229,8 @@ export class DriversService {
 
     try {
       const updated = await this.prisma.$transaction(async (tx) => {
+        await lockRowForUpdate(tx, 'drivers', driverId);
+
         const existing = await tx.driver.findUnique({
           where: { id: driverId },
           include: DRIVER_WITH_ACTIVE_ASSIGNMENT_INCLUDE,
@@ -252,37 +256,56 @@ export class DriversService {
           }
         }
 
-        const nextStatus = (input.status ?? existing.status) as DriverStatus;
-        const nextArchivedAt =
-          input.status === 'ARCHIVED'
-            ? (existing.archivedAt ?? nowUtc)
-            : input.status !== undefined
-              ? null
-              : existing.archivedAt;
-
-        const nextAvailableForFlexible =
-          nextStatus === 'ARCHIVED' || nextStatus === 'SUSPENDED'
-            ? false
-            : (input.isAvailableForFlexible ?? existing.isAvailableForFlexible);
-
         const nextUserStatus = this.resolveNextUserStatus(
           input,
           existing.user.primaryRole as UserRole,
           existing.userId,
           actor,
         );
+        const effectiveUserStatus = nextUserStatus ?? existing.user.status;
+
+        const requestedStatus = (input.status ?? existing.status) as DriverStatus;
+        const nextStatus: DriverStatus =
+          effectiveUserStatus === 'ARCHIVED'
+            ? 'ARCHIVED'
+            : effectiveUserStatus === 'SUSPENDED'
+              ? requestedStatus === 'ARCHIVED'
+                ? 'ARCHIVED'
+                : 'SUSPENDED'
+              : requestedStatus;
+
+        const nextArchivedAt =
+          nextStatus === 'ARCHIVED'
+            ? (existing.archivedAt ?? nowUtc)
+            : input.status !== undefined
+              ? null
+              : existing.archivedAt;
+
+        const nextAvailableForFlexible =
+          nextStatus === 'ARCHIVED' ||
+          nextStatus === 'SUSPENDED' ||
+          effectiveUserStatus === 'ARCHIVED' ||
+          effectiveUserStatus === 'SUSPENDED'
+            ? false
+            : (input.isAvailableForFlexible ?? existing.isAvailableForFlexible);
 
         if (nextUserStatus !== undefined) {
           await tx.user.update({
             where: { id: existing.userId },
             data: {
               status: nextUserStatus,
-              archivedAt: nextUserStatus === 'ARCHIVED' ? nowUtc : null,
+              archivedAt:
+                nextUserStatus === 'ARCHIVED' ? (existing.user.archivedAt ?? nowUtc) : null,
             },
           });
         }
 
-        if (nextStatus === 'ARCHIVED' || nextStatus === 'SUSPENDED') {
+        if (
+          nextStatus === 'ARCHIVED' ||
+          nextStatus === 'SUSPENDED' ||
+          effectiveUserStatus === 'ARCHIVED' ||
+          effectiveUserStatus === 'SUSPENDED'
+        ) {
           await this.closeActiveDriverAssignmentInTx(
             tx,
             driverId,
@@ -292,7 +315,6 @@ export class DriversService {
           );
         }
 
-        const effectiveUserStatus = nextUserStatus ?? existing.user.status;
         if (effectiveUserStatus === 'ARCHIVED' || effectiveUserStatus === 'SUSPENDED') {
           await tx.userSession.updateMany({
             where: { userId: existing.userId, revokedAt: null },
@@ -310,7 +332,9 @@ export class DriversService {
             ...(input.nationalIdLast4 !== undefined
               ? { nationalIdLast4: input.nationalIdLast4 }
               : {}),
-            ...(input.status !== undefined ? { status: nextStatus } : {}),
+            ...(input.status !== undefined || nextStatus !== existing.status
+              ? { status: nextStatus }
+              : {}),
             archivedAt: nextArchivedAt,
             isAvailableForFlexible: nextAvailableForFlexible,
             ...(input.notes !== undefined ? { notes: input.notes } : {}),
@@ -532,47 +556,13 @@ export class DriversService {
     actor: DriversActorContext,
     reason: string,
   ): Promise<void> {
-    const activeAssignment = await tx.vehicleAssignment.findFirst({
-      where: { driverId, isCurrent: true },
-    });
-    if (!activeAssignment) {
-      return;
-    }
-
-    // Preserve check constraint invariant unassigned_at >= assigned_at even on tight clock steps.
-    const unassignedAt = new Date(
-      Math.max(nowUtc.getTime(), activeAssignment.assignedAt.getTime()),
-    );
-    await tx.vehicleAssignment.updateMany({
-      where: { driverId, isCurrent: true },
-      data: {
-        isCurrent: false,
-        unassignedAt,
-      },
-    });
-
-    await this.auditService.record(
-      {
-        actorUserId: actor.userId ?? null,
-        actorRole: actor.actorRole ?? null,
-        action: 'VEHICLE_DRIVER_UNASSIGNED',
-        entityType: 'VehicleAssignment',
-        entityId: activeAssignment.id,
-        beforeState: {
-          vehicleId: activeAssignment.vehicleId,
-          driverId: activeAssignment.driverId,
-          isCurrent: true,
-        },
-        afterState: {
-          isCurrent: false,
-          unassignedAt: unassignedAt.toISOString(),
-          reason,
-        },
-        ipAddress: actor.ipAddress ?? null,
-        userAgent: actor.userAgent ?? null,
-        traceId: actor.traceId ?? null,
-      },
+    await closeActiveAssignmentInTx(
       tx,
+      this.auditService,
+      { driverId },
+      nowUtc,
+      actor,
+      reason,
     );
   }
 

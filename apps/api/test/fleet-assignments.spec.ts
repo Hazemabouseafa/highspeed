@@ -418,6 +418,7 @@ function createInMemoryFleetPrisma() {
     permissions,
     rolePermissions,
     auditLogs,
+    $queryRaw: vi.fn().mockResolvedValue([]),
     ping: vi.fn().mockResolvedValue({
       dbOk: true,
       postgisOk: true,
@@ -669,7 +670,9 @@ function createInMemoryFleetPrisma() {
         });
         filtered.sort((a, b) => {
           if (a.isCurrent !== b.isCurrent) return a.isCurrent ? -1 : 1;
-          return b.assignedAt.getTime() - a.assignedAt.getTime();
+          const assignedDiff = b.assignedAt.getTime() - a.assignedAt.getTime();
+          if (assignedDiff !== 0) return assignedDiff;
+          return b.createdAt.getTime() - a.createdAt.getTime();
         });
         return filtered.slice(skip, skip + take).map((va) => hydrateAssignment(va, include));
       }),
@@ -1851,5 +1854,520 @@ describe('DriversModule, VehiclesModule & Transactional VehicleAssignment Histor
     );
     expect(currentAfterRollback).toHaveLength(1);
     expect(currentAfterRollback[0]?.driverId).toBe(d1.id);
+  });
+
+  it('acquires deterministic FOR UPDATE row locks via $queryRaw and maps P2002 assignment races to 409 Conflict', async () => {
+    const vehiclesService = app!.get(VehiclesService);
+    const driversService = app!.get(DriversService);
+    const admin = await seedUser({
+      phone: '+201000000060',
+      email: 'lock.admin@smartfleet.eg',
+      password: 'AdminPass#2026',
+      fullName: 'مدير الأقفال',
+      primaryRole: 'ADMIN',
+    });
+
+    const d1 = await driversService.createDriver(
+      {
+        user: {
+          fullName: 'سائق قفل 1',
+          phone: '01077770001',
+          password: 'DriverPass#2026',
+          preferredLocale: 'ar',
+        },
+        licenseNumber: 'LIC-LOCK-1',
+        licenseExpiryAt: new Date('2029-01-01T00:00:00.000Z'),
+        status: 'ACTIVE',
+        isAvailableForFlexible: true,
+      },
+      { userId: admin.id, actorRole: UserRole.ADMIN },
+    );
+
+    const v1 = await vehiclesService.createVehicle(
+      {
+        plateNumber: 'ق ف ل 101',
+        fleetCode: 'LOCK-V1',
+        make: 'Toyota',
+        model: 'HiAce',
+        vehicleType: 'MINIBUS',
+        seatCapacity: 14,
+        status: 'ACTIVE',
+      },
+      { userId: admin.id, actorRole: UserRole.ADMIN },
+    );
+
+    prismaMock.$queryRaw.mockClear();
+
+    await vehiclesService.assignDriverToVehicle(
+      v1.id,
+      d1.id,
+      { userId: admin.id, actorRole: UserRole.ADMIN },
+      'تعيين بأقفال صفوف',
+    );
+
+    const assignLockQueries = prismaMock.$queryRaw.mock.calls.map((call) => ({
+      sql: (call[0] as TemplateStringsArray).join('?'),
+      param: call[1],
+    }));
+    expect(assignLockQueries).toEqual([
+      { sql: 'SELECT id FROM vehicles WHERE id = ?::uuid FOR UPDATE', param: v1.id },
+      { sql: 'SELECT id FROM drivers WHERE id = ?::uuid FOR UPDATE', param: d1.id },
+    ]);
+
+    // Unassigning locks the vehicle row FOR UPDATE
+    prismaMock.$queryRaw.mockClear();
+    await vehiclesService.unassignVehicle(v1.id, { userId: admin.id, actorRole: UserRole.ADMIN });
+    expect(
+      prismaMock.$queryRaw.mock.calls.map((call) => ({
+        sql: (call[0] as TemplateStringsArray).join('?'),
+        param: call[1],
+      })),
+    ).toEqual([{ sql: 'SELECT id FROM vehicles WHERE id = ?::uuid FOR UPDATE', param: v1.id }]);
+
+    // Archiving vehicle / suspending driver also lock target rows FOR UPDATE
+    prismaMock.$queryRaw.mockClear();
+    await vehiclesService.updateVehicle(
+      v1.id,
+      { status: 'ARCHIVED' },
+      { userId: admin.id, actorRole: UserRole.ADMIN },
+    );
+    expect(
+      prismaMock.$queryRaw.mock.calls.map((call) => ({
+        sql: (call[0] as TemplateStringsArray).join('?'),
+        param: call[1],
+      })),
+    ).toEqual([{ sql: 'SELECT id FROM vehicles WHERE id = ?::uuid FOR UPDATE', param: v1.id }]);
+
+    prismaMock.$queryRaw.mockClear();
+    await driversService.updateDriver(
+      d1.id,
+      { status: 'SUSPENDED' },
+      { userId: admin.id, actorRole: UserRole.ADMIN },
+    );
+    expect(
+      prismaMock.$queryRaw.mock.calls.map((call) => ({
+        sql: (call[0] as TemplateStringsArray).join('?'),
+        param: call[1],
+      })),
+    ).toEqual([{ sql: 'SELECT id FROM drivers WHERE id = ?::uuid FOR UPDATE', param: d1.id }]);
+
+    // P2002 race inside assignDriverToVehicle maps cleanly to 409 ConflictException (not 500)
+    const d2 = await driversService.createDriver(
+      {
+        user: {
+          fullName: 'سائق سباق 2',
+          phone: '01077770002',
+          password: 'DriverPass#2026',
+          preferredLocale: 'ar',
+        },
+        licenseNumber: 'LIC-RACE-2',
+        licenseExpiryAt: new Date('2029-01-01T00:00:00.000Z'),
+        status: 'ACTIVE',
+        isAvailableForFlexible: true,
+      },
+      { userId: admin.id, actorRole: UserRole.ADMIN },
+    );
+    const v2 = await vehiclesService.createVehicle(
+      {
+        plateNumber: 'س ب ق 202',
+        fleetCode: 'RACE-V2',
+        make: 'Toyota',
+        model: 'HiAce',
+        vehicleType: 'MINIBUS',
+        seatCapacity: 14,
+        status: 'ACTIVE',
+      },
+      { userId: admin.id, actorRole: UserRole.ADMIN },
+    );
+
+    prismaMock.vehicleAssignment.create.mockRejectedValueOnce(
+      makeUniqueError('vehicle_assignments_active_vehicle_uniq'),
+    );
+    await expect(
+      vehiclesService.assignDriverToVehicle(v2.id, d2.id, {
+        userId: admin.id,
+        actorRole: UserRole.ADMIN,
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+  });
+
+  it('synchronizes driver.status, disables isAvailableForFlexible, closes active assignments, and preserves user.archivedAt when underlying user is suspended or archived', async () => {
+    await seedUser({
+      phone: '+201000000070',
+      email: 'sync.admin@smartfleet.eg',
+      password: 'AdminPass#2026',
+      fullName: 'مدير المزامنة',
+      primaryRole: 'ADMIN',
+    });
+    const adminToken = await loginAs('sync.admin@smartfleet.eg', 'AdminPass#2026');
+
+    const driver1Res = await request(app!.getHttpServer())
+      .post('/api/v1/admin/drivers')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        user: {
+          fullName: 'سائق مزامنة إيقاف',
+          phone: '01088880001',
+          password: 'DriverPass#2026',
+        },
+        licenseNumber: 'LIC-SYNC-1',
+        licenseExpiryAt: '2029-01-01T00:00:00.000Z',
+        status: 'ACTIVE',
+        isAvailableForFlexible: true,
+      })
+      .expect(201);
+
+    const driver2Res = await request(app!.getHttpServer())
+      .post('/api/v1/admin/drivers')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        user: {
+          fullName: 'سائق مزامنة أرشفة',
+          phone: '01088880002',
+          password: 'DriverPass#2026',
+        },
+        licenseNumber: 'LIC-SYNC-2',
+        licenseExpiryAt: '2029-01-01T00:00:00.000Z',
+        status: 'ACTIVE',
+        isAvailableForFlexible: true,
+      })
+      .expect(201);
+
+    await loginAs('01088880001', 'DriverPass#2026');
+    await loginAs('01088880002', 'DriverPass#2026');
+
+    const v1Res = await request(app!.getHttpServer())
+      .post('/api/v1/admin/vehicles')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        plateNumber: 'م ز م 101',
+        fleetCode: 'SYNC-V1',
+        make: 'Toyota',
+        model: 'HiAce',
+        vehicleType: 'MINIBUS',
+        seatCapacity: 14,
+      })
+      .expect(201);
+
+    const v2Res = await request(app!.getHttpServer())
+      .post('/api/v1/admin/vehicles')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        plateNumber: 'م ز م 102',
+        fleetCode: 'SYNC-V2',
+        make: 'Toyota',
+        model: 'Coaster',
+        vehicleType: 'COACH',
+        seatCapacity: 28,
+      })
+      .expect(201);
+
+    await request(app!.getHttpServer())
+      .post(`/api/v1/admin/vehicles/${v1Res.body.id}/assign-driver`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ driverId: driver1Res.body.id })
+      .expect(200);
+
+    await request(app!.getHttpServer())
+      .post(`/api/v1/admin/vehicles/${v2Res.body.id}/assign-driver`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ driverId: driver2Res.body.id })
+      .expect(200);
+
+    // 1) Suspending ONLY via userStatus (even with conflicting status/isAvailableForFlexible) enforces SUSPENDED, disables flexible, closes assignment, revokes sessions
+    const suspendedRes = await request(app!.getHttpServer())
+      .patch(`/api/v1/admin/drivers/${driver1Res.body.id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        userStatus: 'SUSPENDED',
+        status: 'ACTIVE',
+        isAvailableForFlexible: true,
+        reason: 'إيقاف حساب المستخدم',
+      })
+      .expect(200);
+
+    expect(suspendedRes.body.status).toBe('SUSPENDED');
+    expect(suspendedRes.body.isAvailableForFlexible).toBe(false);
+    expect(suspendedRes.body.user.status).toBe('SUSPENDED');
+    expect(suspendedRes.body.user.archivedAt).toBeNull();
+    expect(suspendedRes.body.currentAssignment).toBeNull();
+    expect(
+      prismaMock.vehicleAssignments.filter(
+        (va) => va.driverId === driver1Res.body.id && va.isCurrent,
+      ),
+    ).toHaveLength(0);
+    expect(
+      prismaMock.sessions.filter((s) => s.userId === driver1Res.body.userId && s.revokedAt === null),
+    ).toHaveLength(0);
+
+    // 2) Archiving via archiveUser: true enforces ARCHIVED, disables flexible, closes assignment, preserves user.archivedAt
+    const archivedRes = await request(app!.getHttpServer())
+      .patch(`/api/v1/admin/drivers/${driver2Res.body.id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        archiveUser: true,
+        reason: 'أرشفة حساب المستخدم',
+      })
+      .expect(200);
+
+    expect(archivedRes.body.status).toBe('ARCHIVED');
+    expect(archivedRes.body.archivedAt).toBeTruthy();
+    expect(archivedRes.body.isAvailableForFlexible).toBe(false);
+    expect(archivedRes.body.user.status).toBe('ARCHIVED');
+    expect(archivedRes.body.user.archivedAt).toBeTruthy();
+    expect(archivedRes.body.currentAssignment).toBeNull();
+    expect(
+      prismaMock.vehicleAssignments.filter(
+        (va) => va.driverId === driver2Res.body.id && va.isCurrent,
+      ),
+    ).toHaveLength(0);
+    expect(
+      prismaMock.sessions.filter((s) => s.userId === driver2Res.body.userId && s.revokedAt === null),
+    ).toHaveLength(0);
+
+    // Re-fetching driver preserves user.archivedAt and re-archiving does not overwrite existing user.archivedAt
+    const firstUserArchivedAt = archivedRes.body.user.archivedAt;
+    const fetchedArchived = await request(app!.getHttpServer())
+      .get(`/api/v1/admin/drivers/${driver2Res.body.id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200);
+    expect(fetchedArchived.body.user.archivedAt).toBe(firstUserArchivedAt);
+
+    const reArchived = await request(app!.getHttpServer())
+      .patch(`/api/v1/admin/drivers/${driver2Res.body.id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ userStatus: 'ARCHIVED' })
+      .expect(200);
+    expect(reArchived.body.user.archivedAt).toBe(firstUserArchivedAt);
+  });
+
+  it('audits idempotent assignment notes updates, rejects reason-only PATCH payloads (400), preserves tie-break ordering, and covers 409/400/404 error paths', async () => {
+    const admin = await seedUser({
+      phone: '+201000000080',
+      email: 'errors.admin@smartfleet.eg',
+      password: 'AdminPass#2026',
+      fullName: 'مدير الأخطاء',
+      primaryRole: 'ADMIN',
+    });
+    const suspendedCandidate = await seedUser({
+      phone: '+201000000081',
+      email: 'suspended.candidate@smartfleet.eg',
+      password: 'CustPass#2026',
+      fullName: 'مرشح موقوف',
+      primaryRole: 'CUSTOMER',
+      status: 'SUSPENDED',
+    });
+    const adminToken = await loginAs('errors.admin@smartfleet.eg', 'AdminPass#2026');
+
+    const d1Res = await request(app!.getHttpServer())
+      .post('/api/v1/admin/drivers')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        user: {
+          fullName: 'سائق اختبار أخطاء 1',
+          phone: '01099990001',
+          email: 'err.drv1@smartfleet.eg',
+          password: 'DriverPass#2026',
+        },
+        licenseNumber: 'LIC-ERR-1',
+        licenseExpiryAt: '2029-01-01T00:00:00.000Z',
+        status: 'ACTIVE',
+      })
+      .expect(201);
+
+    const d2Res = await request(app!.getHttpServer())
+      .post('/api/v1/admin/drivers')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        user: {
+          fullName: 'سائق اختبار أخطاء 2',
+          phone: '01099990002',
+          email: 'err.drv2@smartfleet.eg',
+          password: 'DriverPass#2026',
+        },
+        licenseNumber: 'LIC-ERR-2',
+        licenseExpiryAt: '2029-01-01T00:00:00.000Z',
+        status: 'ACTIVE',
+      })
+      .expect(201);
+
+    const v1Res = await request(app!.getHttpServer())
+      .post('/api/v1/admin/vehicles')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        plateNumber: 'خ ط أ 101',
+        fleetCode: 'ERR-V1',
+        make: 'Toyota',
+        model: 'HiAce',
+        vehicleType: 'MINIBUS',
+        seatCapacity: 14,
+      })
+      .expect(201);
+
+    const v2Res = await request(app!.getHttpServer())
+      .post('/api/v1/admin/vehicles')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        plateNumber: 'خ ط أ 102',
+        fleetCode: 'ERR-V2',
+        make: 'Toyota',
+        model: 'Coaster',
+        vehicleType: 'COACH',
+        seatCapacity: 28,
+      })
+      .expect(201);
+
+    // 400 when PATCH body contains only { reason } or {}
+    await request(app!.getHttpServer())
+      .patch(`/api/v1/admin/drivers/${d1Res.body.id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ reason: 'سبب فقط بدون حقول' })
+      .expect(400);
+
+    await request(app!.getHttpServer())
+      .patch(`/api/v1/admin/vehicles/${v1Res.body.id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ reason: 'سبب فقط بدون حقول' })
+      .expect(400);
+
+    // 409 duplicate phone, duplicate email, duplicate driver profile, duplicate license
+    await request(app!.getHttpServer())
+      .post('/api/v1/admin/drivers')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        user: {
+          fullName: 'هاتف مكرر',
+          phone: '01099990001',
+          password: 'DriverPass#2026',
+        },
+        licenseNumber: 'LIC-ERR-DUP-PHONE',
+        licenseExpiryAt: '2029-01-01T00:00:00.000Z',
+      })
+      .expect(409);
+
+    await request(app!.getHttpServer())
+      .post('/api/v1/admin/drivers')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        user: {
+          fullName: 'بريد مكرر',
+          phone: '01099990009',
+          email: 'err.drv1@smartfleet.eg',
+          password: 'DriverPass#2026',
+        },
+        licenseNumber: 'LIC-ERR-DUP-EMAIL',
+        licenseExpiryAt: '2029-01-01T00:00:00.000Z',
+      })
+      .expect(409);
+
+    await request(app!.getHttpServer())
+      .post('/api/v1/admin/drivers')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        userId: d1Res.body.userId,
+        licenseNumber: 'LIC-ERR-DUP-PROFILE',
+        licenseExpiryAt: '2029-01-01T00:00:00.000Z',
+      })
+      .expect(409);
+
+    await request(app!.getHttpServer())
+      .patch(`/api/v1/admin/drivers/${d2Res.body.id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ licenseNumber: 'LIC-ERR-1' })
+      .expect(409);
+
+    // 400 creating driver profile for inactive (SUSPENDED) user
+    await request(app!.getHttpServer())
+      .post('/api/v1/admin/drivers')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        userId: suspendedCandidate.id,
+        licenseNumber: 'LIC-ERR-SUSP-USER',
+        licenseExpiryAt: '2029-01-01T00:00:00.000Z',
+      })
+      .expect(400);
+
+    // 409 duplicate plateNumber / fleetCode on create & update
+    await request(app!.getHttpServer())
+      .post('/api/v1/admin/vehicles')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        plateNumber: 'خ ط أ 101',
+        fleetCode: 'ERR-V-NEW',
+        make: 'Toyota',
+        model: 'HiAce',
+        vehicleType: 'MINIBUS',
+        seatCapacity: 14,
+      })
+      .expect(409);
+
+    await request(app!.getHttpServer())
+      .patch(`/api/v1/admin/vehicles/${v2Res.body.id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ plateNumber: 'خ ط أ 101' })
+      .expect(409);
+
+    // 404 on unassign-driver when vehicle is missing
+    await request(app!.getHttpServer())
+      .post(`/api/v1/admin/vehicles/${randomUUID()}/unassign-driver`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ reason: 'مركبة غير موجودة' })
+      .expect(404);
+
+    // Idempotent assignDriverToVehicle updates notes AND writes an AuditLog entry
+    const firstAssign = await request(app!.getHttpServer())
+      .post(`/api/v1/admin/vehicles/${v1Res.body.id}/assign-driver`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ driverId: d1Res.body.id, notes: 'ملاحظة أولى' })
+      .expect(200);
+
+    const auditCountBeforeNotesUpdate = prismaMock.auditLogs.length;
+    const notesUpdatedAssign = await request(app!.getHttpServer())
+      .post(`/api/v1/admin/vehicles/${v1Res.body.id}/assign-driver`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ driverId: d1Res.body.id, notes: 'ملاحظة محدثة' })
+      .expect(200);
+
+    expect(notesUpdatedAssign.body.id).toBe(firstAssign.body.id);
+    expect(notesUpdatedAssign.body.notes).toBe('ملاحظة محدثة');
+    expect(prismaMock.auditLogs.length).toBe(auditCountBeforeNotesUpdate + 1);
+    const lastAudit = prismaMock.auditLogs[prismaMock.auditLogs.length - 1]!;
+    expect(lastAudit.entityType).toBe('VehicleAssignment');
+    expect(lastAudit.entityId).toBe(firstAssign.body.id);
+    expect(lastAudit.afterState).toMatchObject({ notes: 'ملاحظة محدثة' });
+
+    // Tie-breaker orderBy: two closed assignments sharing the exact same assignedAt sort by createdAt desc
+    const tiedAssignedAt = new Date('2026-01-01T10:00:00.000Z');
+    prismaMock.vehicleAssignments.push(
+      {
+        id: randomUUID(),
+        vehicleId: v2Res.body.id,
+        driverId: d1Res.body.id,
+        assignedByUserId: admin.id,
+        assignedAt: tiedAssignedAt,
+        unassignedAt: new Date('2026-01-01T11:00:00.000Z'),
+        isCurrent: false,
+        notes: 'أقدم createdAt',
+        createdAt: new Date('2026-01-01T10:00:01.000Z'),
+      },
+      {
+        id: randomUUID(),
+        vehicleId: v2Res.body.id,
+        driverId: d2Res.body.id,
+        assignedByUserId: admin.id,
+        assignedAt: tiedAssignedAt,
+        unassignedAt: new Date('2026-01-01T12:00:00.000Z'),
+        isCurrent: false,
+        notes: 'أحدث createdAt',
+        createdAt: new Date('2026-01-01T10:00:05.000Z'),
+      },
+    );
+
+    const tieHistoryRes = await request(app!.getHttpServer())
+      .get(`/api/v1/admin/vehicles/${v2Res.body.id}/assignments`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200);
+    expect(tieHistoryRes.body.items[0].notes).toBe('أحدث createdAt');
+    expect(tieHistoryRes.body.items[1].notes).toBe('أقدم createdAt');
   });
 });

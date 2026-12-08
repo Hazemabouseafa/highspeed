@@ -57,9 +57,13 @@ export const updateVehicleSchema = z
     status: z.enum(VEHICLE_STATUSES).optional(),
     reason: z.string().trim().max(500).optional(),
   })
-  .refine((val) => Object.values(val).some((entry) => entry !== undefined), {
-    message: 'يجب توفير حقل واحد على الأقل للتحديث',
-  });
+  .refine(
+    ({ reason: _reason, ...updatable }) =>
+      Object.values(updatable).some((entry) => entry !== undefined),
+    {
+      message: 'يجب توفير حقل واحد على الأقل للتحديث',
+    },
+  );
 
 export type UpdateVehicleInput = z.infer<typeof updateVehicleSchema>;
 
@@ -117,6 +121,7 @@ export const SAFE_DRIVER_SUMMARY_USER_SELECT = {
   primaryRole: true,
   status: true,
   preferredLocale: true,
+  archivedAt: true,
 } as const;
 
 export const SAFE_ASSIGNED_BY_USER_SELECT = {
@@ -162,6 +167,7 @@ export interface VehicleAssignmentDriverSummaryDto {
     primaryRole: UserRole;
     status: UserAccountStatus;
     preferredLocale: string;
+    archivedAt: Date | null;
   };
 }
 
@@ -253,6 +259,7 @@ export interface VehicleAssignmentRowForDto {
       primaryRole: UserRole;
       status: UserAccountStatus;
       preferredLocale: string;
+      archivedAt: Date | null;
     };
   } | null;
   assignedByUser?: {
@@ -315,6 +322,7 @@ export function toVehicleAssignmentDto(row: VehicleAssignmentRowForDto): Vehicle
               primaryRole: row.driver.user.primaryRole,
               status: row.driver.user.status,
               preferredLocale: row.driver.user.preferredLocale,
+              archivedAt: row.driver.user.archivedAt ?? null,
             },
           },
         }
