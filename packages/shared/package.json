@@ -1,0 +1,91 @@
+{
+  "name": "@smart-fleet/shared",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/cjs/index.js",
+  "module": "./dist/esm/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "typesVersions": {
+    "*": {
+      "enums": ["./dist/esm/enums.d.ts"],
+      "state-machines": ["./dist/esm/state-machines.d.ts"],
+      "contracts/gps": ["./dist/esm/contracts/gps.d.ts"],
+      "contracts/payment": ["./dist/esm/contracts/payment.d.ts"],
+      "contracts/matching": ["./dist/esm/contracts/matching.d.ts"],
+      "schemas": ["./dist/esm/schemas/index.d.ts"],
+      "schemas/booking": ["./dist/esm/schemas/booking.d.ts"],
+      "utils": ["./dist/esm/utils/index.d.ts"],
+      "utils/formatting": ["./dist/esm/utils/formatting.d.ts"]
+    }
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/esm/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/cjs/index.js"
+    },
+    "./enums": {
+      "types": "./dist/esm/enums.d.ts",
+      "import": "./dist/esm/enums.js",
+      "require": "./dist/cjs/enums.js"
+    },
+    "./state-machines": {
+      "types": "./dist/esm/state-machines.d.ts",
+      "import": "./dist/esm/state-machines.js",
+      "require": "./dist/cjs/state-machines.js"
+    },
+    "./contracts/gps": {
+      "types": "./dist/esm/contracts/gps.d.ts",
+      "import": "./dist/esm/contracts/gps.js",
+      "require": "./dist/cjs/contracts/gps.js"
+    },
+    "./contracts/payment": {
+      "types": "./dist/esm/contracts/payment.d.ts",
+      "import": "./dist/esm/contracts/payment.js",
+      "require": "./dist/cjs/contracts/payment.js"
+    },
+    "./contracts/matching": {
+      "types": "./dist/esm/contracts/matching.d.ts",
+      "import": "./dist/esm/contracts/matching.js",
+      "require": "./dist/cjs/contracts/matching.js"
+    },
+    "./schemas": {
+      "types": "./dist/esm/schemas/index.d.ts",
+      "import": "./dist/esm/schemas/index.js",
+      "require": "./dist/cjs/schemas/index.js"
+    },
+    "./schemas/booking": {
+      "types": "./dist/esm/schemas/booking.d.ts",
+      "import": "./dist/esm/schemas/booking.js",
+      "require": "./dist/cjs/schemas/booking.js"
+    },
+    "./utils": {
+      "types": "./dist/esm/utils/index.d.ts",
+      "import": "./dist/esm/utils/index.js",
+      "require": "./dist/cjs/utils/index.js"
+    },
+    "./utils/formatting": {
+      "types": "./dist/esm/utils/formatting.d.ts",
+      "import": "./dist/esm/utils/formatting.js",
+      "require": "./dist/cjs/utils/formatting.js"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint . --max-warnings 0",
+    "test": "vitest run",
+    "build": "tsc -p tsconfig.build.json && tsc -p tsconfig.cjs.json && node -e \"require('node:fs').writeFileSync('dist/cjs/package.json', JSON.stringify({type:'commonjs'}))\""
+  },
+  "dependencies": {
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@smart-fleet/config": "workspace:*",
+    "@types/node": "^24.0.0",
+    "eslint": "^9.39.5",
+    "typescript": "^5.9.3",
+    "vite": "^6.4.6",
+    "vitest": "^4.1.12"
+  }
+}
