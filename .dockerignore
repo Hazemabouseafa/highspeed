@@ -1,0 +1,41 @@
+# Dependencies
+node_modules
+**/node_modules
+.pnp
+.pnp.*
+
+# Build outputs & caches
+.next
+**/.next
+dist
+**/dist
+build
+**/build
+out
+.turbo
+coverage
+**/coverage
+*.tsbuildinfo
+
+# Version control & local agent state
+.git
+.gitignore
+.superpowers
+
+# Local environment & secret files (never bake secrets into Docker images)
+.env
+.env.local
+.env.production
+.env.*.local
+
+# Logs & OS artifacts
+*.log
+npm-debug.log*
+pnpm-debug.log*
+.DS_Store
+Thumbs.db
+
+# Test artifacts & local SQLite dev DBs
+playwright-report
+test-results
+apps/api/prisma/dev.db*
