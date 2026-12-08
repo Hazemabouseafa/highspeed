@@ -10,7 +10,7 @@ const QUERY_SECRET_PATTERN =
 const COOKIE_ASSIGNMENT_PATTERN =
   /\b((?:set-)?cookie)\s*[:=]\s*(?:"[^"]*"|'[^']*'|`[^`]*`|[^\r\n,;]+)/gi;
 const SENSITIVE_ASSIGNMENT_PATTERN =
-  /\b(ITRACK_[A-Z0-9_]+|JWT_[A-Z0-9_]+|PAYMENT_[A-Z0-9_]+|DATABASE_URL|REDIS_URL|passwordHash|password_hash|password|refreshToken|refresh_token|accessToken|access_token|privateKey|private_key|apiKey|api_key|webhookSecret|webhook_secret|authorization|secret|token)\s*[:=]\s*(?:"[^"]*"|'[^']*'|`[^`]*`|(?:(?:Bearer|Basic)\s+)?[^\s,;'"`&#]+)/gi;
+  /\b(ITRACK_[A-Z0-9_]+|JWT_[A-Z0-9_]+|PAYMENT_[A-Z0-9_]+|GOOGLE_MAPS_[A-Z0-9_]+|x-goog-api-key|DATABASE_URL|REDIS_URL|passwordHash|password_hash|password|refreshToken|refresh_token|accessToken|access_token|privateKey|private_key|apiKey|api_key|webhookSecret|webhook_secret|authorization|secret|token)\s*[:=]\s*(?:"[^"]*"|'[^']*'|`[^`]*`|(?:(?:Bearer|Basic)\s+)?[^\s,;'"`&#]+)/gi;
 const AUTH_SCHEME_PATTERN = /\b(Bearer|Basic)\s+[A-Za-z0-9\-._~+/]+=*/gi;
 const SQL_SNIPPET_PATTERN =
   /\b(?:SELECT\s+.+?\s+FROM\s+\S+|INSERT\s+INTO\s+\S+|UPDATE\s+\S+\s+SET\s+|DELETE\s+FROM\s+\S+)/gi;

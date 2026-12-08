@@ -9,6 +9,7 @@ import { AuthModule } from './modules/auth/auth.module';
 import { DriversModule } from './modules/drivers/drivers.module';
 import { GpsModule } from './modules/gps/gps.module';
 import { HealthModule } from './modules/health/health.module';
+import { MatchingModule } from './modules/matching/matching.module';
 import { PrismaModule } from './modules/prisma/prisma.module';
 import { JwtAuthGuard } from './modules/rbac/guards/jwt-auth.guard';
 import { PermissionsGuard } from './modules/rbac/guards/permissions.guard';
@@ -53,6 +54,7 @@ import { VehiclesModule } from './modules/vehicles/vehicles.module';
     RoutesModule,
     TripsModule,
     GpsModule,
+    MatchingModule,
     RealtimeModule,
     HealthModule,
   ],

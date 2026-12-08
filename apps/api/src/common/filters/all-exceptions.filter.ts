@@ -12,7 +12,7 @@ import { ConfigService } from '@nestjs/config';
 import type { Request, Response } from 'express';
 import type { AppEnv } from '../../config/env';
 import { extractTraceId } from '../decorators/request-context.decorator';
-import { redactSensitiveData, sanitizeErrorMessage } from '../utils/redact';
+import { redactSensitiveData, redactSensitiveText } from '../utils/redact';
 
 interface HttpExceptionPayload {
   errorCode?: string;
@@ -82,24 +82,29 @@ export class AllExceptionsFilter implements ExceptionFilter {
         const rawMessage = Array.isArray(payload.message)
           ? payload.message.join('; ')
           : payload.message;
+        const extraSecrets = this.getConfiguredSecrets();
         message =
           typeof rawMessage === 'string' && rawMessage.trim().length > 0
-            ? sanitizeErrorMessage(rawMessage)
-            : sanitizeErrorMessage(exception.message);
+            ? redactSensitiveText(rawMessage, extraSecrets)
+            : redactSensitiveText(exception.message, extraSecrets);
         if (payload.details !== undefined) {
           details = redactSensitiveData(payload.details);
         }
       }
     } else {
+      const extraSecrets = this.getConfiguredSecrets();
       const rawMessage =
         exception instanceof Error ? exception.message : 'Unexpected non-error exception';
-      const sanitizedLogMessage = sanitizeErrorMessage(rawMessage);
-      const safeRequestTarget = sanitizeErrorMessage(req.originalUrl || req.url || req.path || '/');
+      const sanitizedLogMessage = redactSensitiveText(rawMessage, extraSecrets);
+      const safeRequestTarget = redactSensitiveText(
+        req.originalUrl || req.url || req.path || '/',
+        extraSecrets,
+      );
       this.logger.error(
         `[${traceId}] Unhandled exception on ${req.method} ${safeRequestTarget}: ${sanitizedLogMessage}`,
         isProduction || !(exception instanceof Error) || !exception.stack
           ? undefined
-          : sanitizeErrorMessage(exception.stack),
+          : redactSensitiveText(exception.stack, extraSecrets),
       );
     }
 
@@ -115,5 +120,23 @@ export class AllExceptionsFilter implements ExceptionFilter {
     }
 
     res.status(statusCode).json(body);
+  }
+
+  private getConfiguredSecrets(): Array<string | undefined> {
+    const read = (cfgKey: keyof AppEnv, envKey: string): string | undefined => {
+      const fromConfig = this.configService?.get(cfgKey, { infer: true });
+      if (typeof fromConfig === 'string' && fromConfig.trim().length > 0) {
+        return fromConfig.trim();
+      }
+      const fromEnv = process.env[envKey];
+      return typeof fromEnv === 'string' && fromEnv.trim().length > 0 ? fromEnv.trim() : undefined;
+    };
+
+    return [
+      read('googleMapsServerApiKey', 'GOOGLE_MAPS_SERVER_API_KEY'),
+      read('itrackApiKey', 'ITRACK_API_KEY'),
+      read('itrackPassword', 'ITRACK_PASSWORD'),
+      read('itrackWebhookSecret', 'ITRACK_WEBHOOK_SECRET'),
+    ];
   }
 }

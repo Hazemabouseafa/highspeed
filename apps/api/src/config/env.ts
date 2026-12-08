@@ -31,6 +31,7 @@ export interface AppEnv {
   itrackUsername?: string;
   itrackPassword?: string;
   itrackWebhookSecret?: string;
+  googleMapsServerApiKey?: string;
 }
 
 const DURATION_PATTERN = /^(\d+)(ms|s|m|h|d)?$/i;
@@ -150,6 +151,7 @@ const rawEnvSchema = z.object({
   ITRACK_USERNAME: z.string().optional(),
   ITRACK_PASSWORD: z.string().optional(),
   ITRACK_WEBHOOK_SECRET: z.string().optional(),
+  GOOGLE_MAPS_SERVER_API_KEY: z.string().optional(),
 });
 
 function parsePositiveInt(raw: string | undefined, defaultValue: number, name: string): number {
@@ -296,6 +298,7 @@ export function validateEnv(rawEnv: Record<string, unknown>): AppEnv {
     itrackUsername: optionalNonEmpty(parsedRaw.ITRACK_USERNAME),
     itrackPassword: optionalNonEmpty(parsedRaw.ITRACK_PASSWORD),
     itrackWebhookSecret: optionalNonEmpty(parsedRaw.ITRACK_WEBHOOK_SECRET),
+    googleMapsServerApiKey: optionalNonEmpty(parsedRaw.GOOGLE_MAPS_SERVER_API_KEY),
   };
 
   assertProductionSafety(env);

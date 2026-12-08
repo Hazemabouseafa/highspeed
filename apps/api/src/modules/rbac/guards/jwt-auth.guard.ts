@@ -17,6 +17,7 @@ import {
 } from '../../auth/jwt.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
+  IS_OPTIONAL_AUTH_KEY,
   IS_PUBLIC_KEY,
   type AuthenticatedRequest,
 } from '../rbac.decorators';
@@ -62,19 +63,41 @@ export class JwtAuthGuard implements CanActivate {
       context.getHandler(),
       context.getClass(),
     ]);
-    if (isPublic) {
+    const isOptionalAuth = this.reflector.getAllAndOverride<boolean>(IS_OPTIONAL_AUTH_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+
+    if (isPublic && !isOptionalAuth) {
       return true;
     }
 
     const req = context.switchToHttp().getRequest<AuthenticatedRequest>();
     const token = extractBearerToken(req.headers.authorization);
     if (!token) {
+      if (isPublic) {
+        return true;
+      }
       throw new UnauthorizedException({
         errorCode: 'AUTH_TOKEN_MISSING',
         message: 'مطلوب تسجيل الدخول للوصول إلى هذا المورد',
       });
     }
 
+    try {
+      await this.resolveAndAttachUser(token, req);
+    } catch (error) {
+      if (isPublic) {
+        req.user = undefined;
+        return true;
+      }
+      throw error;
+    }
+
+    return true;
+  }
+
+  private async resolveAndAttachUser(token: string, req: AuthenticatedRequest): Promise<void> {
     const secret = resolveJwtAccessSecret(this.configService);
     const payload = verifyAccessTokenWithSecret(token, secret);
 
@@ -125,7 +148,5 @@ export class JwtAuthGuard implements CanActivate {
       roleKeys,
       permissions,
     };
-
-    return true;
   }
 }

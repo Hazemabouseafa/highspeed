@@ -129,7 +129,7 @@ Legend: `Yes` = granted by default in `DEFAULT_ROLE_PERMISSIONS`; `No` = denied 
 | `PATCH /api/v1/admin/trips/:id` | JWT Required | `ADMIN` | `trips:manage` | Row-locked assignment & pricing/capacity adjustment (only in `SCHEDULED`/`ACCEPTING_REQUESTS`, capacity >= `bookedSeatsCount`) |
 | `POST /api/v1/admin/trips/:id/status` | JWT Required | `ADMIN` | `trips:manage` | Row-locked state-machine transition via `assertTripTransition`; `CANCELLED` requires `reason`; `DRIVER_ASSIGNED`/`READY`/`IN_PROGRESS` require driver+vehicle |
 
-### 4.2 Implemented in Phase 3 (Tasks 3.1 & 3.3 — GPS Telemetry & Realtime Gateway)
+### 4.2 Implemented in Phase 3 (Tasks 3.1, 3.3 & 3.4 — GPS Telemetry, Realtime Gateway & Matching Engine)
 
 | Method & Path | Auth / Public | `@Roles` | `@RequirePermissions` | Ownership / Extra Security Controls |
 |---|---|---|---|---|
@@ -141,6 +141,9 @@ Legend: `Yes` = granted by default in `DEFAULT_ROLE_PERMISSIONS`; `No` = denied 
 | `GET /api/v1/admin/gps/vehicles/:vehicleId/history` | JWT Required | `ADMIN` | `gps:read` | Paginated `GPSPosition` history (`from`, `to`, `page`, `limit <= 100`, `includeSpikes`) with UUID & date-range validation |
 | `POST /api/v1/admin/gps/poll-now` | JWT Required | `ADMIN` | `gps:manage` | Executes one `GpsProviderAdapter` poll + `GpsIngestionService` + staleness sweep; blocks `GPS_PROVIDER=mock` in production without override (`403`); records/resolves `GpsProviderOutage` and logs `GPS_POLL_EXECUTED`/`GPS_POLL_FAILED` |
 | `GET /api/v1/realtime/snapshot` | JWT Required | `CUSTOMER`, `DRIVER`, `ADMIN` | `profile:read` | Role-scoped reconnect state snapshot (`ADMIN`: active fleet + freshness + open outages; `DRIVER`: active `VehicleAssignment` + assigned trips; `CUSTOMER`: own `PENDING`/`CONFIRMED` bookings + sanitized trip markers without `vehicleId`/`driverId`/`phone`/audit fields) |
+| `POST /api/v1/matching/search` | `@Public()` + `@OptionalAuth()` | — | — | Role-aware projection: unauthenticated callers, `CUSTOMER`, `DRIVER`, or `ADMIN` without `gps:read` omit `driverId`, driver PII (`fullName`, `phone`, `status`), `plateNumber`, `fleetCode`, and `lastPosition`; authenticated `ADMIN` with `gps:read` receives full admin diagnostics. Enforces Null Island `(0,0)` & WGS84 bounds + `evaluateCandidateHardExclusions`. |
+| `GET /api/v1/admin/matching/weights` | JWT Required | `ADMIN` | `settings:read` | Returns persisted `SystemSetting` (`'matching.weights'`) or `DEFAULT_MATCHING_WEIGHTS` |
+| `PUT /api/v1/admin/matching/weights` | JWT Required | `ADMIN` | `settings:manage` | Validates non-negative weights summing to `1.0 +/- 0.001` and `stalePenalty` in `[0,1]`; persists `'matching.weights'` and logs `MATCHING_WEIGHTS_UPDATED` in `AuditLog` inside `$transaction` |
 
 #### Socket.IO Gateway Authorization (`/socket.io`, `RealtimeGateway`)
 
@@ -203,6 +206,7 @@ Every authorization failure in `RolesGuard`, `PermissionsGuard`, or `OwnershipSe
 - `GPS_DEVICE_UPDATED`
 - `GPS_POLL_EXECUTED`
 - `GPS_POLL_FAILED`
+- `MATCHING_WEIGHTS_UPDATED`
 
 ---
 
