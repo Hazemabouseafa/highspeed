@@ -1,0 +1,879 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  extensions = [postgis, pgcrypto, uuid_ossp(map: "uuid-ossp"), btree_gist]
+}
+
+// =============================================================================
+// Domain Enums (1:1 parity with @smart-fleet/shared/enums)
+// =============================================================================
+
+enum UserRole {
+  CUSTOMER
+  DRIVER
+  ADMIN
+
+  @@map("user_role")
+}
+
+enum UserAccountStatus {
+  ACTIVE
+  SUSPENDED
+  ARCHIVED
+
+  @@map("user_account_status")
+}
+
+enum DriverStatus {
+  ACTIVE
+  OFF_DUTY
+  SUSPENDED
+  ARCHIVED
+
+  @@map("driver_status")
+}
+
+enum VehicleStatus {
+  ACTIVE
+  MAINTENANCE
+  ARCHIVED
+
+  @@map("vehicle_status")
+}
+
+enum BookingType {
+  SEAT
+  FULL_VEHICLE
+
+  @@map("booking_type")
+}
+
+enum TripKind {
+  FIXED_ROUTE
+  FLEXIBLE_TRIP
+
+  @@map("trip_kind")
+}
+
+enum BookingStatus {
+  PENDING
+  AWAITING_APPROVAL
+  CONFIRMED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  EXPIRED
+  REJECTED
+
+  @@map("booking_status")
+}
+
+enum PaymentMethod {
+  CASH
+  ONLINE
+
+  @@map("payment_method")
+}
+
+enum PaymentStatus {
+  UNPAID
+  PENDING
+  PAID
+  FAILED
+  PARTIALLY_REFUNDED
+  REFUNDED
+
+  @@map("payment_status")
+}
+
+enum TripStatus {
+  SCHEDULED
+  ACCEPTING_REQUESTS
+  DRIVER_ASSIGNED
+  READY
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+
+  @@map("trip_status")
+}
+
+enum TripRequestStatus {
+  OPEN
+  ACCEPTED
+  REJECTED
+  EXPIRED
+  CANCELLED
+
+  @@map("trip_request_status")
+}
+
+enum LocationFreshness {
+  LIVE
+  STALE
+  OFFLINE
+  UNKNOWN
+
+  @@map("location_freshness")
+}
+
+enum GpsSource {
+  ITRACK_WEBHOOK
+  ITRACK_POLL
+  MOCK_DEV
+
+  @@map("gps_source")
+}
+
+enum NotificationType {
+  BOOKING_REQUESTED
+  BOOKING_CONFIRMED
+  BOOKING_REJECTED
+  DRIVER_ACCEPTED
+  TRIP_RESCHEDULED
+  TRIP_STARTED
+  TRIP_APPROACHING
+  BOOKING_CANCELLED
+  PAYMENT_SUCCEEDED
+  PAYMENT_FAILED
+  PAYMENT_EXPIRED
+
+  @@map("notification_type")
+}
+
+enum NotificationChannel {
+  IN_APP
+  EMAIL
+  WHATSAPP
+  PUSH
+
+  @@map("notification_channel")
+}
+
+enum NotificationDeliveryStatus {
+  PENDING
+  SENT
+  FAILED
+
+  @@map("notification_delivery_status")
+}
+
+enum RefundStatus {
+  PENDING
+  PROCESSING
+  SUCCEEDED
+  FAILED
+
+  @@map("refund_status")
+}
+
+// =============================================================================
+// Auth & RBAC Models
+// =============================================================================
+
+model User {
+  id              String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  email           String?           @unique @db.VarChar(255)
+  phone           String            @unique @db.VarChar(32)
+  passwordHash    String            @map("password_hash") @db.VarChar(255)
+  fullName        String            @map("full_name") @db.VarChar(160)
+  primaryRole     UserRole          @default(CUSTOMER) @map("primary_role")
+  status          UserAccountStatus @default(ACTIVE)
+  preferredLocale String            @default("ar") @map("preferred_locale") @db.VarChar(10)
+  emailVerifiedAt DateTime?         @map("email_verified_at") @db.Timestamptz(6)
+  phoneVerifiedAt DateTime?         @map("phone_verified_at") @db.Timestamptz(6)
+  lastLoginAt     DateTime?         @map("last_login_at") @db.Timestamptz(6)
+  archivedAt      DateTime?         @map("archived_at") @db.Timestamptz(6)
+  createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  sessions               UserSession[]
+  roleAssignments        UserRoleAssignment[]   @relation("UserRoleTarget")
+  assignedRoleGrants     UserRoleAssignment[]   @relation("UserRoleAssigner")
+  driverProfile          Driver?
+  assignedVehicleHistory VehicleAssignment[]    @relation("VehicleAssignmentAssignedBy")
+  tripRequests           TripRequest[]          @relation("TripRequestCustomer")
+  reviewedTripRequests   TripRequest[]          @relation("TripRequestReviewer")
+  bookings               Booking[]              @relation("BookingCustomer")
+  cancelledBookings      Booking[]              @relation("BookingCancelledBy")
+  bookingStatusChanges   BookingStatusHistory[] @relation("BookingStatusChangedBy")
+  collectedPayments      Payment[]              @relation("PaymentCollectedBy")
+  requestedRefunds       Refund[]               @relation("RefundRequestedBy")
+  notifications          Notification[]
+  auditLogs              AuditLog[]
+  updatedSettings        SystemSetting[]        @relation("SystemSettingUpdatedBy")
+  idempotencyRecords     IdempotencyRecord[]
+
+  @@index([status, primaryRole], map: "users_status_primary_role_idx")
+  @@map("users")
+}
+
+model UserSession {
+  id                  String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId              String    @map("user_id") @db.Uuid
+  refreshTokenHash    String    @unique @map("refresh_token_hash") @db.VarChar(255)
+  tokenFamilyId       String    @map("token_family_id") @db.Uuid
+  userAgent           String?   @map("user_agent") @db.VarChar(512)
+  ipAddress           String?   @map("ip_address") @db.VarChar(64)
+  expiresAt           DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt           DateTime? @map("revoked_at") @db.Timestamptz(6)
+  replacedBySessionId String?   @map("replaced_by_session_id") @db.Uuid
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([userId, revokedAt, expiresAt], map: "user_sessions_user_active_idx")
+  @@index([tokenFamilyId], map: "user_sessions_family_idx")
+  @@map("user_sessions")
+}
+
+model Role {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  key         String   @unique @db.VarChar(64)
+  baseRole    UserRole @map("base_role")
+  nameAr      String   @map("name_ar") @db.VarChar(120)
+  nameEn      String   @map("name_en") @db.VarChar(120)
+  description String?  @db.VarChar(500)
+  isSystem    Boolean  @default(false) @map("is_system")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  rolePermissions RolePermission[]
+  userRoles       UserRoleAssignment[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code        String   @unique @db.VarChar(120)
+  resource    String   @db.VarChar(64)
+  action      String   @db.VarChar(64)
+  description String?  @db.VarChar(500)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  rolePermissions RolePermission[]
+
+  @@index([resource, action], map: "permissions_resource_action_idx")
+  @@map("permissions")
+}
+
+model RolePermission {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  roleId       String   @map("role_id") @db.Uuid
+  permissionId String   @map("permission_id") @db.Uuid
+  grantedAt    DateTime @default(now()) @map("granted_at") @db.Timestamptz(6)
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Restrict)
+
+  @@unique([roleId, permissionId], map: "role_permissions_role_permission_uniq")
+  @@index([permissionId], map: "role_permissions_permission_id_idx")
+  @@map("role_permissions")
+}
+
+model UserRoleAssignment {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId           String   @map("user_id") @db.Uuid
+  roleId           String   @map("role_id") @db.Uuid
+  assignedByUserId String?  @map("assigned_by_user_id") @db.Uuid
+  assignedAt       DateTime @default(now()) @map("assigned_at") @db.Timestamptz(6)
+
+  user       User  @relation("UserRoleTarget", fields: [userId], references: [id], onDelete: Restrict)
+  role       Role  @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  assignedBy User? @relation("UserRoleAssigner", fields: [assignedByUserId], references: [id], onDelete: Restrict)
+
+  @@unique([userId, roleId], map: "user_roles_user_id_role_id_uniq")
+  @@index([roleId], map: "user_roles_role_id_idx")
+  @@map("user_roles")
+}
+
+// =============================================================================
+// Fleet & GPS Telemetry Models
+// =============================================================================
+
+model Driver {
+  id                     String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId                 String       @unique @map("user_id") @db.Uuid
+  licenseNumber          String       @unique @map("license_number") @db.VarChar(64)
+  licenseExpiryAt        DateTime     @map("license_expiry_at") @db.Timestamptz(6)
+  nationalIdLast4        String?      @map("national_id_last4") @db.VarChar(4)
+  status                 DriverStatus @default(OFF_DUTY)
+  isAvailableForFlexible Boolean      @default(true) @map("is_available_for_flexible")
+  notes                  String?      @db.VarChar(500)
+  archivedAt             DateTime?    @map("archived_at") @db.Timestamptz(6)
+  createdAt              DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user                 User                @relation(fields: [userId], references: [id], onDelete: Restrict)
+  vehicleAssignments   VehicleAssignment[]
+  defaultRoutes        Route[]
+  trips                Trip[]
+  acceptedTripRequests TripRequest[]
+
+  @@index([status, isAvailableForFlexible], map: "drivers_status_flexible_idx")
+  @@map("drivers")
+}
+
+model Vehicle {
+  id                String                                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  plateNumber       String                                 @unique @map("plate_number") @db.VarChar(32)
+  fleetCode         String                                 @unique @map("fleet_code") @db.VarChar(32)
+  make              String                                 @db.VarChar(80)
+  model             String                                 @db.VarChar(80)
+  modelYear         Int?                                   @map("model_year")
+  color             String?                                @db.VarChar(40)
+  vehicleType       String                                 @map("vehicle_type") @db.VarChar(40)
+  seatCapacity      Int                                    @map("seat_capacity")
+  status            VehicleStatus                          @default(ACTIVE)
+  lastLatitude      Float?                                 @map("last_latitude") @db.DoublePrecision
+  lastLongitude     Float?                                 @map("last_longitude") @db.DoublePrecision
+  lastPoint         Unsupported("geography(Point, 4326)")? @map("last_point")
+  lastSpeedKmh      Float?                                 @map("last_speed_kmh") @db.DoublePrecision
+  lastHeadingDeg    Float?                                 @map("last_heading_deg") @db.DoublePrecision
+  lastGpsRecordedAt DateTime?                              @map("last_gps_recorded_at") @db.Timestamptz(6)
+  lastGpsReceivedAt DateTime?                              @map("last_gps_received_at") @db.Timestamptz(6)
+  locationFreshness LocationFreshness                      @default(UNKNOWN) @map("location_freshness")
+  archivedAt        DateTime?                              @map("archived_at") @db.Timestamptz(6)
+  createdAt         DateTime                               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime                               @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  assignments     VehicleAssignment[]
+  gpsDevice       GPSDevice?
+  gpsPositions    GPSPosition[]
+  defaultRoutes   Route[]
+  trips           Trip[]
+  bookingVehicles BookingVehicle[]
+
+  @@index([status, locationFreshness], map: "vehicles_status_freshness_idx")
+  @@index([lastGpsRecordedAt], map: "vehicles_last_gps_recorded_at_idx")
+  @@map("vehicles")
+}
+
+model VehicleAssignment {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  vehicleId        String    @map("vehicle_id") @db.Uuid
+  driverId         String    @map("driver_id") @db.Uuid
+  assignedByUserId String?   @map("assigned_by_user_id") @db.Uuid
+  assignedAt       DateTime  @default(now()) @map("assigned_at") @db.Timestamptz(6)
+  unassignedAt     DateTime? @map("unassigned_at") @db.Timestamptz(6)
+  isCurrent        Boolean   @default(true) @map("is_current")
+  notes            String?   @db.VarChar(500)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  vehicle        Vehicle @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  driver         Driver  @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  assignedByUser User?   @relation("VehicleAssignmentAssignedBy", fields: [assignedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([vehicleId, isCurrent], map: "vehicle_assignments_vehicle_current_idx")
+  @@index([driverId, isCurrent], map: "vehicle_assignments_driver_current_idx")
+  @@map("vehicle_assignments")
+}
+
+model GPSDevice {
+  id               String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  providerKey      String            @map("provider_key") @db.VarChar(40)
+  externalDeviceId String            @map("external_device_id") @db.VarChar(128)
+  imei             String?           @unique @db.VarChar(32)
+  label            String?           @db.VarChar(120)
+  vehicleId        String?           @unique @map("vehicle_id") @db.Uuid
+  isActive         Boolean           @default(true) @map("is_active")
+  lastSeenAt       DateTime?         @map("last_seen_at") @db.Timestamptz(6)
+  lastFreshness    LocationFreshness @default(UNKNOWN) @map("last_freshness")
+  metadata         Json?
+  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  vehicle   Vehicle?      @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  positions GPSPosition[]
+
+  @@unique([providerKey, externalDeviceId], map: "gps_devices_provider_external_uniq")
+  @@index([isActive, lastFreshness], map: "gps_devices_active_freshness_idx")
+  @@map("gps_devices")
+}
+
+model GPSPosition {
+  id                String                                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  vehicleId         String                                @map("vehicle_id") @db.Uuid
+  deviceId          String                                @map("device_id") @db.Uuid
+  latitude          Float                                 @db.DoublePrecision
+  longitude         Float                                 @db.DoublePrecision
+  point             Unsupported("geography(Point, 4326)")
+  speedKmh          Float?                                @map("speed_kmh") @db.DoublePrecision
+  headingDeg        Float?                                @map("heading_deg") @db.DoublePrecision
+  source            GpsSource
+  freshnessAtIngest LocationFreshness                     @map("freshness_at_ingest")
+  isSpikeFlagged    Boolean                               @default(false) @map("is_spike_flagged")
+  rawPayloadHash    String?                               @map("raw_payload_hash") @db.VarChar(128)
+  recordedAt        DateTime                              @map("recorded_at") @db.Timestamptz(6)
+  receivedAt        DateTime                              @default(now()) @map("received_at") @db.Timestamptz(6)
+
+  vehicle Vehicle   @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  device  GPSDevice @relation(fields: [deviceId], references: [id], onDelete: Restrict)
+
+  @@index([vehicleId, recordedAt(sort: Desc)], map: "gps_positions_vehicle_recorded_idx")
+  @@index([deviceId, recordedAt(sort: Desc)], map: "gps_positions_device_recorded_idx")
+  @@index([receivedAt], map: "gps_positions_received_at_idx")
+  @@map("gps_positions")
+}
+
+model GpsProviderOutage {
+  id                  String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  providerKey         String    @map("provider_key") @db.VarChar(40)
+  errorCode           String    @map("error_code") @db.VarChar(64)
+  circuitState        String    @map("circuit_state") @db.VarChar(20)
+  consecutiveFailures Int       @default(1) @map("consecutive_failures")
+  message             String    @db.VarChar(500)
+  startedAt           DateTime  @default(now()) @map("started_at") @db.Timestamptz(6)
+  resolvedAt          DateTime? @map("resolved_at") @db.Timestamptz(6)
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([providerKey, resolvedAt, startedAt(sort: Desc)], map: "gps_outages_provider_open_idx")
+  @@map("gps_provider_outages")
+}
+
+// =============================================================================
+// Fixed Routes, Trips & Flexible Trip Requests
+// =============================================================================
+
+model Route {
+  id                       String                                      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code                     String                                      @unique @db.VarChar(40)
+  nameAr                   String                                      @map("name_ar") @db.VarChar(160)
+  nameEn                   String?                                     @map("name_en") @db.VarChar(160)
+  originNameAr             String                                      @map("origin_name_ar") @db.VarChar(160)
+  originLat                Float                                       @map("origin_lat") @db.DoublePrecision
+  originLng                Float                                       @map("origin_lng") @db.DoublePrecision
+  originPoint              Unsupported("geography(Point, 4326)")       @map("origin_point")
+  destinationNameAr        String                                      @map("destination_name_ar") @db.VarChar(160)
+  destinationLat           Float                                       @map("destination_lat") @db.DoublePrecision
+  destinationLng           Float                                       @map("destination_lng") @db.DoublePrecision
+  destinationPoint         Unsupported("geography(Point, 4326)")       @map("destination_point")
+  routeGeometry            Unsupported("geography(LineString, 4326)")? @map("route_geometry")
+  encodedPolyline          String?                                     @map("encoded_polyline") @db.Text
+  estimatedDistanceMeters  Int?                                        @map("estimated_distance_meters")
+  estimatedDurationMinutes Int?                                        @map("estimated_duration_minutes")
+  seatPrice                Decimal                                     @map("seat_price") @db.Decimal(12, 2)
+  fullVehiclePrice         Decimal                                     @map("full_vehicle_price") @db.Decimal(12, 2)
+  defaultSeatCapacity      Int                                         @map("default_seat_capacity")
+  scheduleDays             Int[]                                       @map("schedule_days")
+  departureTimes           String[]                                    @map("departure_times")
+  defaultVehicleId         String?                                     @map("default_vehicle_id") @db.Uuid
+  defaultDriverId          String?                                     @map("default_driver_id") @db.Uuid
+  isActive                 Boolean                                     @default(true) @map("is_active")
+  archivedAt               DateTime?                                   @map("archived_at") @db.Timestamptz(6)
+  createdAt                DateTime                                    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                DateTime                                    @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  defaultVehicle Vehicle?      @relation(fields: [defaultVehicleId], references: [id], onDelete: Restrict)
+  defaultDriver  Driver?       @relation(fields: [defaultDriverId], references: [id], onDelete: Restrict)
+  stops          RouteStop[]
+  trips          Trip[]
+  pricingRules   PricingRule[]
+
+  @@index([isActive], map: "routes_is_active_idx")
+  @@map("routes")
+}
+
+model RouteStop {
+  id                     String                                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  routeId                String                                @map("route_id") @db.Uuid
+  stopOrder              Int                                   @map("stop_order")
+  nameAr                 String                                @map("name_ar") @db.VarChar(160)
+  nameEn                 String?                               @map("name_en") @db.VarChar(160)
+  latitude               Float                                 @db.DoublePrecision
+  longitude              Float                                 @db.DoublePrecision
+  point                  Unsupported("geography(Point, 4326)")
+  estimatedOffsetMinutes Int                                   @default(0) @map("estimated_offset_minutes")
+  pickupAllowed          Boolean                               @default(true) @map("pickup_allowed")
+  dropoffAllowed         Boolean                               @default(true) @map("dropoff_allowed")
+  createdAt              DateTime                              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime                              @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  route           Route     @relation(fields: [routeId], references: [id], onDelete: Restrict)
+  pickupBookings  Booking[] @relation("BookingPickupStop")
+  dropoffBookings Booking[] @relation("BookingDropoffStop")
+
+  @@unique([routeId, stopOrder], map: "route_stops_route_order_uniq")
+  @@index([routeId], map: "route_stops_route_id_idx")
+  @@map("route_stops")
+}
+
+model Trip {
+  id                      String                                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tripKind                TripKind                              @map("trip_kind")
+  status                  TripStatus                            @default(SCHEDULED)
+  routeId                 String?                               @map("route_id") @db.Uuid
+  vehicleId               String?                               @map("vehicle_id") @db.Uuid
+  driverId                String?                               @map("driver_id") @db.Uuid
+  originNameAr            String                                @map("origin_name_ar") @db.VarChar(160)
+  originLat               Float                                 @map("origin_lat") @db.DoublePrecision
+  originLng               Float                                 @map("origin_lng") @db.DoublePrecision
+  originPoint             Unsupported("geography(Point, 4326)") @map("origin_point")
+  destinationNameAr       String                                @map("destination_name_ar") @db.VarChar(160)
+  destinationLat          Float                                 @map("destination_lat") @db.DoublePrecision
+  destinationLng          Float                                 @map("destination_lng") @db.DoublePrecision
+  destinationPoint        Unsupported("geography(Point, 4326)") @map("destination_point")
+  scheduledDepartureAt    DateTime                              @map("scheduled_departure_at") @db.Timestamptz(6)
+  scheduledArrivalAt      DateTime?                             @map("scheduled_arrival_at") @db.Timestamptz(6)
+  actualDepartureAt       DateTime?                             @map("actual_departure_at") @db.Timestamptz(6)
+  actualArrivalAt         DateTime?                             @map("actual_arrival_at") @db.Timestamptz(6)
+  totalSeatCapacity       Int                                   @map("total_seat_capacity")
+  bookedSeatsCount        Int                                   @default(0) @map("booked_seats_count")
+  seatPrice               Decimal                               @map("seat_price") @db.Decimal(12, 2)
+  fullVehiclePrice        Decimal                               @map("full_vehicle_price") @db.Decimal(12, 2)
+  allowSeatBooking        Boolean                               @default(true) @map("allow_seat_booking")
+  allowFullVehicleBooking Boolean                               @default(true) @map("allow_full_vehicle_booking")
+  cancellationReason      String?                               @map("cancellation_reason") @db.VarChar(500)
+  createdAt               DateTime                              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime                              @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  route           Route?           @relation(fields: [routeId], references: [id], onDelete: Restrict)
+  vehicle         Vehicle?         @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  driver          Driver?          @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  tripRequest     TripRequest?
+  bookings        Booking[]
+  bookingSeats    BookingSeat[]
+  bookingVehicles BookingVehicle[]
+
+  @@unique([routeId, scheduledDepartureAt], map: "trips_route_scheduled_departure_uniq")
+  @@index([status, scheduledDepartureAt], map: "trips_status_departure_idx")
+  @@index([driverId, status], map: "trips_driver_status_idx")
+  @@index([vehicleId, status], map: "trips_vehicle_status_idx")
+  @@index([tripKind, status], map: "trips_kind_status_idx")
+  @@map("trips")
+}
+
+model TripRequest {
+  id                     String                                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  customerId             String                                @map("customer_id") @db.Uuid
+  bookingType            BookingType                           @map("booking_type")
+  seatCount              Int                                   @default(1) @map("seat_count")
+  status                 TripRequestStatus                     @default(OPEN)
+  pickupAddress          String                                @map("pickup_address") @db.VarChar(300)
+  pickupLat              Float                                 @map("pickup_lat") @db.DoublePrecision
+  pickupLng              Float                                 @map("pickup_lng") @db.DoublePrecision
+  pickupPoint            Unsupported("geography(Point, 4326)") @map("pickup_point")
+  destinationAddress     String                                @map("destination_address") @db.VarChar(300)
+  destinationLat         Float                                 @map("destination_lat") @db.DoublePrecision
+  destinationLng         Float                                 @map("destination_lng") @db.DoublePrecision
+  destinationPoint       Unsupported("geography(Point, 4326)") @map("destination_point")
+  requestedPickupAt      DateTime                              @map("requested_pickup_at") @db.Timestamptz(6)
+  preferredPaymentMethod PaymentMethod                         @default(CASH) @map("preferred_payment_method")
+  quotedPrice            Decimal                               @map("quoted_price") @db.Decimal(12, 2)
+  notes                  String?                               @db.VarChar(500)
+  expiresAt              DateTime                              @map("expires_at") @db.Timestamptz(6)
+  acceptedByDriverId     String?                               @map("accepted_by_driver_id") @db.Uuid
+  reviewedByUserId       String?                               @map("reviewed_by_user_id") @db.Uuid
+  acceptedAt             DateTime?                             @map("accepted_at") @db.Timestamptz(6)
+  rejectionReason        String?                               @map("rejection_reason") @db.VarChar(500)
+  tripId                 String?                               @unique @map("trip_id") @db.Uuid
+  version                Int                                   @default(1)
+  createdAt              DateTime                              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime                              @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  customer         User     @relation("TripRequestCustomer", fields: [customerId], references: [id], onDelete: Restrict)
+  acceptedByDriver Driver?  @relation(fields: [acceptedByDriverId], references: [id], onDelete: Restrict)
+  reviewedByUser   User?    @relation("TripRequestReviewer", fields: [reviewedByUserId], references: [id], onDelete: Restrict)
+  trip             Trip?    @relation(fields: [tripId], references: [id], onDelete: Restrict)
+  booking          Booking?
+
+  @@index([status, expiresAt], map: "trip_requests_status_expires_idx")
+  @@index([customerId, createdAt(sort: Desc)], map: "trip_requests_customer_created_idx")
+  @@map("trip_requests")
+}
+
+// =============================================================================
+// Bookings, Seat/Vehicle Locks & Pricing
+// =============================================================================
+
+model Booking {
+  id                 String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  bookingCode        String        @unique @map("booking_code") @db.VarChar(32)
+  customerId         String        @map("customer_id") @db.Uuid
+  tripId             String        @map("trip_id") @db.Uuid
+  tripRequestId      String?       @unique @map("trip_request_id") @db.Uuid
+  bookingType        BookingType   @map("booking_type")
+  status             BookingStatus @default(PENDING)
+  paymentMethod      PaymentMethod @map("payment_method")
+  paymentStatus      PaymentStatus @default(UNPAID) @map("payment_status")
+  seatCount          Int           @map("seat_count")
+  unitPrice          Decimal       @map("unit_price") @db.Decimal(12, 2)
+  totalAmount        Decimal       @map("total_amount") @db.Decimal(12, 2)
+  currency           String        @default("EGP") @db.Char(3)
+  pickupStopId       String?       @map("pickup_stop_id") @db.Uuid
+  dropoffStopId      String?       @map("dropoff_stop_id") @db.Uuid
+  pickupAddress      String?       @map("pickup_address") @db.VarChar(300)
+  dropoffAddress     String?       @map("dropoff_address") @db.VarChar(300)
+  notes              String?       @db.VarChar(500)
+  holdExpiresAt      DateTime?     @map("hold_expires_at") @db.Timestamptz(6)
+  confirmedAt        DateTime?     @map("confirmed_at") @db.Timestamptz(6)
+  cancelledAt        DateTime?     @map("cancelled_at") @db.Timestamptz(6)
+  cancelledByUserId  String?       @map("cancelled_by_user_id") @db.Uuid
+  cancellationReason String?       @map("cancellation_reason") @db.VarChar(500)
+  createdAt          DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  customer          User                   @relation("BookingCustomer", fields: [customerId], references: [id], onDelete: Restrict)
+  trip              Trip                   @relation(fields: [tripId], references: [id], onDelete: Restrict)
+  tripRequest       TripRequest?           @relation(fields: [tripRequestId], references: [id], onDelete: Restrict)
+  pickupStop        RouteStop?             @relation("BookingPickupStop", fields: [pickupStopId], references: [id], onDelete: Restrict)
+  dropoffStop       RouteStop?             @relation("BookingDropoffStop", fields: [dropoffStopId], references: [id], onDelete: Restrict)
+  cancelledByUser   User?                  @relation("BookingCancelledBy", fields: [cancelledByUserId], references: [id], onDelete: Restrict)
+  statusHistory     BookingStatusHistory[]
+  seatAllocations   BookingSeat[]
+  vehicleAllocation BookingVehicle?
+  payments          Payment[]
+
+  @@index([customerId, createdAt(sort: Desc)], map: "bookings_customer_created_idx")
+  @@index([tripId, status], map: "bookings_trip_status_idx")
+  @@index([status, holdExpiresAt], map: "bookings_status_hold_expires_idx")
+  @@map("bookings")
+}
+
+model BookingStatusHistory {
+  id              String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  bookingId       String         @map("booking_id") @db.Uuid
+  fromStatus      BookingStatus? @map("from_status")
+  toStatus        BookingStatus  @map("to_status")
+  changedByUserId String?        @map("changed_by_user_id") @db.Uuid
+  actorRole       UserRole?      @map("actor_role")
+  reason          String?        @db.VarChar(500)
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  booking       Booking @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  changedByUser User?   @relation("BookingStatusChangedBy", fields: [changedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([bookingId, createdAt], map: "booking_status_history_booking_created_idx")
+  @@map("booking_status_history")
+}
+
+model BookingSeat {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  bookingId  String    @map("booking_id") @db.Uuid
+  tripId     String    @map("trip_id") @db.Uuid
+  seatNumber Int       @map("seat_number")
+  isActive   Boolean   @default(true) @map("is_active")
+  releasedAt DateTime? @map("released_at") @db.Timestamptz(6)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  trip    Trip    @relation(fields: [tripId], references: [id], onDelete: Restrict)
+
+  @@index([bookingId], map: "booking_seats_booking_id_idx")
+  @@index([tripId, isActive], map: "booking_seats_trip_active_idx")
+  @@map("booking_seats")
+}
+
+model BookingVehicle {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  bookingId    String    @unique @map("booking_id") @db.Uuid
+  tripId       String    @map("trip_id") @db.Uuid
+  vehicleId    String?   @map("vehicle_id") @db.Uuid
+  reservedFrom DateTime  @map("reserved_from") @db.Timestamptz(6)
+  reservedTo   DateTime  @map("reserved_to") @db.Timestamptz(6)
+  isActive     Boolean   @default(true) @map("is_active")
+  releasedAt   DateTime? @map("released_at") @db.Timestamptz(6)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  booking Booking  @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  trip    Trip     @relation(fields: [tripId], references: [id], onDelete: Restrict)
+  vehicle Vehicle? @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+
+  @@index([tripId, isActive], map: "booking_vehicles_trip_active_idx")
+  @@index([vehicleId, isActive], map: "booking_vehicles_vehicle_active_idx")
+  @@map("booking_vehicles")
+}
+
+model PricingRule {
+  id                    String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  nameAr                String    @map("name_ar") @db.VarChar(160)
+  nameEn                String?   @map("name_en") @db.VarChar(160)
+  tripKind              TripKind  @map("trip_kind")
+  routeId               String?   @map("route_id") @db.Uuid
+  vehicleType           String?   @map("vehicle_type") @db.VarChar(40)
+  baseFare              Decimal   @map("base_fare") @db.Decimal(12, 2)
+  perKmRate             Decimal   @map("per_km_rate") @db.Decimal(12, 2)
+  minimumFare           Decimal   @map("minimum_fare") @db.Decimal(12, 2)
+  fullVehicleMultiplier Decimal   @default(1) @map("full_vehicle_multiplier") @db.Decimal(6, 4)
+  peakMultiplier        Decimal   @default(1) @map("peak_multiplier") @db.Decimal(5, 2)
+  effectiveFrom         DateTime  @default(now()) @map("effective_from") @db.Timestamptz(6)
+  effectiveTo           DateTime? @map("effective_to") @db.Timestamptz(6)
+  isActive              Boolean   @default(true) @map("is_active")
+  createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  route Route? @relation(fields: [routeId], references: [id], onDelete: Restrict)
+
+  @@index([tripKind, isActive, vehicleType], map: "pricing_rules_kind_active_vehicle_idx")
+  @@index([routeId, isActive], map: "pricing_rules_route_active_idx")
+  @@map("pricing_rules")
+}
+
+// =============================================================================
+// Payments, Transactions & Refunds
+// =============================================================================
+
+model Payment {
+  id                String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  bookingId         String        @map("booking_id") @db.Uuid
+  merchantOrderId   String        @unique @map("merchant_order_id") @db.VarChar(80)
+  method            PaymentMethod
+  providerKey       String        @map("provider_key") @db.VarChar(40)
+  providerReference String?       @map("provider_reference") @db.VarChar(128)
+  status            PaymentStatus @default(UNPAID)
+  amount            Decimal       @db.Decimal(12, 2)
+  refundedAmount    Decimal       @default(0) @map("refunded_amount") @db.Decimal(12, 2)
+  currency          String        @default("EGP") @db.Char(3)
+  collectedByUserId String?       @map("collected_by_user_id") @db.Uuid
+  collectedAt       DateTime?     @map("collected_at") @db.Timestamptz(6)
+  receiptReference  String?       @map("receipt_reference") @db.VarChar(120)
+  expiresAt         DateTime?     @map("expires_at") @db.Timestamptz(6)
+  paidAt            DateTime?     @map("paid_at") @db.Timestamptz(6)
+  metadata          Json?
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  booking         Booking              @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  collectedByUser User?                @relation("PaymentCollectedBy", fields: [collectedByUserId], references: [id], onDelete: Restrict)
+  transactions    PaymentTransaction[]
+  refunds         Refund[]
+
+  @@index([bookingId, status], map: "payments_booking_status_idx")
+  @@index([providerKey, providerReference], map: "payments_provider_ref_idx")
+  @@map("payments")
+}
+
+model PaymentTransaction {
+  id                    String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  paymentId             String        @map("payment_id") @db.Uuid
+  providerKey           String        @map("provider_key") @db.VarChar(40)
+  eventType             String        @map("event_type") @db.VarChar(64)
+  providerTransactionId String?       @map("provider_transaction_id") @db.VarChar(128)
+  deliveryId            String?       @map("delivery_id") @db.VarChar(128)
+  status                PaymentStatus
+  rawProviderStatus     String?       @map("raw_provider_status") @db.VarChar(64)
+  amount                Decimal       @db.Decimal(12, 2)
+  currency              String        @default("EGP") @db.Char(3)
+  signatureVerified     Boolean       @default(false) @map("signature_verified")
+  eventTimestamp        DateTime?     @map("event_timestamp") @db.Timestamptz(6)
+  rawPayload            Json?         @map("raw_payload")
+  createdAt             DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+
+  @@index([paymentId, createdAt], map: "payment_transactions_payment_created_idx")
+  @@map("payment_transactions")
+}
+
+model Refund {
+  id                String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  paymentId         String       @map("payment_id") @db.Uuid
+  requestedByUserId String?      @map("requested_by_user_id") @db.Uuid
+  refundReference   String?      @unique @map("refund_reference") @db.VarChar(128)
+  amount            Decimal      @db.Decimal(12, 2)
+  currency          String       @default("EGP") @db.Char(3)
+  status            RefundStatus @default(PENDING)
+  reason            String       @db.VarChar(500)
+  failureReason     String?      @map("failure_reason") @db.VarChar(500)
+  processedAt       DateTime?    @map("processed_at") @db.Timestamptz(6)
+  createdAt         DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  payment         Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  requestedByUser User?   @relation("RefundRequestedBy", fields: [requestedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([paymentId, status], map: "refunds_payment_status_idx")
+  @@map("refunds")
+}
+
+// =============================================================================
+// Notifications, Audit, Settings & Idempotency
+// =============================================================================
+
+model Notification {
+  id             String                     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId         String                     @map("user_id") @db.Uuid
+  type           NotificationType
+  channel        NotificationChannel        @default(IN_APP)
+  deliveryStatus NotificationDeliveryStatus @default(PENDING) @map("delivery_status")
+  titleAr        String                     @map("title_ar") @db.VarChar(200)
+  bodyAr         String                     @map("body_ar") @db.Text
+  entityType     String?                    @map("entity_type") @db.VarChar(64)
+  entityId       String?                    @map("entity_id") @db.Uuid
+  payload        Json?
+  readAt         DateTime?                  @map("read_at") @db.Timestamptz(6)
+  sentAt         DateTime?                  @map("sent_at") @db.Timestamptz(6)
+  failureReason  String?                    @map("failure_reason") @db.VarChar(500)
+  retryCount     Int                        @default(0) @map("retry_count")
+  createdAt      DateTime                   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime                   @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([userId, readAt, createdAt(sort: Desc)], map: "notifications_user_read_created_idx")
+  @@index([channel, deliveryStatus, createdAt], map: "notifications_channel_status_idx")
+  @@map("notifications")
+}
+
+model AuditLog {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  actorUserId String?   @map("actor_user_id") @db.Uuid
+  actorRole   UserRole? @map("actor_role")
+  action      String    @db.VarChar(120)
+  entityType  String    @map("entity_type") @db.VarChar(80)
+  entityId    String?   @map("entity_id") @db.VarChar(120)
+  beforeState Json?     @map("before_state")
+  afterState  Json?     @map("after_state")
+  ipAddress   String?   @map("ip_address") @db.VarChar(64)
+  userAgent   String?   @map("user_agent") @db.VarChar(512)
+  traceId     String?   @map("trace_id") @db.VarChar(128)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  actorUser User? @relation(fields: [actorUserId], references: [id], onDelete: Restrict)
+
+  @@index([entityType, entityId, createdAt(sort: Desc)], map: "audit_logs_entity_created_idx")
+  @@index([actorUserId, createdAt(sort: Desc)], map: "audit_logs_actor_created_idx")
+  @@index([action, createdAt(sort: Desc)], map: "audit_logs_action_created_idx")
+  @@map("audit_logs")
+}
+
+model SystemSetting {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  key             String   @unique @db.VarChar(100)
+  value           Json
+  category        String   @db.VarChar(64)
+  description     String?  @db.VarChar(500)
+  updatedByUserId String?  @map("updated_by_user_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  updatedByUser User? @relation("SystemSettingUpdatedBy", fields: [updatedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([category], map: "system_settings_category_idx")
+  @@map("system_settings")
+}
+
+model IdempotencyRecord {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  endpoint       String   @db.VarChar(160)
+  idempotencyKey String   @map("idempotency_key") @db.VarChar(128)
+  requestHash    String   @map("request_hash") @db.VarChar(64)
+  responseStatus Int?     @map("response_status")
+  responseBody   Json?    @map("response_body")
+  expiresAt      DateTime @map("expires_at") @db.Timestamptz(6)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@unique([userId, endpoint, idempotencyKey], map: "idempotency_records_user_endpoint_key_uniq")
+  @@index([expiresAt], map: "idempotency_records_expires_at_idx")
+  @@map("idempotency_records")
+}
