@@ -3,13 +3,14 @@ import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
-import { configureApp } from './bootstrap';
+import { configureApp, configureWebSockets } from './bootstrap';
 import type { AppEnv } from './config/env';
 
 async function bootstrap(): Promise<void> {
   const logger = new Logger('Bootstrap');
   const app = await NestFactory.create(AppModule, { rawBody: true });
   configureApp(app);
+  await configureWebSockets(app);
 
   const configService = app.get(ConfigService<AppEnv>);
   const port = configService.get('port', { infer: true }) ?? 4000;

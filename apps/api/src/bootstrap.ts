@@ -3,10 +3,14 @@ import { ConfigService } from '@nestjs/config';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import { normalizeCorsOriginEntry, parseCorsOrigins, type AppEnv } from './config/env';
+import { RedisIoAdapter } from './modules/realtime/redis-io.adapter';
 
 export interface BootstrapOptions {
   corsOrigins?: string[];
+  enableRedisSocketAdapter?: boolean;
 }
+
+const adapterRegistry = new WeakMap<INestApplication, RedisIoAdapter>();
 
 function resolveAllowedOrigins(app: INestApplication, options?: BootstrapOptions): string[] {
   if (options?.corsOrigins) {
@@ -24,6 +28,30 @@ function resolveAllowedOrigins(app: INestApplication, options?: BootstrapOptions
 
   const rawEnvOrigins = process.env.CORS_ORIGINS ?? 'http://localhost:3000,http://127.0.0.1:3000';
   return parseCorsOrigins(rawEnvOrigins);
+}
+
+function attachWebSocketAdapter(app: INestApplication, options?: BootstrapOptions): RedisIoAdapter {
+  const existing = adapterRegistry.get(app);
+  if (existing) {
+    return existing;
+  }
+  const allowedOrigins = resolveAllowedOrigins(app, options);
+  const adapter = new RedisIoAdapter(app, {
+    corsOrigins: allowedOrigins,
+    enableRedisAdapter: options?.enableRedisSocketAdapter,
+  });
+  app.useWebSocketAdapter(adapter);
+  adapterRegistry.set(app, adapter);
+  return adapter;
+}
+
+export async function configureWebSockets(
+  app: INestApplication,
+  options?: BootstrapOptions,
+): Promise<RedisIoAdapter> {
+  const adapter = attachWebSocketAdapter(app, options);
+  await adapter.connectToRedis();
+  return adapter;
 }
 
 export function configureApp(app: INestApplication, options?: BootstrapOptions): INestApplication {
@@ -59,6 +87,7 @@ export function configureApp(app: INestApplication, options?: BootstrapOptions):
     ],
   });
 
+  attachWebSocketAdapter(app, options);
   app.enableShutdownHooks();
   return app;
 }

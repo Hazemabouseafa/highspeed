@@ -129,7 +129,7 @@ Legend: `Yes` = granted by default in `DEFAULT_ROLE_PERMISSIONS`; `No` = denied 
 | `PATCH /api/v1/admin/trips/:id` | JWT Required | `ADMIN` | `trips:manage` | Row-locked assignment & pricing/capacity adjustment (only in `SCHEDULED`/`ACCEPTING_REQUESTS`, capacity >= `bookedSeatsCount`) |
 | `POST /api/v1/admin/trips/:id/status` | JWT Required | `ADMIN` | `trips:manage` | Row-locked state-machine transition via `assertTripTransition`; `CANCELLED` requires `reason`; `DRIVER_ASSIGNED`/`READY`/`IN_PROGRESS` require driver+vehicle |
 
-### 4.2 Implemented in Phase 3 (Task 3.1 — GPS Telemetry)
+### 4.2 Implemented in Phase 3 (Tasks 3.1 & 3.3 — GPS Telemetry & Realtime Gateway)
 
 | Method & Path | Auth / Public | `@Roles` | `@RequirePermissions` | Ownership / Extra Security Controls |
 |---|---|---|---|---|
@@ -140,6 +140,16 @@ Legend: `Yes` = granted by default in `DEFAULT_ROLE_PERMISSIONS`; `No` = denied 
 | `GET /api/v1/admin/gps/positions/live` | JWT Required | `ADMIN` | `gps:read` | Active non-archived vehicles with latest position, real-time `LocationFreshness` classification (`LIVE`/`STALE`/`OFFLINE`/`UNKNOWN`), speed, heading, and `lastGpsRecordedAt` |
 | `GET /api/v1/admin/gps/vehicles/:vehicleId/history` | JWT Required | `ADMIN` | `gps:read` | Paginated `GPSPosition` history (`from`, `to`, `page`, `limit <= 100`, `includeSpikes`) with UUID & date-range validation |
 | `POST /api/v1/admin/gps/poll-now` | JWT Required | `ADMIN` | `gps:manage` | Executes one `GpsProviderAdapter` poll + `GpsIngestionService` + staleness sweep; blocks `GPS_PROVIDER=mock` in production without override (`403`); records/resolves `GpsProviderOutage` and logs `GPS_POLL_EXECUTED`/`GPS_POLL_FAILED` |
+| `GET /api/v1/realtime/snapshot` | JWT Required | `CUSTOMER`, `DRIVER`, `ADMIN` | `profile:read` | Role-scoped reconnect state snapshot (`ADMIN`: active fleet + freshness + open outages; `DRIVER`: active `VehicleAssignment` + assigned trips; `CUSTOMER`: own `PENDING`/`CONFIRMED` bookings + sanitized trip markers without `vehicleId`/`driverId`/`phone`/audit fields) |
+
+#### Socket.IO Gateway Authorization (`/socket.io`, `RealtimeGateway`)
+
+- **Handshake Authentication (`handleConnection`):** Verifies `HS256` access JWT from `handshake.auth.token` or `Authorization: Bearer <token>`, requires `User.status === 'ACTIVE'` (`archivedAt === null`), resolves effective permissions via `RbacService.getUserAuthorization`, and checks linked `Driver.status` (`SUSPENDED`/`ARCHIVED` driver profiles disconnect immediately and never join `driver:*` operational rooms). Unauthenticated, invalid, or suspended clients disconnect cleanly (`client.disconnect(true)`) without joining any room. Client-supplied `userId`, `role`, or `driverId` values are ignored.
+- **Auto-Joined Verified Rooms:** `user:<userId>` (authenticated `user.id`), `admin:fleet` (`ADMIN` with `gps:read` or `bookings:manage`), `driver:<driverId>` (`DRIVER` with active non-suspended/non-archived `driverId`), `customer:<userId>` (`CUSTOMER`).
+- **Explicit Dynamic Room Subscriptions (`AUTH_FORBIDDEN` Audited):**
+  - `subscribe:trip` (`trip:<tripId>`): UUID validated; `ADMIN` allowed; `DRIVER` allowed only if `trip.driverId === user.driverId`; `CUSTOMER` allowed only if holding an active `PENDING`/`CONFIRMED` booking on `tripId`. Unauthorized requests return `{ ok: false, errorCode: 'AUTH_FORBIDDEN' }` and record `AUTH_FORBIDDEN` in `AuditLog`.
+  - `subscribe:booking` (`booking:<bookingId>`): UUID validated; `ADMIN` allowed; `CUSTOMER` allowed only if `booking.customerId === user.id`; `DRIVER` allowed only if assigned to `booking.tripId`. Unauthorized requests return `{ ok: false, errorCode: 'AUTH_FORBIDDEN' }` and record `AUTH_FORBIDDEN` in `AuditLog`.
+  - `sync:snapshot`: Emits role-scoped `realtime:snapshot` and returns `{ ok: true, data }` matching `GET /api/v1/realtime/snapshot`.
 
 ### 4.3 Planned Phase 3–4 Domain Endpoints (Locked Authorization Contract)
 

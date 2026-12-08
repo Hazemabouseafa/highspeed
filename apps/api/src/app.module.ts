@@ -14,6 +14,7 @@ import { JwtAuthGuard } from './modules/rbac/guards/jwt-auth.guard';
 import { PermissionsGuard } from './modules/rbac/guards/permissions.guard';
 import { RolesGuard } from './modules/rbac/guards/roles.guard';
 import { RbacModule } from './modules/rbac/rbac.module';
+import { RealtimeModule } from './modules/realtime/realtime.module';
 import { RedisModule } from './modules/redis/redis.module';
 import { RoutesModule } from './modules/routes/routes.module';
 import { SettingsModule } from './modules/settings/settings.module';
@@ -52,6 +53,7 @@ import { VehiclesModule } from './modules/vehicles/vehicles.module';
     RoutesModule,
     TripsModule,
     GpsModule,
+    RealtimeModule,
     HealthModule,
   ],
   providers: [
