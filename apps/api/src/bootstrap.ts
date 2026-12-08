@@ -30,6 +30,14 @@ function resolveAllowedOrigins(app: INestApplication, options?: BootstrapOptions
 }
 
 export function configureApp(app: INestApplication, options?: BootstrapOptions): INestApplication {
+  const httpAdapter = app.getHttpAdapter?.();
+  const instance = httpAdapter?.getInstance?.() as
+    | { set?: (setting: string, val: unknown) => unknown }
+    | undefined;
+  if (instance && typeof instance.set === 'function') {
+    instance.set('trust proxy', 1);
+  }
+
   app.setGlobalPrefix('api/v1');
   app.use(helmet());
   app.use(cookieParser());

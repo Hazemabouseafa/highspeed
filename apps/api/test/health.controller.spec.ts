@@ -106,6 +106,9 @@ describe('HealthModule & HTTP security bootstrap (/api/v1/health, /api/v1/ready)
     expect(Number.isNaN(Date.parse(res.body.timestampUtc))).toBe(false);
     expect(res.headers['x-content-type-options']).toBe('nosniff');
     expect(res.headers['access-control-allow-origin']).toBe('http://localhost:3000');
+
+    const expressApp = app.getHttpAdapter().getInstance() as { get?: (key: string) => unknown };
+    expect(expressApp.get?.('trust proxy')).toBe(1);
   });
 
   it('blocks disallowed CORS origins from receiving Access-Control-Allow-Origin', async () => {

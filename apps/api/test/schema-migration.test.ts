@@ -262,30 +262,14 @@ describe('Database Prisma schema & PostGIS SQL migration invariants', () => {
     ]);
     const multiplierFieldNames = new Set(['fullVehicleMultiplier', 'peakMultiplier']);
 
-    const allowedGeoAndTelemetryFloatFields = new Set([
-      'latitude',
-      'longitude',
-      'lastLatitude',
-      'lastLongitude',
-      'lastSpeedKmh',
-      'lastHeadingDeg',
-      'speedKmh',
-      'headingDeg',
-      'originLat',
-      'originLng',
-      'pickupLat',
-      'pickupLng',
-      'destinationLat',
-      'destinationLng',
-    ]);
-    const allowedFloatModels = new Set([
-      'Vehicle',
-      'GPSPosition',
-      'Route',
-      'RouteStop',
-      'Trip',
-      'TripRequest',
-    ]);
+    const allowedFloatFieldsByModel: Readonly<Record<string, ReadonlySet<string>>> = {
+      Vehicle: new Set(['lastLatitude', 'lastLongitude', 'lastSpeedKmh', 'lastHeadingDeg']),
+      GPSPosition: new Set(['latitude', 'longitude', 'speedKmh', 'headingDeg']),
+      Route: new Set(['originLat', 'originLng', 'destinationLat', 'destinationLng']),
+      RouteStop: new Set(['latitude', 'longitude']),
+      Trip: new Set(['originLat', 'originLng', 'destinationLat', 'destinationLng']),
+      TripRequest: new Set(['pickupLat', 'pickupLng', 'destinationLat', 'destinationLng']),
+    };
 
     let verifiedMoneyCount = 0;
     let verifiedTimestampCount = 0;
@@ -294,10 +278,10 @@ describe('Database Prisma schema & PostGIS SQL migration invariants', () => {
       for (const field of model.fields) {
         const baseType = field.typeToken.replace(/[?[\]]/g, '');
         if (baseType === 'Float') {
+          const allowedForModel = allowedFloatFieldsByModel[modelName];
           expect(
-            allowedGeoAndTelemetryFloatFields.has(field.name) &&
-              allowedFloatModels.has(modelName),
-            `Unexpected Float field ${modelName}.${field.name}; Float is strictly restricted to GPS/spatial telemetry fields`,
+            Boolean(allowedForModel?.has(field.name)),
+            `Unexpected Float field ${modelName}.${field.name}; Float is strictly restricted to model-specific GPS/spatial telemetry fields`,
           ).toBe(true);
         }
 

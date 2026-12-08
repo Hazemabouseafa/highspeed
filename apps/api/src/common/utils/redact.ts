@@ -3,23 +3,34 @@ export const REDACTED_VALUE = '[REDACTED]';
 const SENSITIVE_KEY_PATTERN =
   /pass(word)?|secret|token|api[-_]?key|private[-_]?key|authorization|cookie|credential/i;
 
-const SENSITIVE_URI_PATTERN = /\b(postgres(?:ql)?|rediss?):\/\/[^\s'"`]+/gi;
+const DB_OR_REDIS_URI_PATTERN = /\b(?:postgres(?:ql)?|rediss?):\/\/[^\s'"`]+/gi;
+const CREDENTIALED_URL_PATTERN = /\b[a-z][a-z0-9+.-]*:\/\/[^\s/@'"`]+:[^\s/@'"`]+@[^\s'"`]+/gi;
+const QUERY_SECRET_PATTERN =
+  /([?&](?:access_token|refresh_token|id_token|token|secret|api[_-]?key|password|pass|signature|sig|auth|cookie|session|credential|key)=)([^&#\s'"`]+)/gi;
+const COOKIE_ASSIGNMENT_PATTERN =
+  /\b((?:set-)?cookie)\s*[:=]\s*(?:"[^"]*"|'[^']*'|`[^`]*`|[^\r\n,;]+)/gi;
 const SENSITIVE_ASSIGNMENT_PATTERN =
-  /\b(ITRACK_[A-Z0-9_]+|JWT_[A-Z0-9_]+|DATABASE_URL|REDIS_URL|PAYMENT_WEBHOOK_SECRET|password|secret|token|api[_-]?key)\s*[:=]\s*[^\s,;'"`]+/gi;
-const BEARER_PATTERN = /\bBearer\s+[A-Za-z0-9\-._~+/]+=*/gi;
+  /\b(ITRACK_[A-Z0-9_]+|JWT_[A-Z0-9_]+|PAYMENT_[A-Z0-9_]+|DATABASE_URL|REDIS_URL|passwordHash|password_hash|password|refreshToken|refresh_token|accessToken|access_token|privateKey|private_key|apiKey|api_key|webhookSecret|webhook_secret|authorization|secret|token)\s*[:=]\s*(?:"[^"]*"|'[^']*'|`[^`]*`|(?:(?:Bearer|Basic)\s+)?[^\s,;'"`&#]+)/gi;
+const AUTH_SCHEME_PATTERN = /\b(Bearer|Basic)\s+[A-Za-z0-9\-._~+/]+=*/gi;
 const SQL_SNIPPET_PATTERN =
   /\b(?:SELECT\s+.+?\s+FROM\s+\S+|INSERT\s+INTO\s+\S+|UPDATE\s+\S+\s+SET\s+|DELETE\s+FROM\s+\S+)/gi;
 
+function sanitizeCredentialsInText(text: string): string {
+  return text
+    .replace(DB_OR_REDIS_URI_PATTERN, '[REDACTED_URI]')
+    .replace(CREDENTIALED_URL_PATTERN, '[REDACTED_URI]')
+    .replace(QUERY_SECRET_PATTERN, '$1[REDACTED]')
+    .replace(COOKIE_ASSIGNMENT_PATTERN, '$1=[REDACTED]')
+    .replace(SENSITIVE_ASSIGNMENT_PATTERN, '$1=[REDACTED]')
+    .replace(AUTH_SCHEME_PATTERN, '$1 [REDACTED]');
+}
+
 function sanitizeStringValue(value: string): string {
-  return value.replace(SENSITIVE_URI_PATTERN, '[REDACTED_URI]');
+  return sanitizeCredentialsInText(value);
 }
 
 export function sanitizeErrorMessage(message: string): string {
-  return message
-    .replace(SENSITIVE_URI_PATTERN, '[REDACTED_URI]')
-    .replace(BEARER_PATTERN, 'Bearer [REDACTED]')
-    .replace(SENSITIVE_ASSIGNMENT_PATTERN, '$1=[REDACTED]')
-    .replace(SQL_SNIPPET_PATTERN, '[REDACTED_SQL]');
+  return sanitizeCredentialsInText(message).replace(SQL_SNIPPET_PATTERN, '[REDACTED_SQL]');
 }
 
 function isPlainOrRecordObject(value: unknown): value is Record<string, unknown> {
@@ -31,7 +42,7 @@ function isPlainOrRecordObject(value: unknown): value is Record<string, unknown>
 
 /**
  * Recursively redacts sensitive keys (passwords, secrets, tokens, API keys)
- * and connection-string URIs so audit logs never persist raw credentials.
+ * and credentialed strings/URIs so audit logs and error details never persist raw credentials.
  */
 export function redactSensitiveData(
   value: unknown,

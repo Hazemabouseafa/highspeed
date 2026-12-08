@@ -195,7 +195,11 @@ export function validateEnv(rawEnv: Record<string, unknown>): AppEnv {
   const nodeEnv = parsedRaw.NODE_ENV;
   const isProd = nodeEnv === 'production';
 
-  const port = parsePositiveInt(parsedRaw.PORT ?? parsedRaw.API_PORT, 4000, 'PORT');
+  const port = parsePositiveInt(
+    optionalNonEmpty(parsedRaw.PORT) ?? optionalNonEmpty(parsedRaw.API_PORT),
+    4000,
+    'PORT',
+  );
   if (port > 65535) {
     throw new Error('PORT must be between 1 and 65535');
   }

@@ -92,6 +92,29 @@ describe('Environment & Production Security Guards (env.ts)', () => {
         DATABASE_URL: 'postgresql://fleet:CHANGE_ME_PASS@postgres:5432/db',
       }),
     ).toThrow(/DATABASE_URL/i);
+
+    expect(() =>
+      validateEnv({
+        ...VALID_PROD_ENV,
+        REDIS_URL: 'redis://:CHANGE_ME_REDIS_PASS@redis:6379',
+      }),
+    ).toThrow(/REDIS_URL/i);
+  });
+
+  it('falls back cleanly when PORT or API_PORT is empty string', () => {
+    const emptyPort = validateEnv({
+      ...VALID_PROD_ENV,
+      PORT: '',
+      API_PORT: '',
+    });
+    expect(emptyPort.port).toBe(4000);
+
+    const emptyPortWithApiPort = validateEnv({
+      ...VALID_PROD_ENV,
+      PORT: '',
+      API_PORT: '4500',
+    });
+    expect(emptyPortWithApiPort.port).toBe(4500);
   });
 
   it('permits GPS_PROVIDER=mock in development with Egypt/EGP/Africa/Cairo defaults', () => {

@@ -63,7 +63,9 @@ export class AllExceptionsFilter implements ExceptionFilter {
       const payload: HttpExceptionPayload =
         typeof rawResponse === 'string'
           ? { message: rawResponse }
-          : (rawResponse as HttpExceptionPayload);
+          : rawResponse !== null && typeof rawResponse === 'object'
+            ? (rawResponse as HttpExceptionPayload)
+            : {};
 
       errorCode =
         typeof payload.errorCode === 'string' && payload.errorCode.length > 0
@@ -83,7 +85,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
         message =
           typeof rawMessage === 'string' && rawMessage.trim().length > 0
             ? sanitizeErrorMessage(rawMessage)
-            : exception.message;
+            : sanitizeErrorMessage(exception.message);
         if (payload.details !== undefined) {
           details = redactSensitiveData(payload.details);
         }
@@ -92,8 +94,9 @@ export class AllExceptionsFilter implements ExceptionFilter {
       const rawMessage =
         exception instanceof Error ? exception.message : 'Unexpected non-error exception';
       const sanitizedLogMessage = sanitizeErrorMessage(rawMessage);
+      const safeRequestTarget = sanitizeErrorMessage(req.originalUrl || req.url || req.path || '/');
       this.logger.error(
-        `[${traceId}] Unhandled exception on ${req.method} ${req.url}: ${sanitizedLogMessage}`,
+        `[${traceId}] Unhandled exception on ${req.method} ${safeRequestTarget}: ${sanitizedLogMessage}`,
         isProduction || !(exception instanceof Error) || !exception.stack
           ? undefined
           : sanitizeErrorMessage(exception.stack),

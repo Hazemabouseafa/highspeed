@@ -48,6 +48,28 @@ function asPlainRecord(value: unknown): Record<string, unknown> {
   return {};
 }
 
+function omitUndefinedEntries<T extends Record<string, unknown>>(obj: T): Partial<T> {
+  const result: Partial<T> = {};
+  for (const [key, value] of Object.entries(obj)) {
+    if (value !== undefined) {
+      (result as Record<string, unknown>)[key] = value;
+    }
+  }
+  return result;
+}
+
+function pickValidatedField<T>(
+  validator: { safeParse: (input: unknown) => { success: true; data: T } | { success: false } },
+  rawValue: unknown,
+  fallback: T,
+): T {
+  if (rawValue === undefined) {
+    return fallback;
+  }
+  const parsed = validator.safeParse(rawValue);
+  return parsed.success ? parsed.data : fallback;
+}
+
 @Injectable()
 export class SettingsService implements OnModuleInit {
   private readonly logger = new Logger(SettingsService.name);
@@ -135,39 +157,42 @@ export class SettingsService implements OnModuleInit {
   private normalizeStoredSettings(rawValue: unknown): CompanyBrandAndPolicySettings {
     const defaults = this.getDefaultCompanySettings();
     const record = asPlainRecord(rawValue);
-    const partial = systemSettingsPatchSchema.safeParse({
-      companyName: record.companyName,
-      logoUrl: record.logoUrl,
-      contactPhone: record.contactPhone,
-      contactEmail: record.contactEmail,
-      supportWhatsapp: record.supportWhatsapp,
-      currency: record.currency,
-      timezone: record.timezone,
-      holdTtlSeconds: record.holdTtlSeconds,
-      cancellationCutoffMinutes: record.cancellationCutoffMinutes,
-    });
+    const shape = systemSettingsUpdateSchema.shape;
 
-    const parsedPatch = partial.success ? partial.data : {};
     const defaultLocale: 'ar' | 'en' =
-      record.defaultLocale === 'en' ? 'en' : defaults.defaultLocale;
+      record.defaultLocale === 'ar' || record.defaultLocale === 'en'
+        ? record.defaultLocale
+        : defaults.defaultLocale;
 
     return {
-      companyName: parsedPatch.companyName ?? defaults.companyName,
-      logoUrl: parsedPatch.logoUrl !== undefined ? parsedPatch.logoUrl : defaults.logoUrl,
+      companyName: pickValidatedField(shape.companyName, record.companyName, defaults.companyName),
+      logoUrl:
+        pickValidatedField(shape.logoUrl, record.logoUrl, defaults.logoUrl) ?? defaults.logoUrl,
       contactPhone:
-        parsedPatch.contactPhone !== undefined ? parsedPatch.contactPhone : defaults.contactPhone,
+        pickValidatedField(shape.contactPhone, record.contactPhone, defaults.contactPhone) ??
+        defaults.contactPhone,
       contactEmail:
-        parsedPatch.contactEmail !== undefined ? parsedPatch.contactEmail : defaults.contactEmail,
+        pickValidatedField(shape.contactEmail, record.contactEmail, defaults.contactEmail) ??
+        defaults.contactEmail,
       supportWhatsapp:
-        parsedPatch.supportWhatsapp !== undefined
-          ? parsedPatch.supportWhatsapp
-          : defaults.supportWhatsapp,
-      currency: parsedPatch.currency ?? defaults.currency,
-      timezone: parsedPatch.timezone ?? defaults.timezone,
+        pickValidatedField(
+          shape.supportWhatsapp,
+          record.supportWhatsapp,
+          defaults.supportWhatsapp,
+        ) ?? defaults.supportWhatsapp,
+      currency: pickValidatedField(shape.currency, record.currency, defaults.currency),
+      timezone: pickValidatedField(shape.timezone, record.timezone, defaults.timezone),
       defaultLocale,
-      holdTtlSeconds: parsedPatch.holdTtlSeconds ?? defaults.holdTtlSeconds,
-      cancellationCutoffMinutes:
-        parsedPatch.cancellationCutoffMinutes ?? defaults.cancellationCutoffMinutes,
+      holdTtlSeconds: pickValidatedField(
+        shape.holdTtlSeconds,
+        record.holdTtlSeconds,
+        defaults.holdTtlSeconds,
+      ),
+      cancellationCutoffMinutes: pickValidatedField(
+        shape.cancellationCutoffMinutes,
+        record.cancellationCutoffMinutes,
+        defaults.cancellationCutoffMinutes,
+      ),
     };
   }
 
@@ -201,7 +226,7 @@ export class SettingsService implements OnModuleInit {
     patchInput: SystemSettingsPatchInput | SystemSettingsUpdateInput,
     actor?: SettingsActorContext,
   ): Promise<CompanyBrandAndPolicySettings> {
-    const validatedPatch = systemSettingsPatchSchema.parse(patchInput);
+    const validatedPatch = omitUndefinedEntries(systemSettingsPatchSchema.parse(patchInput));
     const existingRow = await this.prisma.systemSetting.findUnique({
       where: { key: COMPANY_BRAND_AND_POLICY_KEY },
     });

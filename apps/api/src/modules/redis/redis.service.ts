@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
+import { sanitizeErrorMessage } from '../../common/utils/redact';
 import type { AppEnv } from '../../config/env';
 
 export interface RedisPingResult {
@@ -20,6 +21,7 @@ export interface RedisPingResult {
 export class RedisService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(RedisService.name);
   private readonly client: Redis;
+  private isShuttingDown = false;
 
   constructor(
     @Optional()
@@ -30,17 +32,27 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
       configService?.get('redisUrl', { infer: true }) ??
       process.env.REDIS_URL ??
       'redis://127.0.0.1:6379';
+    const skipConnect =
+      configService?.get('skipDbConnectOnBoot', { infer: true }) ??
+      process.env.SKIP_DB_CONNECT_ON_BOOT === 'true';
+    const nodeEnv = configService?.get('nodeEnv', { infer: true }) ?? process.env.NODE_ENV;
+    const disableAutoReconnect = skipConnect || nodeEnv === 'test';
 
     this.client = new Redis(redisUrl, {
       lazyConnect: true,
       enableOfflineQueue: false,
       maxRetriesPerRequest: 1,
       connectTimeout: 3000,
-      retryStrategy: () => null,
+      retryStrategy: (times: number) => {
+        if (disableAutoReconnect || this.isShuttingDown) {
+          return null;
+        }
+        return Math.min(200 * 2 ** Math.min(times - 1, 5), 10_000);
+      },
     });
 
     this.client.on('error', (error: Error) => {
-      this.logger.warn(`Redis client error: ${error.message}`);
+      this.logger.warn(`Redis client error: ${sanitizeErrorMessage(error.message)}`);
     });
   }
 
@@ -61,12 +73,13 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     try {
       await this.client.connect();
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Unknown Redis connect failure';
-      this.logger.warn(`Deferred Redis connection on boot: ${message}`);
+      const rawMessage = error instanceof Error ? error.message : 'Unknown Redis connect failure';
+      this.logger.warn(`Deferred Redis connection on boot: ${sanitizeErrorMessage(rawMessage)}`);
     }
   }
 
   async onModuleDestroy(): Promise<void> {
+    this.isShuttingDown = true;
     if (this.client.status === 'end') {
       return;
     }
@@ -81,8 +94,16 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
 
   async ping(): Promise<RedisPingResult> {
     const start = Date.now();
+    if (this.isShuttingDown) {
+      return {
+        ok: false,
+        latencyMs: 0,
+        errorCode: 'REDIS_UNREACHABLE',
+      };
+    }
+
     try {
-      if (this.client.status === 'wait') {
+      if (this.client.status === 'wait' || this.client.status === 'end') {
         await this.client.connect();
       }
       const reply = await this.client.ping();

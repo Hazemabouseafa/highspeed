@@ -3,7 +3,10 @@ import {
   Body,
   Controller,
   Get,
+  HttpException,
+  HttpStatus,
   type INestApplication,
+  Logger,
   Post,
 } from '@nestjs/common';
 import { APP_FILTER } from '@nestjs/core';
@@ -47,6 +50,19 @@ class TestSecurityController {
       errorCode: 'TEST_BAD_INPUT',
       message: 'بيانات غير صحيحة',
     });
+  }
+
+  @Get('http-string')
+  throwStringBadRequest(): never {
+    throw new HttpException(
+      'Invalid callback https://user:topsecret@pay.example.com/hook?token=tok123',
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+
+  @Get('http-null')
+  throwNullHttpException(): never {
+    throw new HttpException(null as unknown as string, HttpStatus.BAD_REQUEST);
   }
 
   @Post('validate')
@@ -345,58 +361,176 @@ describe('SettingsService, AuditService, ZodValidationPipe & AllExceptionsFilter
     });
   });
 
-  it('AllExceptionsFilter redacts SQL, stack traces, and credentials while ZodValidationPipe formats 400 validation errors', async () => {
-    const { prisma } = createMockPrisma(null);
+  it('redacts credentialed URLs, Basic/Bearer auth, cookies, quoted env vars, PAYMENT_* secrets, and query tokens inside strings', async () => {
+    const { prisma, auditCreate } = createMockPrisma(null);
     const moduleRef = await Test.createTestingModule({
-      imports: [AuditModule, SettingsModule],
-      controllers: [TestSecurityController],
-      providers: [{ provide: APP_FILTER, useClass: AllExceptionsFilter }],
+      imports: [AuditModule],
     })
       .overrideProvider(PrismaService)
       .useValue(prisma)
       .compile();
 
-    app = moduleRef.createNestApplication();
-    configureApp(app);
-    await app.init();
-
-    const boomRes = await request(app.getHttpServer())
-      .get('/api/v1/test-security/boom')
-      .set('x-request-id', 'trace-err-42')
-      .expect(500);
-
-    expect(boomRes.body).toMatchObject({
-      statusCode: 500,
-      errorCode: 'INTERNAL_SERVER_ERROR',
-      traceId: 'trace-err-42',
+    const auditService = moduleRef.get(AuditService);
+    await auditService.record({
+      action: 'INTEGRATION_ERROR_CAPTURED',
+      entityType: 'SystemSetting',
+      entityId: 'company.brand_and_policy',
+      afterState: {
+        httpsCreds: 'https://ops:SuperSecretPass@api.itrack.example.com/v1',
+        basicHeader: 'Basic dXNlcjpzZWNyZXQ=',
+        authHeader: 'authorization: Bearer jwt.token.value',
+        cookieLine: 'cookie: sid=secret_cookie_123; Path=/',
+        quotedKey: 'ITRACK_API_KEY="my quoted secret"',
+        paymentVar: 'PAYMENT_GATEWAY_SECRET=pay_live_98765',
+        queryUrl: 'https://fleet.example.com/return?token=abc_secret&api_key=key99&page=1',
+      },
     });
-    expect(typeof boomRes.body.timestamp).toBe('string');
-    const serialized = JSON.stringify(boomRes.body);
-    expect(serialized).not.toContain('super_secret_pg_pass');
-    expect(serialized).not.toContain('live_itrack_999');
-    expect(serialized).not.toContain('ITRACK_API_KEY');
-    expect(serialized).not.toContain('SELECT * FROM users');
-    expect(serialized).not.toContain('postgresql://');
 
-    const badRes = await request(app.getHttpServer())
-      .post('/api/v1/test-security/validate')
-      .send({ companyName: 'A' })
-      .expect(400);
+    const afterState = auditCreate.mock.calls[0]?.[0]?.data.afterState as Record<string, string>;
+    expect(afterState.httpsCreds).not.toContain('SuperSecretPass');
+    expect(afterState.basicHeader).toBe('Basic [REDACTED]');
+    expect(afterState.authHeader).not.toContain('jwt.token.value');
+    expect(afterState.cookieLine).not.toContain('secret_cookie_123');
+    expect(afterState.quotedKey).not.toContain('my quoted secret');
+    expect(afterState.paymentVar).not.toContain('pay_live_98765');
+    expect(afterState.queryUrl).toBe(
+      'https://fleet.example.com/return?token=[REDACTED]&api_key=[REDACTED]&page=1',
+    );
+  });
 
-    expect(badRes.body.statusCode).toBe(400);
-    expect(badRes.body.errorCode).toBe('VALIDATION_ERROR');
+  it('preserves customized SettingsService fields when patch contains explicit undefined keys and on partial corrupted DB rows', async () => {
+    const prevLocale = process.env.DEFAULT_LOCALE;
+    process.env.DEFAULT_LOCALE = 'en';
 
-    const ctxRes = await request(app.getHttpServer())
-      .get('/api/v1/test-security/context')
-      .set('x-forwarded-for', '197.55.10.20, 10.0.0.1')
-      .set('user-agent', 'SmartFleetAgent/1.0')
-      .set('x-request-id', 'trace-ctx-99')
-      .expect(200);
+    try {
+      const { prisma } = createMockPrisma({
+        key: COMPANY_BRAND_AND_POLICY_KEY,
+        value: {
+          companyName: 'شركة الدلتا المخصصة',
+          currency: 'USD',
+          timezone: 'Africa/Cairo',
+          defaultLocale: 'ar',
+          holdTtlSeconds: 1200,
+          cancellationCutoffMinutes: 180,
+          contactEmail: '', // invalid empty legacy string — must NOT reset valid fields!
+        },
+      });
 
-    expect(ctxRes.body).toEqual({
-      ipAddress: '197.55.10.20',
-      userAgent: 'SmartFleetAgent/1.0',
-      traceId: 'trace-ctx-99',
-    });
+      const moduleRef = await Test.createTestingModule({
+        imports: [AuditModule, SettingsModule],
+      })
+        .overrideProvider(PrismaService)
+        .useValue(prisma)
+        .compile();
+
+      const settingsService = moduleRef.get(SettingsService);
+      const loaded = await settingsService.getCompanySettings();
+      expect(loaded.companyName).toBe('شركة الدلتا المخصصة');
+      expect(loaded.currency).toBe('USD');
+      expect(loaded.holdTtlSeconds).toBe(1200);
+      expect(loaded.cancellationCutoffMinutes).toBe(180);
+      expect(loaded.defaultLocale).toBe('ar');
+      expect(loaded.contactEmail).toBeNull();
+
+      const updated = await settingsService.upsertCompanySettings({
+        companyName: 'شركة الدلتا المحدثة',
+        holdTtlSeconds: undefined,
+        currency: undefined,
+        timezone: undefined,
+      });
+
+      expect(updated.companyName).toBe('شركة الدلتا المحدثة');
+      expect(updated.currency).toBe('USD');
+      expect(updated.holdTtlSeconds).toBe(1200);
+      expect(updated.cancellationCutoffMinutes).toBe(180);
+      expect(updated.defaultLocale).toBe('ar');
+    } finally {
+      if (prevLocale === undefined) {
+        delete process.env.DEFAULT_LOCALE;
+      } else {
+        process.env.DEFAULT_LOCALE = prevLocale;
+      }
+    }
+  });
+
+  it('AllExceptionsFilter redacts SQL, stack traces, query tokens, and credentials silently while ZodValidationPipe formats 400 validation errors', async () => {
+    const errorLogSpy = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    try {
+      const { prisma } = createMockPrisma(null);
+      const moduleRef = await Test.createTestingModule({
+        imports: [AuditModule, SettingsModule],
+        controllers: [TestSecurityController],
+        providers: [{ provide: APP_FILTER, useClass: AllExceptionsFilter }],
+      })
+        .overrideProvider(PrismaService)
+        .useValue(prisma)
+        .compile();
+
+      app = moduleRef.createNestApplication();
+      configureApp(app);
+      await app.init();
+
+      const boomRes = await request(app.getHttpServer())
+        .get('/api/v1/test-security/boom?token=query_secret_555&page=1')
+        .set('x-request-id', 'trace-err-42')
+        .expect(500);
+
+      expect(boomRes.body).toMatchObject({
+        statusCode: 500,
+        errorCode: 'INTERNAL_SERVER_ERROR',
+        traceId: 'trace-err-42',
+      });
+      expect(typeof boomRes.body.timestamp).toBe('string');
+      const serialized = JSON.stringify(boomRes.body);
+      expect(serialized).not.toContain('super_secret_pg_pass');
+      expect(serialized).not.toContain('live_itrack_999');
+      expect(serialized).not.toContain('ITRACK_API_KEY');
+      expect(serialized).not.toContain('SELECT * FROM users');
+      expect(serialized).not.toContain('postgresql://');
+
+      expect(errorLogSpy).toHaveBeenCalledTimes(1);
+      const logLine = String(errorLogSpy.mock.calls[0]?.[0] ?? '');
+      const logStack = String(errorLogSpy.mock.calls[0]?.[1] ?? '');
+      expect(logLine).toContain('[trace-err-42]');
+      expect(logLine).not.toContain('query_secret_555');
+      expect(logLine).not.toContain('super_secret_pg_pass');
+      expect(logLine).not.toContain('live_itrack_999');
+      expect(logStack).not.toContain('super_secret_pg_pass');
+
+      const stringHttpRes = await request(app.getHttpServer())
+        .get('/api/v1/test-security/http-string')
+        .expect(400);
+      expect(stringHttpRes.body.message).not.toContain('topsecret');
+      expect(stringHttpRes.body.message).not.toContain('tok123');
+
+      const nullHttpRes = await request(app.getHttpServer())
+        .get('/api/v1/test-security/http-null')
+        .expect(400);
+      expect(nullHttpRes.body.statusCode).toBe(400);
+      expect(nullHttpRes.body.errorCode).toBe('BAD_REQUEST');
+
+      const badRes = await request(app.getHttpServer())
+        .post('/api/v1/test-security/validate')
+        .send({ companyName: 'A' })
+        .expect(400);
+
+      expect(badRes.body.statusCode).toBe(400);
+      expect(badRes.body.errorCode).toBe('VALIDATION_ERROR');
+
+      const ctxRes = await request(app.getHttpServer())
+        .get('/api/v1/test-security/context')
+        .set('x-forwarded-for', '197.55.10.20, 10.0.0.1')
+        .set('user-agent', 'SmartFleetAgent/1.0')
+        .set('x-request-id', 'trace-ctx-99')
+        .expect(200);
+
+      expect(ctxRes.body).toEqual({
+        ipAddress: '197.55.10.20',
+        userAgent: 'SmartFleetAgent/1.0',
+        traceId: 'trace-ctx-99',
+      });
+    } finally {
+      errorLogSpy.mockRestore();
+    }
   });
 });
