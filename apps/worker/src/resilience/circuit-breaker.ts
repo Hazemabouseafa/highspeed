@@ -99,6 +99,17 @@ export class CircuitBreaker {
     return { allowed: false, state: 'HALF_OPEN', retryAfterMs: 1_000 };
   }
 
+  /**
+   * Releases the HALF_OPEN in-flight probe lock when execution is aborted before
+   * issuing a provider request (e.g. rate-limiter denial or pre-probe error),
+   * without modifying failure counters or cooldown state.
+   */
+  releaseHalfOpenProbe(): void {
+    if (this.state === 'HALF_OPEN') {
+      this.halfOpenInFlight = false;
+    }
+  }
+
   recordSuccess(): CircuitBreakerSnapshot {
     const nowMs = this.now();
     this.state = 'CLOSED';

@@ -2,6 +2,7 @@ import {
   normalizeAndClassifyGpsFix,
   type FreshnessThresholds,
   type GpsProviderAdapter,
+  type GpsProviderCapabilities,
   type NormalizedGpsPosition,
   type PreviousGpsReference,
   type RawVendorPosition,
@@ -102,6 +103,47 @@ function toDateOrNull(value: Date | string | null | undefined): Date | null {
   if (value instanceof Date) return value;
   const parsed = new Date(value);
   return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+function extractProviderErrorCode(error: unknown): string {
+  if (error instanceof WorkerGpsProviderError) {
+    return error.errorCode;
+  }
+  if (
+    error &&
+    typeof error === 'object' &&
+    'errorCode' in error &&
+    typeof error.errorCode === 'string'
+  ) {
+    return error.errorCode;
+  }
+  return GpsErrorCode.GPS_PROVIDER_UNAVAILABLE;
+}
+
+function buildFailedPollResult(params: {
+  providerKey: string;
+  circuitState: CircuitState;
+  errorCode: string;
+  message: string;
+  retryAfterMs?: number;
+  outage?: GpsOutageRecord | null;
+}): GpsPollJobResult {
+  return {
+    ok: false,
+    providerKey: params.providerKey,
+    fetchedCount: 0,
+    ingested: 0,
+    rejected: 0,
+    spikesFlagged: 0,
+    skippedOldTimestamp: 0,
+    unlinked: 0,
+    resolvedOutagesCount: 0,
+    circuitState: params.circuitState,
+    errorCode: params.errorCode,
+    message: params.message,
+    ...(params.retryAfterMs !== undefined ? { retryAfterMs: params.retryAfterMs } : {}),
+    outage: params.outage ?? null,
+  };
 }
 
 type SingleIngestOutcome =
@@ -545,67 +587,109 @@ export async function runGpsPollJob(options: GpsPollJobOptions): Promise<GpsPoll
 
   const circuitCheck = circuitBreaker.canExecute();
   if (!circuitCheck.allowed) {
-    return {
-      ok: false,
+    return buildFailedPollResult({
       providerKey: provider.providerKey,
-      fetchedCount: 0,
-      ingested: 0,
-      rejected: 0,
-      spikesFlagged: 0,
-      skippedOldTimestamp: 0,
-      unlinked: 0,
-      resolvedOutagesCount: 0,
       circuitState: circuitCheck.state,
       errorCode: GpsErrorCode.GPS_CIRCUIT_OPEN,
       message: 'GPS provider circuit breaker is open',
       retryAfterMs: circuitCheck.retryAfterMs,
-      outage: null,
-    };
+    });
   }
 
   const rateCheck = rateLimiter.tryConsume(1);
   if (!rateCheck.allowed) {
-    return {
-      ok: false,
+    circuitBreaker.releaseHalfOpenProbe();
+    return buildFailedPollResult({
       providerKey: provider.providerKey,
-      fetchedCount: 0,
-      ingested: 0,
-      rejected: 0,
-      spikesFlagged: 0,
-      skippedOldTimestamp: 0,
-      unlinked: 0,
-      resolvedOutagesCount: 0,
       circuitState: circuitBreaker.getSnapshot().state,
       errorCode: GpsErrorCode.GPS_PROVIDER_RATE_LIMITED,
       message: 'GPS provider token-bucket quota exhausted',
       retryAfterMs: rateCheck.retryAfterMs,
-      outage: null,
-    };
+    });
   }
 
-  const capabilities = provider.getCapabilities();
-
+  let capabilities: GpsProviderCapabilities;
   try {
-    let targetDeviceIds = options.externalDeviceIds ?? [];
-    if (targetDeviceIds.length === 0) {
+    capabilities = provider.getCapabilities();
+  } catch (error) {
+    circuitBreaker.releaseHalfOpenProbe();
+    const errorCode = extractProviderErrorCode(error);
+    const rawMsg =
+      error instanceof Error ? error.message : 'GPS provider capabilities lookup failed';
+    const sanitizedMsg = redactSensitiveText(rawMsg, extraSecrets).slice(0, 500);
+    logger?.error(`GPS provider getCapabilities failed: ${sanitizedMsg}`);
+    return buildFailedPollResult({
+      providerKey: provider.providerKey,
+      circuitState: circuitBreaker.getSnapshot().state,
+      errorCode,
+      message: sanitizedMsg,
+    });
+  }
+
+  let targetDeviceIds = options.externalDeviceIds ?? [];
+  if (targetDeviceIds.length === 0) {
+    try {
       const devicesRes = await db.query<{ external_device_id: string }>(
-        `SELECT "external_device_id"
-         FROM "gps_devices"
-         WHERE "provider_key" = $1
-           AND "is_active" = true
-           AND "vehicle_id" IS NOT NULL
-         ORDER BY "id" ASC`,
+        `SELECT d."external_device_id"
+         FROM "gps_devices" d
+         INNER JOIN "vehicles" v ON v."id" = d."vehicle_id"
+         WHERE d."provider_key" = $1
+           AND d."is_active" = true
+           AND d."vehicle_id" IS NOT NULL
+           AND v."status" <> 'ARCHIVED'::"vehicle_status"
+           AND v."archived_at" IS NULL
+         ORDER BY d."id" ASC`,
         [provider.providerKey],
       );
       targetDeviceIds = devicesRes.rows.map((r) => r.external_device_id);
+    } catch (error) {
+      circuitBreaker.releaseHalfOpenProbe();
+      const rawMsg = error instanceof Error ? error.message : 'GPS poll device lookup failed';
+      logger?.error(
+        `GPS poll local DB device lookup failed: ${redactSensitiveText(rawMsg, extraSecrets).slice(0, 500)}`,
+      );
+      throw error;
     }
+  }
 
+  let rawPositions: RawVendorPosition[];
+  try {
     await provider.authenticate();
-    const rawPositions = await provider.fetchLatestPositions(
+    rawPositions = await provider.fetchLatestPositions(
       targetDeviceIds.length > 0 ? targetDeviceIds : undefined,
     );
-
     circuitBreaker.recordSuccess();
+  } catch (error) {
+    if (error instanceof WorkerGpsProviderError && error.retryAfterSeconds) {
+      rateLimiter.applyRetryAfter(error.retryAfterSeconds);
+    }
+
+    const errorCode = extractProviderErrorCode(error);
+    const rawMsg = error instanceof Error ? error.message : 'GPS poll failed';
+    const sanitizedMsg = redactSensitiveText(rawMsg, extraSecrets).slice(0, 500);
+    const cbSnapshot = circuitBreaker.recordFailure(error, errorCode);
+
+    const outage = await recordOutageFailure(
+      db,
+      redis,
+      provider.providerKey,
+      errorCode,
+      cbSnapshot.state,
+      cbSnapshot.lastErrorMessage ?? sanitizedMsg,
+      nowUtc,
+      logger,
+    );
+
+    return buildFailedPollResult({
+      providerKey: provider.providerKey,
+      circuitState: cbSnapshot.state,
+      errorCode,
+      message: outage.message,
+      outage,
+    });
+  }
+
+  try {
     const thresholds = await loadGpsFreshnessThresholds(
       db,
       capabilities.recommendedPollIntervalSeconds,
@@ -664,48 +748,10 @@ export async function runGpsPollJob(options: GpsPollJobOptions): Promise<GpsPoll
       outage: null,
     };
   } catch (error) {
-    if (error instanceof WorkerGpsProviderError && error.retryAfterSeconds) {
-      rateLimiter.applyRetryAfter(error.retryAfterSeconds);
-    }
-
-    const errorCode =
-      error instanceof WorkerGpsProviderError
-        ? error.errorCode
-        : error &&
-            typeof error === 'object' &&
-            'errorCode' in error &&
-            typeof error.errorCode === 'string'
-          ? error.errorCode
-          : GpsErrorCode.GPS_PROVIDER_UNAVAILABLE;
-    const rawMsg = error instanceof Error ? error.message : 'GPS poll failed';
-    const sanitizedMsg = redactSensitiveText(rawMsg, extraSecrets).slice(0, 500);
-    const cbSnapshot = circuitBreaker.recordFailure(error, errorCode);
-
-    const outage = await recordOutageFailure(
-      db,
-      redis,
-      provider.providerKey,
-      errorCode,
-      cbSnapshot.state,
-      cbSnapshot.lastErrorMessage ?? sanitizedMsg,
-      nowUtc,
-      logger,
+    const rawMsg = error instanceof Error ? error.message : 'GPS poll local ingestion failed';
+    logger?.error(
+      `GPS poll local DB ingestion failed after provider fetch: ${redactSensitiveText(rawMsg, extraSecrets).slice(0, 500)}`,
     );
-
-    return {
-      ok: false,
-      providerKey: provider.providerKey,
-      fetchedCount: 0,
-      ingested: 0,
-      rejected: 0,
-      spikesFlagged: 0,
-      skippedOldTimestamp: 0,
-      unlinked: 0,
-      resolvedOutagesCount: 0,
-      circuitState: cbSnapshot.state,
-      errorCode,
-      message: outage.message,
-      outage,
-    };
+    throw error;
   }
 }

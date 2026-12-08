@@ -52,9 +52,9 @@ export async function runExpirySweepJob(
   let bookingBatchesExecuted = 0;
 
   while (bookingBatchesExecuted < maxBatches) {
-    const batchEvents = await withTransaction(db, async (tx) => {
-      const selected = await tx.query<ExpiredBookingRow>(
-        `SELECT "id", "booking_code", "customer_id", "trip_id", "booking_type"::text AS "booking_type", "seat_count"
+    const batch = await withTransaction(db, async (tx) => {
+      const selected = await tx.query<{ id: string }>(
+        `SELECT "id"
          FROM "bookings"
          WHERE "status" = 'PENDING'::"booking_status"
            AND "hold_expires_at" IS NOT NULL
@@ -66,18 +66,34 @@ export async function runExpirySweepJob(
       );
 
       if (selected.rows.length === 0) {
-        return [];
+        return { selectedCount: 0, events: [] as BookingExpiredRealtimeEvent[] };
       }
 
-      const bookingIds = selected.rows.map((r) => r.id);
+      const selectedIds = selected.rows.map((r) => r.id);
 
-      await tx.query(
+      const updated = await tx.query<ExpiredBookingRow>(
         `UPDATE "bookings"
          SET "status" = 'EXPIRED'::"booking_status", "updated_at" = $2::timestamptz
          WHERE "id" = ANY($1::uuid[])
-           AND "status" = 'PENDING'::"booking_status"`,
-        [bookingIds, nowUtc],
+           AND "status" = 'PENDING'::"booking_status"
+         RETURNING
+           "id",
+           "booking_code",
+           "customer_id",
+           "trip_id",
+           "booking_type"::text AS "booking_type",
+           "seat_count"`,
+        [selectedIds, nowUtc],
       );
+
+      if (updated.rows.length === 0) {
+        return {
+          selectedCount: selected.rows.length,
+          events: [] as BookingExpiredRealtimeEvent[],
+        };
+      }
+
+      const bookingIds = updated.rows.map((r) => r.id);
 
       await tx.query(
         `UPDATE "booking_seats"
@@ -96,7 +112,7 @@ export async function runExpirySweepJob(
       );
 
       const seatsByTrip = new Map<string, number>();
-      for (const row of selected.rows) {
+      for (const row of updated.rows) {
         seatsByTrip.set(row.trip_id, (seatsByTrip.get(row.trip_id) ?? 0) + Number(row.seat_count));
       }
       const sortedTripEntries = Array.from(seatsByTrip.entries()).sort(([a], [b]) =>
@@ -141,7 +157,7 @@ export async function runExpirySweepJob(
         [bookingIds, 'Booking hold expired', nowUtc],
       );
 
-      const events: BookingExpiredRealtimeEvent[] = selected.rows.map((row) => ({
+      const events: BookingExpiredRealtimeEvent[] = updated.rows.map((row) => ({
         type: 'booking.updated',
         bookingId: row.id,
         bookingCode: row.booking_code,
@@ -153,21 +169,21 @@ export async function runExpirySweepJob(
         expiredAt: nowUtc.toISOString(),
       }));
 
-      return events;
+      return { selectedCount: selected.rows.length, events };
     });
 
-    if (batchEvents.length === 0) {
+    if (batch.events.length === 0) {
       break;
     }
 
     bookingBatchesExecuted += 1;
-    expiredBookingsCount += batchEvents.length;
+    expiredBookingsCount += batch.events.length;
 
-    for (const evt of batchEvents) {
+    for (const evt of batch.events) {
       await publishRealtimeEvent(redis, evt, logger);
     }
 
-    if (batchEvents.length < batchSize) {
+    if (batch.selectedCount < batchSize) {
       break;
     }
   }
@@ -176,9 +192,9 @@ export async function runExpirySweepJob(
   let tripRequestBatchesExecuted = 0;
 
   while (tripRequestBatchesExecuted < maxBatches) {
-    const batchEvents = await withTransaction(db, async (tx) => {
-      const selected = await tx.query<ExpiredTripRequestRow>(
-        `SELECT "id", "customer_id", "booking_type"::text AS "booking_type", "seat_count"
+    const batch = await withTransaction(db, async (tx) => {
+      const selected = await tx.query<{ id: string }>(
+        `SELECT "id"
          FROM "trip_requests"
          WHERE "status" = 'OPEN'::"trip_request_status"
            AND "expires_at" <= $1::timestamptz
@@ -189,23 +205,31 @@ export async function runExpirySweepJob(
       );
 
       if (selected.rows.length === 0) {
-        return [];
+        return { selectedCount: 0, events: [] as TripRequestExpiredRealtimeEvent[] };
       }
 
-      const requestIds = selected.rows.map((r) => r.id);
+      const selectedIds = selected.rows.map((r) => r.id);
 
-      await tx.query(
+      const updated = await tx.query<ExpiredTripRequestRow>(
         `UPDATE "trip_requests"
          SET
            "status" = 'EXPIRED'::"trip_request_status",
            "version" = "version" + 1,
            "updated_at" = $2::timestamptz
          WHERE "id" = ANY($1::uuid[])
-           AND "status" = 'OPEN'::"trip_request_status"`,
-        [requestIds, nowUtc],
+           AND "status" = 'OPEN'::"trip_request_status"
+         RETURNING "id", "customer_id", "booking_type"::text AS "booking_type", "seat_count"`,
+        [selectedIds, nowUtc],
       );
 
-      const events: TripRequestExpiredRealtimeEvent[] = selected.rows.map((row) => ({
+      if (updated.rows.length === 0) {
+        return {
+          selectedCount: selected.rows.length,
+          events: [] as TripRequestExpiredRealtimeEvent[],
+        };
+      }
+
+      const events: TripRequestExpiredRealtimeEvent[] = updated.rows.map((row) => ({
         type: 'trip_request.updated',
         tripRequestId: row.id,
         customerId: row.customer_id,
@@ -214,21 +238,21 @@ export async function runExpirySweepJob(
         expiredAt: nowUtc.toISOString(),
       }));
 
-      return events;
+      return { selectedCount: selected.rows.length, events };
     });
 
-    if (batchEvents.length === 0) {
+    if (batch.events.length === 0) {
       break;
     }
 
     tripRequestBatchesExecuted += 1;
-    expiredTripRequestsCount += batchEvents.length;
+    expiredTripRequestsCount += batch.events.length;
 
-    for (const evt of batchEvents) {
+    for (const evt of batch.events) {
       await publishRealtimeEvent(redis, evt, logger);
     }
 
-    if (batchEvents.length < batchSize) {
+    if (batch.selectedCount < batchSize) {
       break;
     }
   }

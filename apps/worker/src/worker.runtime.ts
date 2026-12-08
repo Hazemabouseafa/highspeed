@@ -403,15 +403,21 @@ export interface BootstrapWorkerOptions {
   rawEnv?: Record<string, unknown>;
   dryRun?: boolean;
   registerSignalHandlers?: boolean;
+  runtimeFactory?: (env: WorkerEnv) => WorkerRuntime;
 }
 
 export async function bootstrapWorker(
   options: BootstrapWorkerOptions = {},
 ): Promise<WorkerRuntime> {
   const env = validateWorkerEnv(options.rawEnv ?? process.env);
-  const runtime = createWorkerRuntime(env);
+  const runtime = (options.runtimeFactory ?? createWorkerRuntime)(env);
 
-  await runtime.start();
+  try {
+    await runtime.start();
+  } catch (error) {
+    await runtime.stop().catch(() => undefined);
+    throw error;
+  }
 
   if (options.dryRun) {
     await runtime.stop();
