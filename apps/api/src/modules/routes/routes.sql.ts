@@ -203,12 +203,10 @@ export class RoutesSqlRepository {
     await rawTx.$executeRaw`
       UPDATE "routes"
       SET "route_geometry" = (
-        SELECT CASE
-          WHEN COUNT(*) >= 2 THEN ST_MakeLine("point"::geometry ORDER BY "stop_order")::geography
-          ELSE NULL
-        END
+        SELECT ST_MakeLine("point"::geometry ORDER BY "stop_order")::geography
         FROM "route_stops"
         WHERE "route_id" = ${routeId}::uuid
+        HAVING COUNT(*) >= 2
       ),
       "updated_at" = NOW()
       WHERE "id" = ${routeId}::uuid

@@ -38,6 +38,29 @@ interface MockUserRow {
   updatedAt: Date;
 }
 
+interface MockDriverRow {
+  id: string;
+  userId: string;
+  licenseNumber: string;
+  licenseExpiryAt: Date;
+  status: 'ACTIVE' | 'OFF_DUTY' | 'SUSPENDED' | 'ARCHIVED';
+  isAvailableForFlexible: boolean;
+  archivedAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+interface MockVehicleAssignmentRow {
+  id: string;
+  vehicleId: string;
+  driverId: string;
+  assignedAt: Date;
+  unassignedAt: Date | null;
+  isCurrent: boolean;
+  notes: string | null;
+  createdAt: Date;
+}
+
 interface MockSessionRow {
   id: string;
   userId: string;
@@ -129,7 +152,9 @@ function extractRawCookieLine(setCookieHeaders: string[] | string | undefined, n
 
 function createInMemoryPrisma() {
   const users: MockUserRow[] = [];
-  const drivers: Array<{ id: string; userId: string; status: string }> = [];
+  const drivers: MockDriverRow[] = [];
+  const vehicleAssignments: MockVehicleAssignmentRow[] = [];
+  const rowLocks: Array<{ table: string; id: string }> = [];
   const sessions: MockSessionRow[] = [];
   const roles: MockRoleRow[] = [];
   const permissions: MockPermissionRow[] = [];
@@ -184,17 +209,30 @@ function createInMemoryPrisma() {
     }
   }
 
-  function hydrateUser(user: MockUserRow, include?: Record<string, unknown>) {
+  function hydrateUser(
+    user: MockUserRow,
+    include?: Record<string, unknown>,
+    select?: Record<string, unknown>,
+  ) {
     const out: Record<string, unknown> = { ...user };
-    if (include?.driverProfile) {
+    const driverRelCfg = include?.driverProfile ?? select?.driverProfile;
+    if (driverRelCfg) {
       const drv = drivers.find((d) => d.userId === user.id) ?? null;
-      out.driverProfile = drv ? { id: drv.id, status: drv.status } : null;
+      const dCfg =
+        typeof driverRelCfg === 'object'
+          ? (driverRelCfg as { select?: Record<string, unknown> })
+          : undefined;
+      out.driverProfile = drv
+        ? dCfg?.select
+          ? applySelect({ ...drv }, dCfg.select)
+          : { id: drv.id, status: drv.status }
+        : null;
     }
-    return out;
+    return select ? applySelect(out, select) : out;
   }
 
   function applySelect<T extends Record<string, unknown>>(row: T, select?: Record<string, unknown>): T {
-    if (!select) return row;
+    if (!select) return { ...row };
     const picked: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(select)) {
       if (v === true) {
@@ -233,11 +271,21 @@ function createInMemoryPrisma() {
   const prismaCore = {
     users,
     drivers,
+    vehicleAssignments,
+    rowLocks,
     sessions,
     roles,
     permissions,
     rolePermissions,
     auditLogs,
+    $queryRaw: vi.fn().mockImplementation(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      const sql = strings.join(' ? ');
+      if (sql.includes('FOR UPDATE')) {
+        const match = /FROM\s+"?(\w+)"?\s+WHERE/i.exec(sql);
+        rowLocks.push({ table: match?.[1] ?? 'unknown', id: String(values[0]) });
+      }
+      return [];
+    }),
     ping: vi.fn().mockResolvedValue({
       dbOk: true,
       postgisOk: true,
@@ -253,8 +301,7 @@ function createInMemoryPrisma() {
           return false;
         });
         if (!found) return null;
-        const hydrated = hydrateUser(found, include);
-        return select ? applySelect(hydrated, select) : hydrated;
+        return hydrateUser(found, include, select);
       }),
       findFirst: vi.fn().mockImplementation(async ({ where }) => {
         return (
@@ -304,7 +351,7 @@ function createInMemoryPrisma() {
         users.push(created);
         return { ...created };
       }),
-      update: vi.fn().mockImplementation(async ({ where, data, select }) => {
+      update: vi.fn().mockImplementation(async ({ where, data, include, select }) => {
         const idx = users.findIndex((u) => u.id === where.id);
         if (idx === -1) throw new Error('Record not found');
         const target = users[idx]!;
@@ -314,8 +361,52 @@ function createInMemoryPrisma() {
           updatedAt: new Date(),
         };
         users[idx] = updated;
-        const hydrated = hydrateUser(updated, { driverProfile: true });
-        return select ? applySelect(hydrated, select) : hydrated;
+        return hydrateUser(updated, include ?? (select ? undefined : { driverProfile: true }), select);
+      }),
+    },
+    driver: {
+      findUnique: vi.fn().mockImplementation(async ({ where, select }) => {
+        const found = drivers.find((d) => {
+          if (where.id) return d.id === where.id;
+          if (where.userId) return d.userId === where.userId;
+          return false;
+        });
+        if (!found) return null;
+        return select ? applySelect({ ...found }, select) : { ...found };
+      }),
+      update: vi.fn().mockImplementation(async ({ where, data, select }) => {
+        const idx = drivers.findIndex((d) => d.id === where.id);
+        if (idx === -1) throw new Error('Driver not found');
+        const updated: MockDriverRow = {
+          ...drivers[idx]!,
+          ...data,
+          updatedAt: new Date(),
+        };
+        drivers[idx] = updated;
+        return select ? applySelect({ ...updated }, select) : { ...updated };
+      }),
+    },
+    vehicleAssignment: {
+      findFirst: vi.fn().mockImplementation(async ({ where } = {}) => {
+        const found = vehicleAssignments.find((va) => {
+          if (where?.id && va.id !== where.id) return false;
+          if (where?.vehicleId && va.vehicleId !== where.vehicleId) return false;
+          if (where?.driverId && va.driverId !== where.driverId) return false;
+          if (typeof where?.isCurrent === 'boolean' && va.isCurrent !== where.isCurrent) return false;
+          return true;
+        });
+        return found ? { ...found } : null;
+      }),
+      updateMany: vi.fn().mockImplementation(async ({ where, data }) => {
+        let count = 0;
+        for (const va of vehicleAssignments) {
+          if (where?.vehicleId && va.vehicleId !== where.vehicleId) continue;
+          if (where?.driverId && va.driverId !== where.driverId) continue;
+          if (typeof where?.isCurrent === 'boolean' && va.isCurrent !== where.isCurrent) continue;
+          Object.assign(va, data);
+          count += 1;
+        }
+        return { count };
       }),
     },
     userSession: {
@@ -548,7 +639,23 @@ function createInMemoryPrisma() {
 
   return {
     ...prismaCore,
-    $transaction: async <T>(fn: (tx: typeof prismaCore) => Promise<T>): Promise<T> => fn(prismaCore),
+    $transaction: async <T>(fn: (tx: typeof prismaCore) => Promise<T>): Promise<T> => {
+      const usersSnap = users.map((x) => ({ ...x }));
+      const driversSnap = drivers.map((x) => ({ ...x }));
+      const assignmentsSnap = vehicleAssignments.map((x) => ({ ...x }));
+      const sessionsSnap = sessions.map((x) => ({ ...x }));
+      const auditSnap = auditLogs.map((x) => ({ ...x }));
+      try {
+        return await fn(prismaCore);
+      } catch (err) {
+        users.splice(0, users.length, ...usersSnap);
+        drivers.splice(0, drivers.length, ...driversSnap);
+        vehicleAssignments.splice(0, vehicleAssignments.length, ...assignmentsSnap);
+        sessions.splice(0, sessions.length, ...sessionsSnap);
+        auditLogs.splice(0, auditLogs.length, ...auditSnap);
+        throw err;
+      }
+    },
   };
 }
 
@@ -636,7 +743,13 @@ describe('AuthModule, RbacModule, Admin Endpoints & Ownership (TDD)', () => {
       prismaMock.drivers.push({
         id: opts.driverId ?? randomUUID(),
         userId: id,
-        status: 'ACTIVE',
+        licenseNumber: `LIC-${id.slice(0, 8)}`,
+        licenseExpiryAt: new Date('2029-12-31T00:00:00.000Z'),
+        status: opts.status === 'ARCHIVED' ? 'ARCHIVED' : opts.status === 'SUSPENDED' ? 'SUSPENDED' : 'ACTIVE',
+        isAvailableForFlexible: opts.status !== 'ARCHIVED' && opts.status !== 'SUSPENDED',
+        archivedAt: opts.status === 'ARCHIVED' ? new Date() : null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
       });
     }
     return { id, driverId: prismaMock.drivers.find((d) => d.userId === id)?.id ?? null };
@@ -1308,5 +1421,246 @@ describe('AuthModule, RbacModule, Admin Endpoints & Ownership (TDD)', () => {
     } finally {
       await secureApp.close();
     }
+  });
+
+  it('atomically syncs driver status, archivedAt preservation, flexible availability, assignment closure, and audit log on PATCH /admin/users/:id/status', async () => {
+    await seedUser({
+      phone: '+201000000201',
+      email: 'admin.usersync@smartfleet.eg',
+      password: 'AdminPass#2026',
+      fullName: 'مدير مزامنة المستخدمين',
+      primaryRole: 'ADMIN',
+    });
+    const driver1 = await seedUser({
+      phone: '+201000000202',
+      email: 'driver1.sync@smartfleet.eg',
+      password: 'DriverPass#2026',
+      fullName: 'سائق مزامنة أول',
+      primaryRole: 'DRIVER',
+    });
+    const driver2 = await seedUser({
+      phone: '+201000000203',
+      email: 'driver2.sync@smartfleet.eg',
+      password: 'DriverPass#2026',
+      fullName: 'سائق مزامنة ثان',
+      primaryRole: 'DRIVER',
+    });
+
+    const vehicle1Id = randomUUID();
+    const vehicle2Id = randomUUID();
+    const assignedAt = new Date('2026-01-01T08:00:00.000Z');
+    prismaMock.vehicleAssignments.push(
+      {
+        id: randomUUID(),
+        vehicleId: vehicle1Id,
+        driverId: driver1.driverId!,
+        assignedAt,
+        unassignedAt: null,
+        isCurrent: true,
+        notes: 'تعيين نشط 1',
+        createdAt: assignedAt,
+      },
+      {
+        id: randomUUID(),
+        vehicleId: vehicle2Id,
+        driverId: driver2.driverId!,
+        assignedAt,
+        unassignedAt: null,
+        isCurrent: true,
+        notes: 'تعيين نشط 2',
+        createdAt: assignedAt,
+      },
+    );
+
+    const adminLogin = await request(app!.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({ identifier: 'admin.usersync@smartfleet.eg', password: 'AdminPass#2026' })
+      .expect(200);
+    const adminToken = adminLogin.body.accessToken as string;
+
+    await request(app!.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({ identifier: '01000000202', password: 'DriverPass#2026' })
+      .expect(200);
+    await request(app!.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({ identifier: '01000000203', password: 'DriverPass#2026' })
+      .expect(200);
+
+    // 1) Atomic rollback when auditLog.create fails inside transaction
+    prismaMock.auditLog.create.mockRejectedValueOnce(new Error('Simulated audit failure'));
+    await request(app!.getHttpServer())
+      .patch(`/api/v1/admin/users/${driver1.id}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'SUSPENDED', reason: 'فشل معاملة' })
+      .expect(500);
+
+    expect(prismaMock.users.find((u) => u.id === driver1.id)?.status).toBe('ACTIVE');
+    expect(prismaMock.drivers.find((d) => d.id === driver1.driverId)?.status).toBe('ACTIVE');
+    expect(
+      prismaMock.drivers.find((d) => d.id === driver1.driverId)?.isAvailableForFlexible,
+    ).toBe(true);
+    expect(
+      prismaMock.vehicleAssignments.find((va) => va.driverId === driver1.driverId)?.isCurrent,
+    ).toBe(true);
+    expect(
+      prismaMock.sessions.filter((s) => s.userId === driver1.id && s.revokedAt === null),
+    ).toHaveLength(1);
+
+    // 2) Suspend driver1 user -> locks driver row, closes active assignment, syncs driver, revokes sessions, logs inside tx
+    prismaMock.rowLocks.length = 0;
+    await request(app!.getHttpServer())
+      .patch(`/api/v1/admin/users/${driver1.id}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'SUSPENDED', reason: 'إيقاف تشغيلي' })
+      .expect(200);
+
+    expect(prismaMock.rowLocks).toContainEqual({ table: 'drivers', id: driver1.driverId });
+    const d1Row = prismaMock.drivers.find((d) => d.id === driver1.driverId)!;
+    expect(d1Row.status).toBe('SUSPENDED');
+    expect(d1Row.isAvailableForFlexible).toBe(false);
+    expect(d1Row.archivedAt).toBeNull();
+    expect(
+      prismaMock.vehicleAssignments.filter((va) => va.driverId === driver1.driverId && va.isCurrent),
+    ).toHaveLength(0);
+    expect(
+      prismaMock.sessions.filter((s) => s.userId === driver1.id && s.revokedAt === null),
+    ).toHaveLength(0);
+    expect(
+      prismaMock.auditLogs.some(
+        (a) =>
+          a.action === 'VEHICLE_DRIVER_UNASSIGNED' &&
+          (a.afterState as { reason?: string } | null)?.reason === 'إيقاف تشغيلي',
+      ),
+    ).toBe(true);
+    const suspendUserAudit = [...prismaMock.auditLogs]
+      .reverse()
+      .find((a) => a.action === 'USER_STATUS_UPDATED' && a.entityId === driver1.id);
+    expect(suspendUserAudit?.afterState).toMatchObject({
+      status: 'SUSPENDED',
+      syncedDriver: {
+        id: driver1.driverId,
+        status: 'SUSPENDED',
+        isAvailableForFlexible: false,
+      },
+    });
+
+    // 3) Reactivating user back to ACTIVE does NOT silently re-enable suspended driver eligibility
+    await request(app!.getHttpServer())
+      .patch(`/api/v1/admin/users/${driver1.id}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'ACTIVE', reason: 'إعادة تفعيل الحساب' })
+      .expect(200);
+
+    expect(prismaMock.users.find((u) => u.id === driver1.id)?.status).toBe('ACTIVE');
+    expect(prismaMock.drivers.find((d) => d.id === driver1.driverId)?.status).toBe('SUSPENDED');
+    expect(
+      prismaMock.drivers.find((d) => d.id === driver1.driverId)?.isAvailableForFlexible,
+    ).toBe(false);
+
+    // 4) Archive driver2 user -> archives driver, closes assignment, preserves archivedAt on re-archive & subsequent suspend
+    await request(app!.getHttpServer())
+      .patch(`/api/v1/admin/users/${driver2.id}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'ARCHIVED', reason: 'أرشفة كاملة' })
+      .expect(200);
+
+    const u2Archived = prismaMock.users.find((u) => u.id === driver2.id)!;
+    const d2Archived = prismaMock.drivers.find((d) => d.id === driver2.driverId)!;
+    expect(u2Archived.status).toBe('ARCHIVED');
+    expect(u2Archived.archivedAt).toBeInstanceOf(Date);
+    expect(d2Archived.status).toBe('ARCHIVED');
+    expect(d2Archived.archivedAt).toBeInstanceOf(Date);
+    expect(d2Archived.isAvailableForFlexible).toBe(false);
+    expect(
+      prismaMock.vehicleAssignments.filter((va) => va.driverId === driver2.driverId && va.isCurrent),
+    ).toHaveLength(0);
+
+    const originalUserArchivedAt = u2Archived.archivedAt!.getTime();
+    const originalDriverArchivedAt = d2Archived.archivedAt!.getTime();
+
+    await new Promise((resolve) => setTimeout(resolve, 15));
+
+    // Re-archiving preserves original archivedAt timestamps
+    await request(app!.getHttpServer())
+      .patch(`/api/v1/admin/users/${driver2.id}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'ARCHIVED' })
+      .expect(200);
+    expect(prismaMock.users.find((u) => u.id === driver2.id)?.archivedAt?.getTime()).toBe(
+      originalUserArchivedAt,
+    );
+    expect(prismaMock.drivers.find((d) => d.id === driver2.driverId)?.archivedAt?.getTime()).toBe(
+      originalDriverArchivedAt,
+    );
+
+    // Suspending user of an already-ARCHIVED driver keeps driver.status = ARCHIVED & archivedAt intact
+    await request(app!.getHttpServer())
+      .patch(`/api/v1/admin/users/${driver2.id}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'SUSPENDED' })
+      .expect(200);
+    expect(prismaMock.drivers.find((d) => d.id === driver2.driverId)?.status).toBe('ARCHIVED');
+    expect(prismaMock.drivers.find((d) => d.id === driver2.driverId)?.archivedAt?.getTime()).toBe(
+      originalDriverArchivedAt,
+    );
+  });
+
+  it('enforces @Roles and @RequirePermissions(profile:read) on GET /api/v1/auth/me', async () => {
+    await seedUser({
+      phone: '+201000000210',
+      email: 'admin.me@smartfleet.eg',
+      password: 'AdminPass#2026',
+      fullName: 'مدير',
+      primaryRole: 'ADMIN',
+    });
+    await seedUser({
+      phone: '+201000000211',
+      email: 'driver.me@smartfleet.eg',
+      password: 'DriverPass#2026',
+      fullName: 'سائق',
+      primaryRole: 'DRIVER',
+    });
+    await seedUser({
+      phone: '+201000000212',
+      email: 'cust.me@smartfleet.eg',
+      password: 'CustPass#2026',
+      fullName: 'عميل',
+      primaryRole: 'CUSTOMER',
+    });
+
+    const adminLogin = await request(app!.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({ identifier: 'admin.me@smartfleet.eg', password: 'AdminPass#2026' })
+      .expect(200);
+    const driverLogin = await request(app!.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({ identifier: 'driver.me@smartfleet.eg', password: 'DriverPass#2026' })
+      .expect(200);
+    const custLogin = await request(app!.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({ identifier: 'cust.me@smartfleet.eg', password: 'CustPass#2026' })
+      .expect(200);
+
+    await request(app!.getHttpServer())
+      .get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${driverLogin.body.accessToken}`)
+      .expect(200);
+    await request(app!.getHttpServer())
+      .get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${custLogin.body.accessToken}`)
+      .expect(200);
+
+    const driverRole = prismaMock.roles.find((r) => r.key === 'DRIVER')!;
+    await request(app!.getHttpServer())
+      .put(`/api/v1/admin/roles/${driverRole.id}/permissions`)
+      .set('Authorization', `Bearer ${adminLogin.body.accessToken}`)
+      .send({ permissions: [PERMISSIONS.TRIPS_READ] })
+      .expect(200);
+
+    await request(app!.getHttpServer())
+      .get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${driverLogin.body.accessToken}`)
+      .expect(403);
   });
 });

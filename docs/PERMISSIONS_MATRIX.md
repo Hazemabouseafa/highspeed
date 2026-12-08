@@ -92,7 +92,7 @@ Legend: `Yes` = granted by default in `DEFAULT_ROLE_PERMISSIONS`; `No` = denied 
 | `POST /api/v1/auth/login` | `@Public()` | — | — | Egypt phone or email, blocks `SUSPENDED`/`ARCHIVED`, sets `sf_refresh_token` (`HttpOnly`) + `sf_csrf_token` |
 | `POST /api/v1/auth/refresh` | `@Public()` | — | — | Cookie flow: requires `Origin` allowlist + timing-safe `x-csrf-token` == `sf_csrf_token`; detects refresh reuse and revokes entire `tokenFamilyId` |
 | `POST /api/v1/auth/logout` | `@Public()` | — | — | Cookie flow: requires `Origin` allowlist + timing-safe `x-csrf-token` == `sf_csrf_token`; revokes active `UserSession` and clears cookies |
-| `GET /api/v1/auth/me` | JWT Required | Any active user | — | Returns sanitized `AuthenticatedUser` + effective `permissions` |
+| `GET /api/v1/auth/me` | JWT Required | `CUSTOMER`, `DRIVER`, `ADMIN` | `profile:read` | Returns sanitized `AuthenticatedUser` + effective `permissions` |
 | `GET /api/v1/admin/settings` | JWT Required | `ADMIN` | `settings:manage` | Full `CompanyBrandAndPolicySettings` |
 | `PATCH /api/v1/admin/settings` | JWT Required | `ADMIN` | `settings:manage` | `systemSettingsPatchSchema`, logs `SYSTEM_SETTINGS_UPDATED` in `AuditLog` |
 | `GET /api/v1/admin/users` | JWT Required | `ADMIN` | `users:read` | Paginated search/filter; never selects or returns `passwordHash` |

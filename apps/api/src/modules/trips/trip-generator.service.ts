@@ -114,7 +114,7 @@ export class TripGeneratorService {
     }
 
     const effectiveVehicleId =
-      route.defaultVehicle && route.defaultVehicle.status !== 'ARCHIVED'
+      route.defaultVehicle && route.defaultVehicle.status === 'ACTIVE'
         ? route.defaultVehicle.id
         : null;
     const effectiveDriverId =
@@ -125,9 +125,10 @@ export class TripGeneratorService {
         ? route.defaultDriver.id
         : null;
 
-    const totalSeatCapacity = route.defaultVehicle
-      ? Math.min(route.defaultSeatCapacity, route.defaultVehicle.seatCapacity)
-      : route.defaultSeatCapacity;
+    const totalSeatCapacity =
+      effectiveVehicleId && route.defaultVehicle
+        ? Math.min(route.defaultSeatCapacity, route.defaultVehicle.seatCapacity)
+        : route.defaultSeatCapacity;
 
     const seatPrice = serializeDecimalMoney(route.seatPrice as Parameters<typeof serializeDecimalMoney>[0]);
     const fullVehiclePrice = serializeDecimalMoney(

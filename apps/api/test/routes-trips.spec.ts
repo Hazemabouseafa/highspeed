@@ -2183,6 +2183,281 @@ describe('RoutesModule & TripsModule (TDD)', () => {
     expect(prismaMock.auditLogs.some((a) => a.action === 'ROUTE_ARCHIVED')).toBe(true);
   });
 
+  it('blocks suspended/archived/missing operational drivers on POST /driver/trips/:id/status even with active user session (403)', async () => {
+    await seedUser({
+      phone: '+201000000120',
+      email: 'admin.drvguard@smartfleet.eg',
+      password: 'AdminPass#2026',
+      fullName: 'مدير',
+      primaryRole: 'ADMIN',
+    });
+    const drvUser = await seedUser({
+      phone: '+201000000121',
+      email: 'drv.guard@smartfleet.eg',
+      password: 'DriverPass#2026',
+      fullName: 'سائق محجوب',
+      primaryRole: 'DRIVER',
+    });
+    const driver = seedDriver({ userId: drvUser.id, licenseNumber: 'LIC-GUARD-1', status: 'ACTIVE' });
+    const vehicle = seedVehicle({ plateNumber: 'ح م أ 121', fleetCode: 'V-GRD-1', seatCapacity: 14 });
+
+    const adminToken = await loginAs('admin.drvguard@smartfleet.eg', 'AdminPass#2026');
+    const driverToken = await loginAs('drv.guard@smartfleet.eg', 'DriverPass#2026');
+
+    const routeRes = await request(app!.getHttpServer())
+      .post('/api/v1/admin/routes')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send(
+        validRoutePayload({
+          code: 'DRV-GRD-1',
+          scheduleDays: [0, 1, 2, 3, 4, 5, 6],
+          departureTimes: ['11:00'],
+        }),
+      )
+      .expect(201);
+
+    const genRes = await request(app!.getHttpServer())
+      .post(`/api/v1/admin/routes/${routeRes.body.id}/generate-trips`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ fromDate: '2028-06-01', days: 1 })
+      .expect(200);
+    const tripId = genRes.body.tripIds[0] as string;
+
+    await request(app!.getHttpServer())
+      .patch(`/api/v1/admin/trips/${tripId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ driverId: driver.id, vehicleId: vehicle.id })
+      .expect(200);
+    await request(app!.getHttpServer())
+      .post(`/api/v1/admin/trips/${tripId}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'DRIVER_ASSIGNED' })
+      .expect(200);
+
+    // Operationally suspend Driver while User.status stays ACTIVE with valid JWT
+    const driverRow = prismaMock.drivers.find((d) => d.id === driver.id)!;
+    driverRow.status = 'SUSPENDED';
+
+    const suspRes = await request(app!.getHttpServer())
+      .post(`/api/v1/driver/trips/${tripId}/status`)
+      .set('Authorization', `Bearer ${driverToken}`)
+      .send({ status: 'READY' })
+      .expect(403);
+    expect(suspRes.body.errorCode).toBe('DRIVER_ACCOUNT_NOT_ACTIVE');
+
+    // Operationally archive Driver while User.status stays ACTIVE
+    driverRow.status = 'ARCHIVED';
+    const archRes = await request(app!.getHttpServer())
+      .post(`/api/v1/driver/trips/${tripId}/status`)
+      .set('Authorization', `Bearer ${driverToken}`)
+      .send({ status: 'READY' })
+      .expect(403);
+    expect(archRes.body.errorCode).toBe('DRIVER_ACCOUNT_NOT_ACTIVE');
+
+    // Missing Driver row inside $transaction (TOCTOU race) fails closed with 403
+    prismaMock.driver.findUnique.mockResolvedValueOnce(null);
+    const missingInTxRes = await request(app!.getHttpServer())
+      .post(`/api/v1/driver/trips/${tripId}/status`)
+      .set('Authorization', `Bearer ${driverToken}`)
+      .send({ status: 'READY' })
+      .expect(403);
+    expect(missingInTxRes.body.errorCode).toBe('DRIVER_ACCOUNT_NOT_ACTIVE');
+
+    // Missing Driver row at auth time yields 404 DRIVER_PROFILE_NOT_FOUND
+    const drvIdx = prismaMock.drivers.findIndex((d) => d.id === driver.id);
+    prismaMock.drivers.splice(drvIdx, 1);
+    const missingProfileRes = await request(app!.getHttpServer())
+      .post(`/api/v1/driver/trips/${tripId}/status`)
+      .set('Authorization', `Bearer ${driverToken}`)
+      .send({ status: 'READY' })
+      .expect(404);
+    expect(missingProfileRes.body.errorCode).toBe('DRIVER_PROFILE_NOT_FOUND');
+  });
+
+  it('enforces vehicle seatCapacity >= totalSeatCapacity on PATCH /admin/trips/:id and allows synchronized decrease', async () => {
+    await seedUser({
+      phone: '+201000000122',
+      email: 'admin.cap@smartfleet.eg',
+      password: 'AdminPass#2026',
+      fullName: 'مدير السعة',
+      primaryRole: 'ADMIN',
+    });
+    const bigVehicle = seedVehicle({ plateNumber: 'س ع هـ 14', fleetCode: 'V-CAP-14', seatCapacity: 14 });
+    const smallVehicle = seedVehicle({ plateNumber: 'س ع هـ 10', fleetCode: 'V-CAP-10', seatCapacity: 10 });
+    const adminToken = await loginAs('admin.cap@smartfleet.eg', 'AdminPass#2026');
+
+    const routeRes = await request(app!.getHttpServer())
+      .post('/api/v1/admin/routes')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send(
+        validRoutePayload({
+          code: 'CAP-GUARD-1',
+          defaultSeatCapacity: 14,
+          scheduleDays: [0, 1, 2, 3, 4, 5, 6],
+          departureTimes: ['12:00'],
+        }),
+      )
+      .expect(201);
+
+    const genRes = await request(app!.getHttpServer())
+      .post(`/api/v1/admin/routes/${routeRes.body.id}/generate-trips`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ fromDate: '2028-06-02', days: 1 })
+      .expect(200);
+    const tripId = genRes.body.tripIds[0] as string;
+
+    await request(app!.getHttpServer())
+      .patch(`/api/v1/admin/trips/${tripId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ vehicleId: bigVehicle.id })
+      .expect(200);
+
+    prismaMock.trips.find((t) => t.id === tripId)!.bookedSeatsCount = 5;
+
+    // Swapping onto smaller vehicle (< totalSeatCapacity 14) without lowering totalSeatCapacity -> 409
+    const swapSmallRes = await request(app!.getHttpServer())
+      .patch(`/api/v1/admin/trips/${tripId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ vehicleId: smallVehicle.id })
+      .expect(409);
+    expect(swapSmallRes.body.errorCode).toBe('VEHICLE_CAPACITY_BELOW_TRIP_CAPACITY');
+
+    // Increasing totalSeatCapacity above assigned bigVehicle.seatCapacity (14) -> 409
+    const raiseCapRes = await request(app!.getHttpServer())
+      .patch(`/api/v1/admin/trips/${tripId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ totalSeatCapacity: 16 })
+      .expect(409);
+    expect(raiseCapRes.body.errorCode).toBe('VEHICLE_CAPACITY_BELOW_TRIP_CAPACITY');
+
+    // Synchronized { vehicleId, totalSeatCapacity } decrease while SCHEDULED & >= bookedSeatsCount -> 200
+    const syncedRes = await request(app!.getHttpServer())
+      .patch(`/api/v1/admin/trips/${tripId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ vehicleId: smallVehicle.id, totalSeatCapacity: 10 })
+      .expect(200);
+    expect(syncedRes.body.vehicleId).toBe(smallVehicle.id);
+    expect(syncedRes.body.totalSeatCapacity).toBe(10);
+  });
+
+  it('omits MAINTENANCE/ARCHIVED defaultVehicle with full route capacity in generator and enforces active vehicle/driver in transitionAdminTripStatus', async () => {
+    await seedUser({
+      phone: '+201000000123',
+      email: 'admin.elig@smartfleet.eg',
+      password: 'AdminPass#2026',
+      fullName: 'مدير الأهلية',
+      primaryRole: 'ADMIN',
+    });
+    const drvUser = await seedUser({
+      phone: '+201000000124',
+      email: 'drv.elig@smartfleet.eg',
+      password: 'DriverPass#2026',
+      fullName: 'سائق مؤهل',
+      primaryRole: 'DRIVER',
+    });
+    const driver = seedDriver({ userId: drvUser.id, licenseNumber: 'LIC-ELIG-1', status: 'ACTIVE' });
+    const smallVehicle = seedVehicle({ plateNumber: 'أ هـ ل 8', fleetCode: 'V-ELIG-8', seatCapacity: 8 });
+    const fullVehicle = seedVehicle({ plateNumber: 'أ هـ ل 14', fleetCode: 'V-ELIG-14', seatCapacity: 14 });
+    const adminToken = await loginAs('admin.elig@smartfleet.eg', 'AdminPass#2026');
+
+    const routeRes = await request(app!.getHttpServer())
+      .post('/api/v1/admin/routes')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send(
+        validRoutePayload({
+          code: 'ELIG-GEN-1',
+          defaultSeatCapacity: 14,
+          defaultVehicleId: smallVehicle.id,
+          defaultDriverId: driver.id,
+          scheduleDays: [0, 1, 2, 3, 4, 5, 6],
+          departureTimes: ['13:00'],
+        }),
+      )
+      .expect(201);
+    const routeId = routeRes.body.id as string;
+
+    // Put defaultVehicle into MAINTENANCE before generating -> vehicleId: null & full defaultSeatCapacity (14)
+    const smallVehRow = prismaMock.vehicles.find((v) => v.id === smallVehicle.id)!;
+    smallVehRow.status = 'MAINTENANCE';
+
+    const maintGen = await tripGeneratorService.generateTripsForRoute({
+      routeId,
+      fromDate: '2028-07-01',
+      days: 1,
+      now: new Date('2028-06-30T00:00:00.000Z'),
+    });
+    const maintTrip = prismaMock.trips.find((t) => t.id === maintGen.tripIds[0])!;
+    expect(maintTrip.vehicleId).toBeNull();
+    expect(maintTrip.totalSeatCapacity).toBe(14);
+
+    // Put defaultVehicle into ARCHIVED before generating -> vehicleId: null & full defaultSeatCapacity (14)
+    smallVehRow.status = 'ARCHIVED';
+    const archGen = await tripGeneratorService.generateTripsForRoute({
+      routeId,
+      fromDate: '2028-07-02',
+      days: 1,
+      now: new Date('2028-06-30T00:00:00.000Z'),
+    });
+    const archTrip = prismaMock.trips.find((t) => t.id === archGen.tripIds[0])!;
+    expect(archTrip.vehicleId).toBeNull();
+    expect(archTrip.totalSeatCapacity).toBe(14);
+
+    // Assign active fullVehicle to maintTrip, then put fullVehicle into MAINTENANCE -> transitionAdminTripStatus rejects with 409
+    await request(app!.getHttpServer())
+      .patch(`/api/v1/admin/trips/${maintTrip.id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ vehicleId: fullVehicle.id, driverId: driver.id })
+      .expect(200);
+
+    const fullVehRow = prismaMock.vehicles.find((v) => v.id === fullVehicle.id)!;
+    fullVehRow.status = 'MAINTENANCE';
+    await request(app!.getHttpServer())
+      .post(`/api/v1/admin/trips/${maintTrip.id}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'DRIVER_ASSIGNED' })
+      .expect(409);
+
+    // Restore vehicle, transition to DRIVER_ASSIGNED, then suspend driver -> READY transition rejects with 409
+    fullVehRow.status = 'ACTIVE';
+    await request(app!.getHttpServer())
+      .post(`/api/v1/admin/trips/${maintTrip.id}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'DRIVER_ASSIGNED' })
+      .expect(200);
+
+    const drvRow = prismaMock.drivers.find((d) => d.id === driver.id)!;
+    drvRow.status = 'SUSPENDED';
+    await request(app!.getHttpServer())
+      .post(`/api/v1/admin/trips/${maintTrip.id}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'READY' })
+      .expect(409);
+
+    // Restore driver, shrink vehicle capacity below trip totalSeatCapacity -> READY transition rejects with 409
+    drvRow.status = 'ACTIVE';
+    fullVehRow.seatCapacity = 10;
+    await request(app!.getHttpServer())
+      .post(`/api/v1/admin/trips/${maintTrip.id}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'READY' })
+      .expect(409);
+
+    // Restore capacity to advance to READY, then shrink capacity -> IN_PROGRESS transition rejects with 409
+    fullVehRow.seatCapacity = 14;
+    await request(app!.getHttpServer())
+      .post(`/api/v1/admin/trips/${maintTrip.id}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'READY' })
+      .expect(200);
+
+    fullVehRow.seatCapacity = 10;
+    await request(app!.getHttpServer())
+      .post(`/api/v1/admin/trips/${maintTrip.id}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'IN_PROGRESS' })
+      .expect(409);
+  });
+
   it('uses only parameterized Prisma tagged templates and never $executeRawUnsafe or $queryRawUnsafe', () => {
     const srcDirs = [
       path.resolve(__dirname, '../src/modules/routes'),

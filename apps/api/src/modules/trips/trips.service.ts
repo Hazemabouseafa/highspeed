@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
@@ -172,6 +173,8 @@ export class TripsService {
         });
       }
 
+      const nextTotalSeatCapacity = input.totalSeatCapacity ?? existing.totalSeatCapacity;
+
       if (
         input.totalSeatCapacity !== undefined &&
         input.totalSeatCapacity < existing.bookedSeatsCount
@@ -191,28 +194,21 @@ export class TripsService {
             });
           }
         } else {
-          const vehicle = await tx.vehicle.findUnique({
-            where: { id: input.vehicleId },
-            select: { id: true, status: true, seatCapacity: true },
+          await this.assertVehicleEligibleForTripInTx(tx, input.vehicleId, {
+            minBookedSeats: existing.bookedSeatsCount,
+            requiredCapacity: nextTotalSeatCapacity,
           });
-          if (!vehicle) {
-            throw new NotFoundException({
-              errorCode: 'VEHICLE_NOT_FOUND',
-              message: 'المركبة غير موجودة',
-            });
-          }
-          if (vehicle.status !== 'ACTIVE') {
-            throw new ConflictException({
-              errorCode: 'VEHICLE_INELIGIBLE',
-              message: 'يجب أن تكون المركبة نشطة وغير مؤرشفة أو في الصيانة',
-            });
-          }
-          if (vehicle.seatCapacity < existing.bookedSeatsCount) {
-            throw new ConflictException({
-              errorCode: 'VEHICLE_CAPACITY_BELOW_BOOKED',
-              message: 'سعة المركبة المختارة أقل من عدد المقاعد المحجوزة بالفعل',
-            });
-          }
+        }
+      } else if (input.totalSeatCapacity !== undefined && existing.vehicleId) {
+        const assignedVehicle = await tx.vehicle.findUnique({
+          where: { id: existing.vehicleId },
+          select: { id: true, seatCapacity: true },
+        });
+        if (assignedVehicle && assignedVehicle.seatCapacity < nextTotalSeatCapacity) {
+          throw new ConflictException({
+            errorCode: 'VEHICLE_CAPACITY_BELOW_TRIP_CAPACITY',
+            message: 'سعة المركبة المعينة أقل من السعة الكلية المطلوبة للرحلة',
+          });
         }
       }
 
@@ -225,30 +221,7 @@ export class TripsService {
             });
           }
         } else {
-          const driver = await tx.driver.findUnique({
-            where: { id: input.driverId },
-            select: {
-              id: true,
-              status: true,
-              user: { select: { status: true } },
-            },
-          });
-          if (!driver) {
-            throw new NotFoundException({
-              errorCode: 'DRIVER_NOT_FOUND',
-              message: 'السائق غير موجود',
-            });
-          }
-          if (
-            driver.status === 'ARCHIVED' ||
-            driver.status === 'SUSPENDED' ||
-            driver.user?.status !== 'ACTIVE'
-          ) {
-            throw new ConflictException({
-              errorCode: 'DRIVER_INELIGIBLE',
-              message: 'لا يمكن تعيين سائق موقوف أو مؤرشف أو حسابه غير نشط',
-            });
-          }
+          await this.assertDriverEligibleForTripInTx(tx, input.driverId);
         }
       }
 
@@ -351,13 +324,20 @@ export class TripsService {
         throw err;
       }
 
-      if (
-        ASSIGNMENT_REQUIRED_STATUSES.has(input.status) &&
-        (!existing.driverId || !existing.vehicleId)
-      ) {
-        throw new ConflictException({
-          errorCode: 'TRIP_ASSIGNMENT_REQUIRED',
-          message: 'يجب تعيين السائق والمركبة للرحلة قبل الانتقال لهذه الحالة',
+      if (ASSIGNMENT_REQUIRED_STATUSES.has(input.status)) {
+        if (!existing.driverId || !existing.vehicleId) {
+          throw new ConflictException({
+            errorCode: 'TRIP_ASSIGNMENT_REQUIRED',
+            message: 'يجب تعيين السائق والمركبة للرحلة قبل الانتقال لهذه الحالة',
+          });
+        }
+
+        await this.assertVehicleEligibleForTripInTx(tx, existing.vehicleId, {
+          requiredCapacity: existing.totalSeatCapacity,
+          notFoundAsConflict: true,
+        });
+        await this.assertDriverEligibleForTripInTx(tx, existing.driverId, {
+          notFoundAsConflict: true,
         });
       }
 
@@ -478,11 +458,31 @@ export class TripsService {
     input: DriverTransitionTripStatusInput,
     actor: TripsActorContext,
   ): Promise<DriverTripDto> {
-    await this.assertDriverScope(user, actor);
+    const driverId = await this.assertDriverScope(user, actor);
     const nowUtc = new Date();
 
     const updated = await this.prisma.$transaction(async (tx) => {
       await lockRowForUpdate(tx, 'trips', tripId);
+
+      const driver = await tx.driver.findUnique({
+        where: { id: driverId },
+        select: {
+          id: true,
+          status: true,
+          user: { select: { status: true } },
+        },
+      });
+      if (
+        !driver ||
+        driver.status === 'SUSPENDED' ||
+        driver.status === 'ARCHIVED' ||
+        driver.user?.status !== 'ACTIVE'
+      ) {
+        throw new ForbiddenException({
+          errorCode: 'DRIVER_ACCOUNT_NOT_ACTIVE',
+          message: 'حساب السائق موقوف أو مؤرشف ولا يمكنه تنفيذ الرحلات',
+        });
+      }
 
       const existing = await tx.trip.findUnique({
         where: { id: tripId },
@@ -627,6 +627,88 @@ export class TripsService {
     });
 
     return user.driverId;
+  }
+
+  private async assertVehicleEligibleForTripInTx(
+    tx: Prisma.TransactionClient,
+    vehicleId: string,
+    opts: {
+      minBookedSeats?: number;
+      requiredCapacity: number;
+      notFoundAsConflict?: boolean;
+    },
+  ): Promise<void> {
+    const vehicle = await tx.vehicle.findUnique({
+      where: { id: vehicleId },
+      select: { id: true, status: true, seatCapacity: true },
+    });
+    if (!vehicle) {
+      if (opts.notFoundAsConflict) {
+        throw new ConflictException({
+          errorCode: 'VEHICLE_INELIGIBLE',
+          message: 'المركبة المعينة غير موجودة أو غير صالحة',
+        });
+      }
+      throw new NotFoundException({
+        errorCode: 'VEHICLE_NOT_FOUND',
+        message: 'المركبة غير موجودة',
+      });
+    }
+    if (vehicle.status !== 'ACTIVE') {
+      throw new ConflictException({
+        errorCode: 'VEHICLE_INELIGIBLE',
+        message: 'يجب أن تكون المركبة نشطة وغير مؤرشفة أو في الصيانة',
+      });
+    }
+    if (opts.minBookedSeats !== undefined && vehicle.seatCapacity < opts.minBookedSeats) {
+      throw new ConflictException({
+        errorCode: 'VEHICLE_CAPACITY_BELOW_BOOKED',
+        message: 'سعة المركبة المختارة أقل من عدد المقاعد المحجوزة بالفعل',
+      });
+    }
+    if (vehicle.seatCapacity < opts.requiredCapacity) {
+      throw new ConflictException({
+        errorCode: 'VEHICLE_CAPACITY_BELOW_TRIP_CAPACITY',
+        message: 'سعة المركبة أقل من السعة الكلية المحددة للرحلة',
+      });
+    }
+  }
+
+  private async assertDriverEligibleForTripInTx(
+    tx: Prisma.TransactionClient,
+    driverId: string,
+    opts?: { notFoundAsConflict?: boolean },
+  ): Promise<void> {
+    const driver = await tx.driver.findUnique({
+      where: { id: driverId },
+      select: {
+        id: true,
+        status: true,
+        user: { select: { status: true } },
+      },
+    });
+    if (!driver) {
+      if (opts?.notFoundAsConflict) {
+        throw new ConflictException({
+          errorCode: 'DRIVER_INELIGIBLE',
+          message: 'السائق المعين غير موجود أو غير نشط',
+        });
+      }
+      throw new NotFoundException({
+        errorCode: 'DRIVER_NOT_FOUND',
+        message: 'السائق غير موجود',
+      });
+    }
+    if (
+      driver.status === 'ARCHIVED' ||
+      driver.status === 'SUSPENDED' ||
+      driver.user?.status !== 'ACTIVE'
+    ) {
+      throw new ConflictException({
+        errorCode: 'DRIVER_INELIGIBLE',
+        message: 'لا يمكن تعيين سائق موقوف أو مؤرشف أو حسابه غير نشط',
+      });
+    }
   }
 
   private async cascadeBookingsOnTripCancellationTodo(

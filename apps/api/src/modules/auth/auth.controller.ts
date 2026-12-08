@@ -12,6 +12,7 @@ import {
   Res,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { UserRole } from '@smart-fleet/shared/enums';
 import type { CookieOptions, Request, Response } from 'express';
 import {
   RequestContext,
@@ -19,9 +20,12 @@ import {
 } from '../../common/decorators/request-context.decorator';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { normalizeCorsOriginEntry, parseCorsOrigins, type AppEnv } from '../../config/env';
+import { PERMISSIONS } from '../rbac/rbac.constants';
 import {
   CurrentUser,
   Public,
+  RequirePermissions,
+  Roles,
   type AuthenticatedUser,
 } from '../rbac/rbac.decorators';
 import {
@@ -224,6 +228,8 @@ export class AuthController {
   }
 
   @Get('me')
+  @Roles(UserRole.CUSTOMER, UserRole.DRIVER, UserRole.ADMIN)
+  @RequirePermissions(PERMISSIONS.PROFILE_READ)
   getMe(@CurrentUser() user: AuthenticatedUser): { user: AuthenticatedUser } {
     return { user };
   }
