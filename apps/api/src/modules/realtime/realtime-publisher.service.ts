@@ -198,25 +198,42 @@ export class RealtimePublisherService implements OnModuleDestroy {
   }
 
   publishTripRequestUpdated(payload: TripRequestUpdatedPayload): void {
-    const safePayload = {
+    const basePayload = {
       type: REALTIME_SERVER_EVENTS.TRIP_REQUEST_UPDATED,
       tripRequestId: payload.tripRequestId,
       customerId: payload.customerId,
       ...(payload.previousStatus !== undefined ? { previousStatus: payload.previousStatus } : {}),
       status: payload.status,
-      ...(payload.acceptedByDriverId !== undefined
-        ? { acceptedByDriverId: payload.acceptedByDriverId }
-        : {}),
       ...(payload.tripId !== undefined ? { tripId: payload.tripId } : {}),
       ...(payload.expiredAt !== undefined ? { expiredAt: payload.expiredAt } : {}),
       ...(payload.updatedAt !== undefined ? { updatedAt: payload.updatedAt } : {}),
     };
 
-    const targetRooms = [ADMIN_FLEET_ROOM, customerRoom(payload.customerId)];
+    const customerPayload = {
+      ...basePayload,
+      driverAssigned: Boolean(payload.acceptedByDriverId),
+    };
+    this.emitToRoom(
+      customerRoom(payload.customerId),
+      REALTIME_SERVER_EVENTS.TRIP_REQUEST_UPDATED,
+      customerPayload,
+    );
+
+    const adminAndDriverPayload = {
+      ...basePayload,
+      ...(payload.acceptedByDriverId !== undefined
+        ? { acceptedByDriverId: payload.acceptedByDriverId }
+        : {}),
+    };
+    const adminAndDriverRooms = [ADMIN_FLEET_ROOM];
     if (payload.acceptedByDriverId) {
-      targetRooms.push(driverRoom(payload.acceptedByDriverId));
+      adminAndDriverRooms.push(driverRoom(payload.acceptedByDriverId));
     }
-    this.emitToRooms(targetRooms, REALTIME_SERVER_EVENTS.TRIP_REQUEST_UPDATED, safePayload);
+    this.emitToRooms(
+      adminAndDriverRooms,
+      REALTIME_SERVER_EVENTS.TRIP_REQUEST_UPDATED,
+      adminAndDriverPayload,
+    );
   }
 
   publishBookingUpdated(payload: BookingUpdatedPayload): void {

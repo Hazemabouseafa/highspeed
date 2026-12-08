@@ -3,10 +3,8 @@ import {
   Inject,
   Injectable,
   Logger,
-  Optional,
   type OnModuleDestroy,
 } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import {
   ConnectedSocket,
   MessageBody,
@@ -21,7 +19,6 @@ import type { BookingStatus, DriverStatus, UserAccountStatus } from '@prisma/cli
 import { UserRole } from '@smart-fleet/shared/enums';
 import type { Server, Socket } from 'socket.io';
 import { sanitizeErrorMessage } from '../../common/utils/redact';
-import type { AppEnv } from '../../config/env';
 import { AuditService } from '../audit/audit.service';
 import { JwtTokenService } from '../auth/jwt.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -147,9 +144,6 @@ export class RealtimeGateway
     @Inject(AuditService) private readonly auditService: AuditService,
     @Inject(RealtimeSnapshotService) private readonly snapshotService: RealtimeSnapshotService,
     @Inject(RealtimePublisherService) private readonly publisher: RealtimePublisherService,
-    @Optional()
-    @Inject(ConfigService)
-    private readonly configService?: ConfigService<AppEnv>,
   ) {}
 
   afterInit(server: Server): void {

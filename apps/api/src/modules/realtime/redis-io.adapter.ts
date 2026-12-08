@@ -118,6 +118,10 @@ export class RedisIoAdapter extends IoAdapter {
       if (connectTasks.length > 0) {
         await Promise.all(connectTasks);
       }
+      if (this.isClosing) {
+        await this.closeRedisClients(pubClient, subClient);
+        return false;
+      }
       initialConnected = true;
 
       this.pubClient = pubClient;
@@ -193,10 +197,24 @@ export class RedisIoAdapter extends IoAdapter {
     if (server) {
       await super.close(server);
     }
-    await this.closeRedisClients(this.pubClient, this.subClient);
+    await this.teardownRedisClients();
+    this.ioServer = null;
+  }
+
+  override async dispose(): Promise<void> {
+    this.isClosing = true;
+    await this.teardownRedisClients();
+    this.ioServer = null;
+    await super.dispose();
+  }
+
+  private async teardownRedisClients(): Promise<void> {
+    const pub = this.pubClient;
+    const sub = this.subClient;
     this.pubClient = null;
     this.subClient = null;
-    this.ioServer = null;
+    this.adapterConstructor = null;
+    await this.closeRedisClients(pub, sub);
   }
 
   private getConfigService(): ConfigService<AppEnv> | undefined {

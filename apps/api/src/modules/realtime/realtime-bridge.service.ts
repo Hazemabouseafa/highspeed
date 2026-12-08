@@ -7,7 +7,6 @@ import {
   type OnModuleInit,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import type { TripStatus } from '@prisma/client';
 import type Redis from 'ioredis';
 import { sanitizeErrorMessage } from '../../common/utils/redact';
 import type { AppEnv } from '../../config/env';
@@ -20,17 +19,20 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { workerRealtimeEventSchema } from './realtime.schemas';
-import { REDIS_REALTIME_CHANNEL } from './realtime.types';
+import { ACTIVE_TRIP_TRACKING_STATUSES, REDIS_REALTIME_CHANNEL } from './realtime.types';
 import {
   type GpsPositionRoomTargets,
   RealtimePublisherService,
 } from './realtime-publisher.service';
 
-const ACTIVE_TRIP_TRACKING_STATUSES: TripStatus[] = ['DRIVER_ASSIGNED', 'READY', 'IN_PROGRESS'];
-
 export interface RedisSubscriberLike {
   status?: string;
   on: (event: 'message' | 'error', listener: (...args: unknown[]) => void) => unknown;
+  off?: (event: 'message' | 'error', listener: (...args: unknown[]) => void) => unknown;
+  removeListener?: (
+    event: 'message' | 'error',
+    listener: (...args: unknown[]) => void,
+  ) => unknown;
   subscribe: (channel: string) => Promise<unknown>;
   unsubscribe?: (channel: string) => Promise<unknown>;
   quit?: () => Promise<unknown>;
@@ -44,6 +46,8 @@ export class RealtimeBridgeService implements OnModuleInit, OnModuleDestroy {
   private subClient: RedisSubscriberLike | null = null;
   private ownsSubClient = false;
   private isShuttingDown = false;
+  private onSubError: ((...args: unknown[]) => void) | null = null;
+  private onSubMessage: ((...args: unknown[]) => void) | null = null;
 
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
@@ -125,16 +129,21 @@ export class RealtimeBridgeService implements OnModuleInit, OnModuleDestroy {
         owns = true;
       }
 
-      client.on('error', (error: unknown) => {
+      const errorListener = (error: unknown): void => {
         const msg = error instanceof Error ? error.message : 'Redis subscriber error';
         this.logger.warn(`Realtime Redis Pub/Sub subscriber error: ${sanitizeErrorMessage(msg)}`);
-      });
+      };
 
-      client.on('message', (channel: unknown, rawMessage: unknown) => {
+      const messageListener = (channel: unknown, rawMessage: unknown): void => {
         if (channel === REDIS_REALTIME_CHANNEL && typeof rawMessage === 'string') {
           void this.handleRedisMessage(rawMessage);
         }
-      });
+      };
+
+      this.onSubError = errorListener;
+      this.onSubMessage = messageListener;
+      client.on('error', errorListener);
+      client.on('message', messageListener);
 
       const connectable = client as RedisSubscriberLike & { connect?: () => Promise<void> };
       if (
@@ -168,11 +177,16 @@ export class RealtimeBridgeService implements OnModuleInit, OnModuleDestroy {
   async stopRedisSubscriber(): Promise<void> {
     const client = this.subClient;
     const owns = this.ownsSubClient;
+    const errorListener = this.onSubError;
+    const messageListener = this.onSubMessage;
     this.subClient = null;
     this.ownsSubClient = false;
+    this.onSubError = null;
+    this.onSubMessage = null;
     if (!client) return;
 
     try {
+      this.detachSubscriberListener(client, 'message', messageListener);
       if (typeof client.unsubscribe === 'function') {
         await client.unsubscribe(REDIS_REALTIME_CHANNEL).catch(() => undefined);
       }
@@ -189,6 +203,21 @@ export class RealtimeBridgeService implements OnModuleInit, OnModuleDestroy {
       }
     } catch {
       // Ignore teardown errors
+    } finally {
+      this.detachSubscriberListener(client, 'error', errorListener);
+    }
+  }
+
+  private detachSubscriberListener(
+    client: RedisSubscriberLike,
+    event: 'message' | 'error',
+    listener: ((...args: unknown[]) => void) | null,
+  ): void {
+    if (!listener) return;
+    if (typeof client.off === 'function') {
+      client.off(event, listener);
+    } else if (typeof client.removeListener === 'function') {
+      client.removeListener(event, listener);
     }
   }
 

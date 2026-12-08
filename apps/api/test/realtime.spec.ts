@@ -2387,4 +2387,377 @@ describe('RealtimeModule — Socket.IO Gateway, Redis Pub/Sub Bridge & Reconnect
     expect(notif.type).toBe(NotificationType.BOOKING_CONFIRMED);
     expect(String(notif.bodyAr)).not.toContain('should_be_redacted');
   });
+
+  it('omits customer trackedTrips[].marker and live trip GPS updates on SCHEDULED/ACCEPTING_REQUESTS/COMPLETED/CANCELLED trips even with pre-assigned vehicle, returning live coordinates only in DRIVER_ASSIGNED/READY/IN_PROGRESS', async () => {
+    const booted = await bootAppWithSocketServer();
+    const gpsEvents = booted.get(GpsEventsService);
+
+    const admin = await seedUserWithToken(booted, prisma, { role: 'ADMIN' });
+    const driver = await seedUserWithToken(booted, prisma, { role: 'DRIVER' });
+    const customer = await seedUserWithToken(booted, prisma, { role: 'CUSTOMER' });
+
+    const now = new Date();
+    const vehicleId = randomUUID();
+    const deviceId = randomUUID();
+    const tripId = randomUUID();
+    const bookingId = randomUUID();
+
+    prisma._state.vehicles.push({
+      id: vehicleId,
+      plateNumber: 'س ق م 777',
+      fleetCode: 'FLT-777',
+      make: 'Toyota',
+      model: 'HiAce',
+      modelYear: 2025,
+      color: 'White',
+      vehicleType: 'MICROBUS',
+      seatCapacity: 14,
+      status: 'ACTIVE',
+      lastLatitude: 30.0444,
+      lastLongitude: 31.2357,
+      lastSpeedKmh: 42,
+      lastHeadingDeg: 95,
+      lastGpsRecordedAt: new Date(now.getTime() - 5_000),
+      lastGpsReceivedAt: now,
+      locationFreshness: 'LIVE',
+      archivedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const tripRow: MockTripRow = {
+      id: tripId,
+      tripKind: TripKind.FIXED_ROUTE,
+      status: TripStatus.SCHEDULED,
+      routeId: null,
+      vehicleId,
+      driverId: driver.driverId!,
+      originNameAr: 'وسط البلد',
+      originLat: 30.04,
+      originLng: 31.23,
+      destinationNameAr: 'مدينة نصر',
+      destinationLat: 30.06,
+      destinationLng: 31.33,
+      scheduledDepartureAt: new Date(now.getTime() + 1_800_000),
+      scheduledArrivalAt: null,
+      actualDepartureAt: null,
+      actualArrivalAt: null,
+      totalSeatCapacity: 14,
+      bookedSeatsCount: 1,
+      seatPrice: '70.00',
+      fullVehiclePrice: '900.00',
+      allowSeatBooking: true,
+      allowFullVehicleBooking: true,
+      cancellationReason: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    prisma._state.trips.push(tripRow);
+
+    prisma._state.bookings.push({
+      id: bookingId,
+      bookingCode: 'BK-SCHED-001',
+      customerId: customer.userId,
+      tripId,
+      tripRequestId: null,
+      bookingType: BookingType.SEAT,
+      status: BookingStatus.CONFIRMED,
+      paymentMethod: PaymentMethod.CASH,
+      paymentStatus: PaymentStatus.UNPAID,
+      seatCount: 1,
+      unitPrice: '70.00',
+      totalAmount: '70.00',
+      currency: 'EGP',
+      holdExpiresAt: null,
+      confirmedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const adminSock = trackSocket(connectSocket(baseUrl, { token: admin.token }));
+    const custSock = trackSocket(connectSocket(baseUrl, { token: customer.token }));
+    await Promise.all([waitForConnectAndReady(adminSock), waitForConnectAndReady(custSock)]);
+
+    // Customer joins trip:<tripId> room (to observe lifecycle transitions), must NOT get GPS markers pre-dispatch
+    expect(
+      await custSock.emitWithAck(REALTIME_CLIENT_EVENTS.SUBSCRIBE_TRIP, { tripId }),
+    ).toMatchObject({ ok: true, data: { room: tripRoom(tripId) } });
+
+    const custGotScheduledGps = vi.fn();
+    custSock.on('gps.position.updated', custGotScheduledGps);
+
+    // Non-tracking statuses must all return marker === null in sync:snapshot & REST snapshot
+    for (const nonTrackingStatus of [
+      TripStatus.SCHEDULED,
+      TripStatus.ACCEPTING_REQUESTS,
+      TripStatus.COMPLETED,
+      TripStatus.CANCELLED,
+    ]) {
+      tripRow.status = nonTrackingStatus;
+
+      const sockAck = (await custSock.emitWithAck(REALTIME_CLIENT_EVENTS.SYNC_SNAPSHOT, {})) as {
+        ok: boolean;
+        data: {
+          trackedTrips: Array<{ tripId: string; status: string; marker: unknown }>;
+        };
+      };
+      expect(sockAck.ok).toBe(true);
+      expect(sockAck.data.trackedTrips).toHaveLength(1);
+      expect(sockAck.data.trackedTrips[0]?.status).toBe(nonTrackingStatus);
+      expect(sockAck.data.trackedTrips[0]?.marker).toBeNull();
+
+      const restRes = await request(booted.getHttpServer())
+        .get('/api/v1/realtime/snapshot')
+        .set('Authorization', `Bearer ${customer.token}`)
+        .expect(200);
+      expect(restRes.body.trackedTrips).toHaveLength(1);
+      expect(restRes.body.trackedTrips[0]?.marker).toBeNull();
+    }
+
+    // Live GPS update during SCHEDULED or ACCEPTING_REQUESTS must reach Admin only, NOT customer trip room
+    for (const preDispatchStatus of [TripStatus.SCHEDULED, TripStatus.ACCEPTING_REQUESTS]) {
+      tripRow.status = preDispatchStatus;
+      const adminPosP = waitForEvent<Record<string, unknown>>(adminSock, 'gps.position.updated');
+      gpsEvents.emitPositionUpdated({
+        vehicleId,
+        deviceId,
+        externalDeviceId: 'MOCK-777',
+        latitude: 30.0501,
+        longitude: 31.2401,
+        speedKmh: 35,
+        headingDeg: 90,
+        locationFreshness: LocationFreshness.LIVE,
+        source: GpsSource.MOCK_DEV,
+        isSpikeFlagged: false,
+        recordedAt: new Date(),
+        receivedAt: new Date(),
+      });
+      await adminPosP;
+    }
+    await new Promise((r) => setTimeout(r, 80));
+    expect(custGotScheduledGps).not.toHaveBeenCalled();
+
+    // Active tracking statuses MUST return live coordinates in both snapshot endpoints
+    for (const trackingStatus of [
+      TripStatus.DRIVER_ASSIGNED,
+      TripStatus.READY,
+      TripStatus.IN_PROGRESS,
+    ]) {
+      tripRow.status = trackingStatus;
+
+      const sockAck = (await custSock.emitWithAck(REALTIME_CLIENT_EVENTS.SYNC_SNAPSHOT, {})) as {
+        ok: boolean;
+        data: {
+          trackedTrips: Array<{
+            tripId: string;
+            status: string;
+            marker: {
+              latitude: number | null;
+              longitude: number | null;
+              locationFreshness: string;
+            } | null;
+          }>;
+        };
+      };
+      expect(sockAck.ok).toBe(true);
+      expect(sockAck.data.trackedTrips[0]?.marker).toMatchObject({
+        latitude: 30.0444,
+        longitude: 31.2357,
+        locationFreshness: 'LIVE',
+      });
+
+      const restRes = await request(booted.getHttpServer())
+        .get('/api/v1/realtime/snapshot')
+        .set('Authorization', `Bearer ${customer.token}`)
+        .expect(200);
+      expect(restRes.body.trackedTrips[0]?.marker).toMatchObject({
+        latitude: 30.0444,
+        longitude: 31.2357,
+        locationFreshness: 'LIVE',
+      });
+    }
+
+    // Live GPS update once trip is DRIVER_ASSIGNED DOES deliver sanitized marker to customer trip room
+    tripRow.status = TripStatus.DRIVER_ASSIGNED;
+    const custLivePosP = waitForEvent<Record<string, unknown>>(custSock, 'gps.position.updated');
+    gpsEvents.emitPositionUpdated({
+      vehicleId,
+      deviceId,
+      externalDeviceId: 'MOCK-777',
+      latitude: 30.0612,
+      longitude: 31.2512,
+      speedKmh: 48,
+      headingDeg: 100,
+      locationFreshness: LocationFreshness.LIVE,
+      source: GpsSource.MOCK_DEV,
+      isSpikeFlagged: false,
+      recordedAt: new Date(),
+      receivedAt: new Date(),
+    });
+    const custLivePos = await custLivePosP;
+    expect(custLivePos).toMatchObject({
+      tripId,
+      latitude: 30.0612,
+      longitude: 31.2512,
+      locationFreshness: 'LIVE',
+    });
+    expect(custLivePos.vehicleId).toBeUndefined();
+    expect(custLivePos.driverId).toBeUndefined();
+  });
+
+  it('strips acceptedByDriverId from customer-bound trip_request.updated payload while keeping it for Admin and the assigned Driver', async () => {
+    const booted = await bootAppWithSocketServer();
+    const publisher = booted.get(RealtimePublisherService);
+
+    const admin = await seedUserWithToken(booted, prisma, { role: 'ADMIN' });
+    const assignedDriver = await seedUserWithToken(booted, prisma, { role: 'DRIVER' });
+    const otherDriver = await seedUserWithToken(booted, prisma, { role: 'DRIVER' });
+    const customer = await seedUserWithToken(booted, prisma, { role: 'CUSTOMER' });
+
+    const adminSock = trackSocket(connectSocket(baseUrl, { token: admin.token }));
+    const assignedDriverSock = trackSocket(connectSocket(baseUrl, { token: assignedDriver.token }));
+    const otherDriverSock = trackSocket(connectSocket(baseUrl, { token: otherDriver.token }));
+    const custSock = trackSocket(connectSocket(baseUrl, { token: customer.token }));
+
+    await Promise.all([
+      waitForConnectAndReady(adminSock),
+      waitForConnectAndReady(assignedDriverSock),
+      waitForConnectAndReady(otherDriverSock),
+      waitForConnectAndReady(custSock),
+    ]);
+
+    const tripRequestId = randomUUID();
+    const tripId = randomUUID();
+
+    const adminEvtP = waitForEvent<Record<string, unknown>>(adminSock, 'trip_request.updated');
+    const driverEvtP = waitForEvent<Record<string, unknown>>(
+      assignedDriverSock,
+      'trip_request.updated',
+    );
+    const custEvtP = waitForEvent<Record<string, unknown>>(custSock, 'trip_request.updated');
+    const otherDriverGotEvt = vi.fn();
+    otherDriverSock.on('trip_request.updated', otherDriverGotEvt);
+
+    publisher.publishTripRequestUpdated({
+      tripRequestId,
+      customerId: customer.userId,
+      previousStatus: TripRequestStatus.OPEN,
+      status: TripRequestStatus.ACCEPTED,
+      acceptedByDriverId: assignedDriver.driverId!,
+      tripId,
+      updatedAt: '2026-12-08T14:30:00.000Z',
+    });
+
+    const [adminEvt, driverEvt, custEvt] = await Promise.all([adminEvtP, driverEvtP, custEvtP]);
+
+    expect(adminEvt).toMatchObject({
+      tripRequestId,
+      status: TripRequestStatus.ACCEPTED,
+      acceptedByDriverId: assignedDriver.driverId!,
+      tripId,
+    });
+    expect(driverEvt).toMatchObject({
+      tripRequestId,
+      status: TripRequestStatus.ACCEPTED,
+      acceptedByDriverId: assignedDriver.driverId!,
+      tripId,
+    });
+
+    expect(custEvt).toMatchObject({
+      tripRequestId,
+      status: TripRequestStatus.ACCEPTED,
+      driverAssigned: true,
+      tripId,
+    });
+    expect('acceptedByDriverId' in custEvt).toBe(false);
+    expect(custEvt.acceptedByDriverId).toBeUndefined();
+    expect(JSON.stringify(custEvt)).not.toContain(assignedDriver.driverId!);
+
+    await new Promise((r) => setTimeout(r, 60));
+    expect(otherDriverGotEvt).not.toHaveBeenCalled();
+  });
+
+  it('cleans up RedisIoAdapter adapterConstructor/clients on close() & dispose() and detaches RealtimeBridgeService listeners even for non-owned subscriber clients', async () => {
+    const booted = await bootAppWithSocketServer();
+
+    // 1. RedisIoAdapter close() resets adapterConstructor and closes clients
+    const makePair = () => ({
+      pub: {
+        status: 'ready',
+        on: vi.fn(),
+        connect: vi.fn().mockResolvedValue(undefined),
+        publish: vi.fn().mockResolvedValue(1),
+        quit: vi.fn().mockResolvedValue('OK'),
+        disconnect: vi.fn(),
+      },
+      sub: {
+        status: 'ready',
+        on: vi.fn(),
+        connect: vi.fn().mockResolvedValue(undefined),
+        subscribe: vi.fn().mockResolvedValue(1),
+        pSubscribe: vi.fn().mockResolvedValue(undefined),
+        quit: vi.fn().mockResolvedValue('OK'),
+        disconnect: vi.fn(),
+      },
+    });
+
+    const pair1 = makePair();
+    const adapter1 = new RedisIoAdapter(booted, {
+      corsOrigins: ['http://localhost:3000'],
+      enableRedisAdapter: true,
+      redisClientFactory: () => ({
+        pubClient: pair1.pub as never,
+        subClient: pair1.sub as never,
+      }),
+    });
+    expect(await adapter1.connectToRedis()).toBe(true);
+    expect(adapter1.isRedisAdapterAttached()).toBe(true);
+    await adapter1.close(undefined as never);
+    expect(adapter1.isRedisAdapterAttached()).toBe(false);
+    expect(pair1.pub.quit).toHaveBeenCalledTimes(1);
+    expect(pair1.sub.quit).toHaveBeenCalledTimes(1);
+
+    // 2. RedisIoAdapter dispose() closes Redis clients and resets adapterConstructor
+    const pair2 = makePair();
+    const adapter2 = new RedisIoAdapter(booted, {
+      corsOrigins: ['http://localhost:3000'],
+      enableRedisAdapter: true,
+      redisClientFactory: () => ({
+        pubClient: pair2.pub as never,
+        subClient: pair2.sub as never,
+      }),
+    });
+    expect(await adapter2.connectToRedis()).toBe(true);
+    expect(adapter2.isRedisAdapterAttached()).toBe(true);
+    await adapter2.dispose();
+    expect(adapter2.isRedisAdapterAttached()).toBe(false);
+    expect(pair2.pub.quit).toHaveBeenCalledTimes(1);
+    expect(pair2.sub.quit).toHaveBeenCalledTimes(1);
+
+    // 3. RealtimeBridgeService detaches bound error & message listeners on stopRedisSubscriber() even when ownsSubClient === false
+    const bridge = booted.get(RealtimeBridgeService);
+    const sharedEmitter = new EventEmitter();
+    const nonOwnedSubClient = {
+      status: 'ready',
+      on: (evt: 'message' | 'error', listener: (...args: unknown[]) => void) =>
+        sharedEmitter.on(evt, listener),
+      off: (evt: 'message' | 'error', listener: (...args: unknown[]) => void) =>
+        sharedEmitter.off(evt, listener),
+      subscribe: vi.fn(async () => 1),
+      unsubscribe: vi.fn(async () => 1),
+      quit: vi.fn(async () => 'OK'),
+      disconnect: vi.fn(),
+    };
+
+    expect(await bridge.startRedisSubscriber(nonOwnedSubClient)).toBe(true);
+    expect(sharedEmitter.listenerCount('error')).toBe(1);
+    expect(sharedEmitter.listenerCount('message')).toBe(1);
+
+    await bridge.stopRedisSubscriber();
+    expect(sharedEmitter.listenerCount('error')).toBe(0);
+    expect(sharedEmitter.listenerCount('message')).toBe(0);
+    expect(nonOwnedSubClient.unsubscribe).toHaveBeenCalledWith('fleet:realtime:events');
+    expect(nonOwnedSubClient.quit).not.toHaveBeenCalled();
+    expect(nonOwnedSubClient.disconnect).not.toHaveBeenCalled();
+  });
 });

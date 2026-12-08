@@ -26,16 +26,17 @@ import { PERMISSIONS } from '../rbac/rbac.constants';
 import type { AuthenticatedUser } from '../rbac/rbac.decorators';
 import { serializeDecimalMoney } from '../routes/routes.schemas';
 import { SAFE_TRIP_SCALAR_SELECT } from '../trips/trips.schemas';
-import type {
-  AdminRealtimeSnapshotDto,
-  CustomerRealtimeSnapshotDto,
-  CustomerSnapshotBookingDto,
-  CustomerSnapshotTrackedTripDto,
-  DriverRealtimeSnapshotDto,
-  DriverSnapshotTripDto,
-  DriverSnapshotVehicleDto,
-  RealtimeSnapshotDto,
-  SocketAuthenticatedUser,
+import {
+  ACTIVE_TRIP_TRACKING_STATUSES,
+  type AdminRealtimeSnapshotDto,
+  type CustomerRealtimeSnapshotDto,
+  type CustomerSnapshotBookingDto,
+  type CustomerSnapshotTrackedTripDto,
+  type DriverRealtimeSnapshotDto,
+  type DriverSnapshotTripDto,
+  type DriverSnapshotVehicleDto,
+  type RealtimeSnapshotDto,
+  type SocketAuthenticatedUser,
 } from './realtime.types';
 
 const DRIVER_SNAPSHOT_TRIP_STATUSES: TripStatus[] = [
@@ -435,8 +436,7 @@ export class RealtimeSnapshotService {
         vehicle &&
         vehicle.status !== 'ARCHIVED' &&
         vehicle.archivedAt === null &&
-        trip.status !== 'COMPLETED' &&
-        trip.status !== 'CANCELLED'
+        ACTIVE_TRIP_TRACKING_STATUSES.includes(trip.status)
       ) {
         const computedFreshness = classifyLocationFreshness(
           vehicle.lastGpsRecordedAt,

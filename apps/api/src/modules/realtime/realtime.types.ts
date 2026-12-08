@@ -19,6 +19,12 @@ import type { AuthenticatedUser } from '../rbac/rbac.decorators';
 export const REDIS_REALTIME_CHANNEL = 'fleet:realtime:events';
 export const ADMIN_FLEET_ROOM = 'admin:fleet';
 
+export const ACTIVE_TRIP_TRACKING_STATUSES: TripStatus[] = [
+  'DRIVER_ASSIGNED',
+  'READY',
+  'IN_PROGRESS',
+];
+
 export function driverRoom(driverId: string): string {
   return `driver:${driverId}`;
 }
