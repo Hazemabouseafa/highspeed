@@ -114,6 +114,7 @@ const REQUIRED_FILES = [
   'infra/docker/api-entrypoint.sh',
   'infra/docker/worker.Dockerfile',
   'infra/nginx/default.conf',
+  'infra/scripts/lib.sh',
   'infra/scripts/backup.sh',
   'infra/scripts/restore.sh',
   'infra/scripts/predeploy-check.sh',
@@ -121,6 +122,7 @@ const REQUIRED_FILES = [
 
 const SHELL_SCRIPTS = [
   'infra/docker/api-entrypoint.sh',
+  'infra/scripts/lib.sh',
   'infra/scripts/backup.sh',
   'infra/scripts/restore.sh',
   'infra/scripts/predeploy-check.sh',
@@ -268,6 +270,7 @@ describe('Task 2.1 — Infrastructure Configuration & Safety Invariants', () => 
       assert.match(content, /AS\s+builder/i, `${dockerfile} builder stage`);
       assert.match(content, /AS\s+runner/i, `${dockerfile} runner stage`);
       assert.match(content, /corepack\s+enable/i, `${dockerfile} corepack enable`);
+      assert.match(content, /\.npmrc/, `${dockerfile} copies .npmrc`);
       assert.match(content, /^USER\s+(nextjs|node)\b/m, `${dockerfile} non-root USER`);
       assert.match(content, /^HEALTHCHECK\s+/m, `${dockerfile} HEALTHCHECK`);
     }
@@ -309,9 +312,13 @@ describe('Task 2.1 — Infrastructure Configuration & Safety Invariants', () => 
 
     assert.match(redisBlock, /redis:7\.4-alpine/);
     assert.match(redisBlock, /--appendonly[",\s]+yes/);
+    assert.match(redisBlock, /--requirepass/);
+    assert.match(redisBlock, /REDISCLI_AUTH:/);
     assert.match(redisBlock, /redis_dev_data:\/data/);
     assert.match(redisBlock, /127\.0\.0\.1:6379:6379/);
     assert.match(redisBlock, /redis-cli.*ping/);
+    assert.match(apiBlock, /REDIS_URL:\s*redis:\/\/:\$\{REDIS_PASSWORD:-fleet_dev_redis_password\}@redis:6379/);
+    assert.match(workerBlock, /REDIS_URL:\s*redis:\/\/:\$\{REDIS_PASSWORD:-fleet_dev_redis_password\}@redis:6379/);
 
     for (const [name, block] of [
       ['api', apiBlock],
@@ -414,11 +421,16 @@ describe('Task 2.1 — Infrastructure Configuration & Safety Invariants', () => 
 
     const entrypoint = readRepoFile('infra/docker/api-entrypoint.sh');
     assert.match(entrypoint, /prisma migrate deploy/);
+    assert.match(entrypoint, /HOME=\/tmp/);
+    assert.match(entrypoint, /XDG_CACHE_HOME=\/tmp\/\.cache/);
     assert.match(entrypoint, /RUN_MIGRATIONS_ON_BOOT/);
     assert.match(entrypoint, /node dist\/main\.js/);
 
     const backup = readRepoFile('infra/scripts/backup.sh');
     assert.match(backup, /set -euo pipefail/);
+    assert.match(backup, /BACKUP_DIR="\$\(cd "\$\{BACKUP_DIR\}" && pwd\)"/);
+    assert.match(backup, /strip_prisma_query_params/);
+    assert.match(backup, /\.tmp/);
     assert.match(backup, /pg_dump\s+-Fc\s+--no-owner\s+--no-acl/);
     assert.match(backup, /sha256sum/);
     assert.match(backup, /BACKUP_RETENTION_DAYS/);
@@ -427,6 +439,7 @@ describe('Task 2.1 — Infrastructure Configuration & Safety Invariants', () => 
 
     const restore = readRepoFile('infra/scripts/restore.sh');
     assert.match(restore, /set -euo pipefail/);
+    assert.match(restore, /strip_prisma_query_params/);
     assert.match(restore, /--confirm-restore/);
     assert.match(restore, /sha256sum\s+-c/);
     assert.match(restore, /pg_restore\s+--clean\s+--if-exists\s+--no-owner\s+--no-acl/);
@@ -522,11 +535,110 @@ describe('Task 2.1 — Infrastructure Configuration & Safety Invariants', () => 
     });
     assert.match(okOut, /All production readiness checks passed/);
 
-    // 4. restore.sh refuses to run without --confirm-restore
+    // 4. predeploy-check.sh aggregates errors cleanly when JWT vars are unset (no set -u crash)
+    let unsetJwtErr = '';
+    try {
+      execFileSync(bashBin, [predeployPath], {
+        encoding: 'utf8',
+        stdio: 'pipe',
+        env: {
+          PATH: process.env.PATH,
+          NODE_ENV: 'production',
+          APP_TIMEZONE: 'Africa/Cairo',
+          DEFAULT_CURRENCY: 'EGP',
+          DEFAULT_LOCALE: 'ar',
+          POSTGRES_USER: 'fleet_prod',
+          POSTGRES_PASSWORD: 'strong_random_postgres_password_1234',
+          POSTGRES_DB: 'smart_fleet_prod',
+          DATABASE_URL: 'postgresql://fleet_prod:strong_random_postgres_password_1234@postgres:5432/smart_fleet_prod',
+          REDIS_PASSWORD: 'strong_random_redis_password_1234',
+          REDIS_URL: 'redis://:strong_random_redis_password_1234@redis:6379',
+          CORS_ORIGINS: 'https://fleet.example.com',
+          NEXT_PUBLIC_API_URL: 'https://fleet.example.com/api/v1',
+          NEXT_PUBLIC_SOCKET_URL: 'https://fleet.example.com',
+          COOKIE_DOMAIN: 'fleet.example.com',
+          COOKIE_SECURE: 'true',
+          GPS_PROVIDER: 'itrack',
+        },
+      });
+      assert.fail('Expected predeploy-check.sh to fail when JWT vars are unset');
+    } catch (err) {
+      unsetJwtErr = String(err.stderr ?? '');
+    }
+    assert.doesNotMatch(unsetJwtErr, /unbound variable/i);
+    assert.match(unsetJwtErr, /JWT_ACCESS_SECRET must be at least 32 characters/);
+    assert.match(unsetJwtErr, /JWT_REFRESH_SECRET must be at least 32 characters/);
+    assert.match(unsetJwtErr, /Failed with \d+ error\(s\)/);
+
+    // 5. predeploy-check.sh rejects fleet_dev_redis_password and case-insensitive GPS_PROVIDER=MOCK
+    let devSecretAndMockErr = '';
+    try {
+      execFileSync(bashBin, [predeployPath], {
+        encoding: 'utf8',
+        stdio: 'pipe',
+        env: {
+          ...process.env,
+          NODE_ENV: 'production',
+          APP_TIMEZONE: 'Africa/Cairo',
+          DEFAULT_CURRENCY: 'EGP',
+          DEFAULT_LOCALE: 'ar',
+          POSTGRES_USER: 'fleet_prod',
+          POSTGRES_PASSWORD: 'strong_random_postgres_password_1234',
+          POSTGRES_DB: 'smart_fleet_prod',
+          DATABASE_URL: 'postgresql://fleet_prod:strong_random_postgres_password_1234@postgres:5432/smart_fleet_prod',
+          REDIS_PASSWORD: 'fleet_dev_redis_password',
+          REDIS_URL: 'redis://:fleet_dev_redis_password@redis:6379',
+          CORS_ORIGINS: 'https://fleet.example.com',
+          NEXT_PUBLIC_API_URL: 'https://fleet.example.com/api/v1',
+          NEXT_PUBLIC_SOCKET_URL: 'https://fleet.example.com',
+          JWT_ACCESS_SECRET: 'a_very_strong_32_byte_plus_access_secret_key_01',
+          JWT_REFRESH_SECRET: 'a_very_strong_32_byte_plus_refresh_secret_key_02',
+          COOKIE_DOMAIN: 'fleet.example.com',
+          COOKIE_SECURE: 'true',
+          GPS_PROVIDER: 'MOCK',
+        },
+      });
+      assert.fail('Expected predeploy-check.sh to fail on dev redis password and GPS_PROVIDER=MOCK');
+    } catch (err) {
+      devSecretAndMockErr = String(err.stderr ?? '');
+    }
+    assert.match(devSecretAndMockErr, /GPS_PROVIDER=mock is strictly forbidden/);
+    assert.match(devSecretAndMockErr, /REDIS_PASSWORD still contains a default\/placeholder value/);
+
+    // 6. restore.sh refuses to run without --confirm-restore
     assert.throws(() => {
       execFileSync(bashBin, [restorePath, '--file', 'some.dump'], {
         stdio: 'pipe',
       });
     });
+
+    // 7. strip_prisma_query_params strips schema= while preserving other libpq query params
+    const libPath = path.join(ROOT_DIR, 'infra/scripts/lib.sh').replace(/\\/g, '/');
+    const stripCases = [
+      [
+        'postgresql://fleet:pass@127.0.0.1:5432/smart_fleet',
+        'postgresql://fleet:pass@127.0.0.1:5432/smart_fleet',
+      ],
+      [
+        'postgresql://fleet:pass@127.0.0.1:5432/smart_fleet?schema=public',
+        'postgresql://fleet:pass@127.0.0.1:5432/smart_fleet',
+      ],
+      [
+        'postgresql://fleet:pass@127.0.0.1:5432/smart_fleet?foo=bar&schema=public',
+        'postgresql://fleet:pass@127.0.0.1:5432/smart_fleet?foo=bar',
+      ],
+      [
+        'postgresql://fleet:pass@127.0.0.1:5432/smart_fleet?schema=public&sslmode=require',
+        'postgresql://fleet:pass@127.0.0.1:5432/smart_fleet?sslmode=require',
+      ],
+    ];
+    for (const [input, expected] of stripCases) {
+      const actual = execFileSync(
+        bashBin,
+        ['-c', `. "$1" && strip_prisma_query_params "$2"`, 'bash', libPath, input],
+        { encoding: 'utf8' },
+      ).trim();
+      assert.equal(actual, expected, `strip_prisma_query_params(${input})`);
+    }
   });
 });

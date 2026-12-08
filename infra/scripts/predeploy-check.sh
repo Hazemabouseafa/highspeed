@@ -14,7 +14,11 @@ ENV_FILE="${ENV_FILE:-}"
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --env-file)
-      ENV_FILE="${2:-}"
+      if [ "$#" -lt 2 ] || [ -z "${2:-}" ]; then
+        echo "[predeploy] --env-file requires a file path." >&2
+        exit 1
+      fi
+      ENV_FILE="$2"
       shift 2
       ;;
     *)
@@ -78,7 +82,8 @@ if [ "${NODE_ENV:-}" != "production" ]; then
   fail "NODE_ENV must be 'production' (got '${NODE_ENV:-}')."
 fi
 
-if [ "${NODE_ENV:-}" = "production" ] && [ "${GPS_PROVIDER:-}" = "mock" ]; then
+gps_provider_lc="$(printf '%s' "${GPS_PROVIDER:-}" | tr '[:upper:]' '[:lower:]')"
+if [ "${NODE_ENV:-}" = "production" ] && [ "${gps_provider_lc}" = "mock" ]; then
   fail "GPS_PROVIDER=mock is strictly forbidden when NODE_ENV=production."
 fi
 
@@ -105,24 +110,27 @@ SECRET_VARS=(
 
 for secret_name in "${SECRET_VARS[@]}"; do
   secret_val="${!secret_name:-}"
-  if echo "${secret_val}" | grep -qE 'CHANGE_ME|REPLACE_WITH|dev_local_only|fleet_dev_password'; then
+  if echo "${secret_val}" | grep -qE 'CHANGE_ME|REPLACE_WITH|dev_local_only|fleet_dev_password|fleet_dev_redis_password'; then
     fail "${secret_name} still contains a default/placeholder value."
   fi
 done
 
-if [ "${#JWT_ACCESS_SECRET}" -lt 32 ]; then
+jwt_access="${JWT_ACCESS_SECRET:-}"
+jwt_refresh="${JWT_REFRESH_SECRET:-}"
+
+if [ "${#jwt_access}" -lt 32 ]; then
   fail "JWT_ACCESS_SECRET must be at least 32 characters."
 fi
 
-if [ "${#JWT_REFRESH_SECRET}" -lt 32 ]; then
+if [ "${#jwt_refresh}" -lt 32 ]; then
   fail "JWT_REFRESH_SECRET must be at least 32 characters."
 fi
 
-if [ "${JWT_ACCESS_SECRET:-}" = "${JWT_REFRESH_SECRET:-}" ] && [ -n "${JWT_ACCESS_SECRET:-}" ]; then
+if [ -n "${jwt_access}" ] && [ "${jwt_access}" = "${jwt_refresh}" ]; then
   fail "JWT_ACCESS_SECRET and JWT_REFRESH_SECRET must be distinct."
 fi
 
-if [ "${GPS_PROVIDER:-}" = "itrack" ]; then
+if [ "${gps_provider_lc}" = "itrack" ]; then
   for itrack_var in ITRACK_BASE_URL ITRACK_AUTH_MODE; do
     if [ -z "${!itrack_var:-}" ]; then
       fail "${itrack_var} must be configured when GPS_PROVIDER=itrack."

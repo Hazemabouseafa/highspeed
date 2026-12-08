@@ -10,6 +10,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+# shellcheck source=infra/scripts/lib.sh
+. "${SCRIPT_DIR}/lib.sh"
 
 CONFIRM_RESTORE=false
 DUMP_FILE=""
@@ -23,15 +25,27 @@ while [ "$#" -gt 0 ]; do
       shift
       ;;
     --file)
-      DUMP_FILE="${2:-}"
+      if [ "$#" -lt 2 ] || [ -z "${2:-}" ]; then
+        echo "[restore] --file requires a dump file path." >&2
+        exit 1
+      fi
+      DUMP_FILE="$2"
       shift 2
       ;;
     --uploads-archive)
-      UPLOADS_ARCHIVE="${2:-}"
+      if [ "$#" -lt 2 ] || [ -z "${2:-}" ]; then
+        echo "[restore] --uploads-archive requires an archive path." >&2
+        exit 1
+      fi
+      UPLOADS_ARCHIVE="$2"
       shift 2
       ;;
     --env-file)
-      ENV_FILE="${2:-}"
+      if [ "$#" -lt 2 ] || [ -z "${2:-}" ]; then
+        echo "[restore] --env-file requires a file path." >&2
+        exit 1
+      fi
+      ENV_FILE="$2"
       shift 2
       ;;
     -*)
@@ -120,11 +134,12 @@ else
     exit 1
   fi
   if [ -n "${DATABASE_URL:-}" ]; then
-    pg_isready -d "${DATABASE_URL}" >/dev/null
-    psql -v ON_ERROR_STOP=1 "${DATABASE_URL}" -c "CREATE EXTENSION IF NOT EXISTS postgis;" >/dev/null
-    pg_restore --clean --if-exists --no-owner --no-acl -d "${DATABASE_URL}" "${DUMP_FILE}"
-    POSTGIS_EXT="$(psql -tAc "SELECT extname FROM pg_extension WHERE extname = 'postgis';" "${DATABASE_URL}" | tr -d '[:space:]')"
-    TABLE_COUNT="$(psql -tAc "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public';" "${DATABASE_URL}" | tr -d '[:space:]')"
+    LIBPQ_DATABASE_URL="$(strip_prisma_query_params "${DATABASE_URL}")"
+    pg_isready -d "${LIBPQ_DATABASE_URL}" >/dev/null
+    psql -v ON_ERROR_STOP=1 "${LIBPQ_DATABASE_URL}" -c "CREATE EXTENSION IF NOT EXISTS postgis;" >/dev/null
+    pg_restore --clean --if-exists --no-owner --no-acl -d "${LIBPQ_DATABASE_URL}" "${DUMP_FILE}"
+    POSTGIS_EXT="$(psql -tAc "SELECT extname FROM pg_extension WHERE extname = 'postgis';" "${LIBPQ_DATABASE_URL}" | tr -d '[:space:]')"
+    TABLE_COUNT="$(psql -tAc "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public';" "${LIBPQ_DATABASE_URL}" | tr -d '[:space:]')"
   else
     pg_isready -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" >/dev/null
     psql -v ON_ERROR_STOP=1 -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" -c "CREATE EXTENSION IF NOT EXISTS postgis;" >/dev/null

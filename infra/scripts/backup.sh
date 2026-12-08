@@ -9,12 +9,19 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+# shellcheck source=infra/scripts/lib.sh
+. "${SCRIPT_DIR}/lib.sh"
+
 ENV_FILE="${ENV_FILE:-}"
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --env-file)
-      ENV_FILE="${2:-}"
+      if [ "$#" -lt 2 ] || [ -z "${2:-}" ]; then
+        echo "[backup] --env-file requires a file path." >&2
+        exit 1
+      fi
+      ENV_FILE="$2"
       shift 2
       ;;
     *)
@@ -49,13 +56,20 @@ UPLOADS_DIR="${UPLOADS_DIR:-/data/uploads}"
 UPLOADS_VOLUME="${UPLOADS_VOLUME:-uploads_data}"
 OFFSITE_RCLONE_REMOTE="${OFFSITE_RCLONE_REMOTE:-}"
 
+mkdir -p "${BACKUP_DIR}"
+BACKUP_DIR="$(cd "${BACKUP_DIR}" && pwd)"
+
 TIMESTAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 DUMP_FILENAME="fleet_${TIMESTAMP}.dump"
 DUMP_PATH="${BACKUP_DIR}/${DUMP_FILENAME}"
+DUMP_TMP_PATH="${DUMP_PATH}.tmp"
 UPLOADS_FILENAME="uploads_${TIMESTAMP}.tar.gz"
 UPLOADS_PATH="${BACKUP_DIR}/${UPLOADS_FILENAME}"
 
-mkdir -p "${BACKUP_DIR}"
+cleanup() {
+  rm -f "${DUMP_TMP_PATH}"
+}
+trap cleanup EXIT
 
 use_compose_postgres() {
   command -v docker >/dev/null 2>&1 \
@@ -69,25 +83,28 @@ if use_compose_postgres; then
     pg_isready -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" >/dev/null
   echo "[backup] Running pg_dump via Docker Compose postgres service..."
   docker compose -f "${COMPOSE_FILE}" exec -T postgres \
-    pg_dump -Fc --no-owner --no-acl -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" > "${DUMP_PATH}"
+    pg_dump -Fc --no-owner --no-acl -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" > "${DUMP_TMP_PATH}"
 else
   if ! command -v pg_isready >/dev/null 2>&1 || ! command -v pg_dump >/dev/null 2>&1; then
     echo "[backup] Neither running Compose postgres container nor local pg_isready/pg_dump found." >&2
     exit 1
   fi
   if [ -n "${DATABASE_URL:-}" ]; then
-    pg_isready -d "${DATABASE_URL}" >/dev/null
-    pg_dump -Fc --no-owner --no-acl "${DATABASE_URL}" > "${DUMP_PATH}"
+    LIBPQ_DATABASE_URL="$(strip_prisma_query_params "${DATABASE_URL}")"
+    pg_isready -d "${LIBPQ_DATABASE_URL}" >/dev/null
+    pg_dump -Fc --no-owner --no-acl "${LIBPQ_DATABASE_URL}" > "${DUMP_TMP_PATH}"
   else
     pg_isready -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" >/dev/null
-    pg_dump -Fc --no-owner --no-acl -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" > "${DUMP_PATH}"
+    pg_dump -Fc --no-owner --no-acl -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" > "${DUMP_TMP_PATH}"
   fi
 fi
 
-if [ ! -s "${DUMP_PATH}" ]; then
-  echo "[backup] Backup dump file is empty: ${DUMP_PATH}" >&2
+if [ ! -s "${DUMP_TMP_PATH}" ]; then
+  echo "[backup] Backup dump file is empty: ${DUMP_TMP_PATH}" >&2
   exit 1
 fi
+
+mv "${DUMP_TMP_PATH}" "${DUMP_PATH}"
 
 (cd "${BACKUP_DIR}" && sha256sum "${DUMP_FILENAME}" > "${DUMP_FILENAME}.sha256")
 echo "[backup] Database dump + SHA-256 written: ${DUMP_PATH}"
