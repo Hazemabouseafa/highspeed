@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { ArrowLeft, MapPin } from 'lucide-react';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -79,7 +79,7 @@ describe('Button & Bdi & DirectionalIcon', () => {
 });
 
 describe('FreshnessBadge & StatusBadge & ConnectionBanner', () => {
-  it('renders all 4 LocationFreshness badges from @smart-fleet/shared with explicit timestamp and zero animate-pulse', () => {
+  it('renders all 4 LocationFreshness badges from @smart-fleet/shared without duplicate UNKNOWN text or 12px mono on Arabic prose', () => {
     const now = new Date('2026-12-08T12:00:30Z');
     const recordedAt = new Date('2026-12-08T12:00:10Z');
 
@@ -89,10 +89,22 @@ describe('FreshnessBadge & StatusBadge & ConnectionBanner', () => {
       );
       expect(screen.getByText(LOCATION_FRESHNESS_META[freshness].labelAr)).toBeInTheDocument();
       expect(container.innerHTML).not.toContain('animate-pulse');
-      const bdis = container.querySelectorAll('bdi');
-      expect(bdis.length).toBeGreaterThan(0);
+
+      const relativeEl = screen.getByText('منذ 20 ثانية');
+      expect(relativeEl.className).not.toContain('font-mono');
+      expect(relativeEl.className).not.toContain('text-[12px]');
+      expect(relativeEl.closest('span')?.className ?? '').toContain('text-[13px]');
+
+      const monoBdis = container.querySelectorAll('bdi.font-mono');
+      expect(monoBdis.length).toBeGreaterThan(0);
       unmount();
     }
+
+    const { unmount } = render(
+      <FreshnessBadge freshness={LocationFreshness.UNKNOWN} recordedAt={null} now={now} />,
+    );
+    expect(screen.getAllByText(/لا توجد إشارة/)).toHaveLength(1);
+    unmount();
   });
 
   it('renders Booking, Payment, Trip, and TripRequest statuses using shared Arabic labels', () => {
@@ -137,9 +149,14 @@ describe('BottomSheet & BookingStickyCta & DriverBottomNav', () => {
     const sheet = screen.getByTestId('bottom-sheet');
     expect(sheet).toHaveAttribute('data-snap', 'half');
     expect(sheet.className).toContain('max-h-[90svh]');
+    expect(sheet.className).not.toContain('transition-[height]');
+    expect(sheet.className).not.toContain('min-h-[300px]');
+    expect(sheet.className).not.toContain('min-h-[420px]');
 
     const handle = screen.getByRole('button', { name: /تغيير ارتفاع/ });
     expect(handle.className).toContain('min-h-[44px]');
+    const chevronClass = handle.querySelector('svg')?.getAttribute('class') ?? '';
+    expect(chevronClass).toContain('motion-safe:transition-transform');
 
     // Tap cycles half -> expanded -> collapsed -> half
     fireEvent.click(handle);
@@ -156,9 +173,9 @@ describe('BottomSheet & BookingStickyCta & DriverBottomNav', () => {
     expect(sheet).toHaveAttribute('data-snap', 'collapsed');
   });
 
-  it('renders BookingStickyCta with Western-digit EGP fare and 48px primary button', () => {
+  it('renders BookingStickyCta with Western-digit EGP fare, 48px primary button, and avoids double safe-area inset when static', () => {
     const onConfirm = vi.fn();
-    render(
+    const { rerender } = render(
       <BookingStickyCta
         amount="145.00"
         ctaLabel="تأكيد الحجز"
@@ -169,10 +186,25 @@ describe('BottomSheet & BookingStickyCta & DriverBottomNav', () => {
 
     expect(screen.getByText(/145\.00/)).toBeInTheDocument();
     expect(screen.getByText('حجز مؤقت لمدة 10 دقائق')).toBeInTheDocument();
+    expect(screen.getByTestId('booking-sticky-cta').style.paddingBlockEnd).toContain(
+      'env(safe-area-inset-bottom',
+    );
     const cta = screen.getByRole('button', { name: 'تأكيد الحجز' });
     expect(cta.className).toContain('min-h-[48px]');
     fireEvent.click(cta);
     expect(onConfirm).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <BookingStickyCta
+        position="static"
+        amount="145.00"
+        ctaLabel="تأكيد الحجز"
+        onConfirm={onConfirm}
+      />,
+    );
+    expect(screen.getByTestId('booking-sticky-cta').style.paddingBlockEnd).not.toContain(
+      'env(safe-area-inset-bottom',
+    );
   });
 
   it('renders DriverBottomNav with all 4 Arabic tabs, >=44px targets, and aria-current="page"', () => {
@@ -195,7 +227,7 @@ describe('BottomSheet & BookingStickyCta & DriverBottomNav', () => {
 });
 
 describe('AdminDrawerShell & ResponsiveDataView & SkeletonStates', () => {
-  it('renders all 19 Admin nav items across 4 groups, keeps desktop aside outside dialog, and syncs mobile dialog drawer', () => {
+  it('renders all 19 Admin nav items across 4 groups, keeps desktop aside outside dialog without width transition, and handles Escape, drag-out guard, and >=1024px resize', () => {
     const showModalSpy = vi.fn(function mockShowModal(this: HTMLDialogElement) {
       this.setAttribute('open', '');
     });
@@ -205,45 +237,89 @@ describe('AdminDrawerShell & ResponsiveDataView & SkeletonStates', () => {
     HTMLDialogElement.prototype.showModal = showModalSpy;
     HTMLDialogElement.prototype.close = closeSpy;
 
-    render(
-      <AdminDrawerShell activeHref="/admin/trips" pageTitle="الرحلات">
-        <div>محتوى الصفحة</div>
-      </AdminDrawerShell>,
-    );
+    const mediaChangeHandlers: Array<(event: MediaQueryListEvent) => void> = [];
+    const matchMediaMock = vi.fn((query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn((_type: string, cb: (event: MediaQueryListEvent) => void) => {
+        mediaChangeHandlers.push(cb);
+      }),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+    vi.stubGlobal('matchMedia', matchMediaMock);
 
-    const aside = document.querySelector('aside');
-    expect(aside).not.toBeNull();
-    expect(aside?.closest('dialog')).toBeNull();
-    expect(aside?.closest('[role="dialog"]')).toBeNull();
+    try {
+      render(
+        <AdminDrawerShell activeHref="/admin/trips" pageTitle="الرحلات">
+          <div>محتوى الصفحة</div>
+        </AdminDrawerShell>,
+      );
 
-    // 19 admin routes exist inside the desktop rail
-    const desktopLinks = aside?.querySelectorAll('a') ?? [];
-    expect(desktopLinks).toHaveLength(19);
+      const aside = document.querySelector('aside');
+      expect(aside).not.toBeNull();
+      expect(aside?.className).not.toContain('transition-[width]');
+      expect(aside?.closest('dialog')).toBeNull();
+      expect(aside?.closest('[role="dialog"]')).toBeNull();
 
-    // Desktop collapse toggle updates aria-expanded
-    const collapseBtn = screen.getByRole('button', { name: /طي القائمة|توسيع القائمة/ });
-    expect(collapseBtn).toHaveAttribute('aria-expanded', 'true');
-    fireEvent.click(collapseBtn);
-    expect(collapseBtn).toHaveAttribute('aria-expanded', 'false');
+      // 19 admin routes exist inside the desktop rail
+      const desktopLinks = aside?.querySelectorAll('a') ?? [];
+      expect(desktopLinks).toHaveLength(19);
 
-    // Mobile trigger opens dialog via showModal and syncs aria-expanded + aria-controls
-    const mobileMenuBtn = screen.getByRole('button', { name: 'فتح قائمة الإدارة' });
-    const controlsId = mobileMenuBtn.getAttribute('aria-controls');
-    expect(controlsId).toBeTruthy();
-    expect(mobileMenuBtn).toHaveAttribute('aria-expanded', 'false');
+      // Desktop collapse toggle updates aria-expanded
+      const collapseBtn = screen.getByRole('button', { name: /طي القائمة|توسيع القائمة/ });
+      expect(collapseBtn).toHaveAttribute('aria-expanded', 'true');
+      fireEvent.click(collapseBtn);
+      expect(collapseBtn).toHaveAttribute('aria-expanded', 'false');
 
-    fireEvent.click(mobileMenuBtn);
-    expect(showModalSpy).toHaveBeenCalledTimes(1);
-    expect(mobileMenuBtn).toHaveAttribute('aria-expanded', 'true');
+      // Mobile trigger opens dialog via showModal and syncs aria-expanded + aria-controls
+      const mobileMenuBtn = screen.getByRole('button', { name: 'فتح قائمة الإدارة' });
+      const controlsId = mobileMenuBtn.getAttribute('aria-controls');
+      expect(controlsId).toBeTruthy();
+      expect(mobileMenuBtn).toHaveAttribute('aria-expanded', 'false');
 
-    const dialog = document.getElementById(controlsId!);
-    expect(dialog?.tagName.toLowerCase()).toBe('dialog');
-    expect(dialog).toHaveAttribute('open');
+      fireEvent.click(mobileMenuBtn);
+      expect(showModalSpy).toHaveBeenCalledTimes(1);
+      expect(mobileMenuBtn).toHaveAttribute('aria-expanded', 'true');
 
-    // Close via explicit close button
-    fireEvent.click(screen.getByRole('button', { name: 'إغلاق قائمة الإدارة' }));
-    expect(closeSpy).toHaveBeenCalled();
-    expect(mobileMenuBtn).toHaveAttribute('aria-expanded', 'false');
+      const dialog = document.getElementById(controlsId!) as HTMLDialogElement;
+      expect(dialog?.tagName.toLowerCase()).toBe('dialog');
+      expect(dialog).toHaveAttribute('open');
+
+      // Dragging from inside sheet to outside backdrop MUST NOT close the drawer on trailing click
+      const sheetNav = screen.getByRole('navigation', { name: 'تنقل الإدارة على الجوال' });
+      fireEvent.pointerDown(sheetNav);
+      fireEvent.pointerUp(dialog);
+      fireEvent.click(dialog);
+      expect(dialog).toHaveAttribute('open');
+      expect(mobileMenuBtn).toHaveAttribute('aria-expanded', 'true');
+
+      // Pure outside backdrop click closes the drawer
+      fireEvent.pointerDown(dialog);
+      fireEvent.pointerUp(dialog);
+      expect(closeSpy).toHaveBeenCalledTimes(1);
+      expect(mobileMenuBtn).toHaveAttribute('aria-expanded', 'false');
+
+      // Re-open and verify Escape (cancel event) closes it
+      fireEvent.click(mobileMenuBtn);
+      expect(dialog).toHaveAttribute('open');
+      fireEvent(dialog, new Event('cancel', { cancelable: true }));
+      expect(mobileMenuBtn).toHaveAttribute('aria-expanded', 'false');
+
+      // Re-open and verify resize across >=1024px closes mobile dialog
+      fireEvent.click(mobileMenuBtn);
+      expect(dialog).toHaveAttribute('open');
+      expect(mediaChangeHandlers.length).toBeGreaterThan(0);
+      act(() => {
+        mediaChangeHandlers.at(-1)?.({ matches: true } as MediaQueryListEvent);
+      });
+      expect(mobileMenuBtn).toHaveAttribute('aria-expanded', 'false');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('renders ResponsiveDataView as accessible semantic table with --col-label mobile card metadata', () => {

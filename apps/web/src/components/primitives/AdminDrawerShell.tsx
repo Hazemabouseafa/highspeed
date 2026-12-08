@@ -12,8 +12,8 @@ import {
   Map,
   MapPin,
   Menu,
-  PanelRightClose,
-  PanelRightOpen,
+  PanelLeftClose,
+  PanelLeftOpen,
   Radio,
   Route,
   Settings,
@@ -192,10 +192,27 @@ export function AdminDrawerShell({
   const sheetRef = useRef<HTMLElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const pressedOutsideRef = useRef(false);
+  const suppressOutsideClickRef = useRef(false);
   const hasSeenSheetVisibleRef = useRef(false);
 
   const closeMobileDrawer = useCallback(() => {
     setMobileOpen(false);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return;
+    const mql = window.matchMedia('(min-width: 1024px)');
+    const syncDesktopBoundary = (matches: boolean) => {
+      if (matches) {
+        setMobileOpen(false);
+      }
+    };
+    syncDesktopBoundary(mql.matches);
+    const handleChange = (event: MediaQueryListEvent) => {
+      syncDesktopBoundary(event.matches);
+    };
+    mql.addEventListener('change', handleChange);
+    return () => mql.removeEventListener('change', handleChange);
   }, []);
 
   useEffect(() => {
@@ -255,7 +272,9 @@ export function AdminDrawerShell({
   };
 
   const handleDialogPointerDown = (e: PointerEvent<HTMLDialogElement>) => {
-    pressedOutsideRef.current = isTargetOutsideSheet(e.target);
+    const outside = isTargetOutsideSheet(e.target);
+    pressedOutsideRef.current = outside;
+    suppressOutsideClickRef.current = !outside;
   };
 
   const handleDialogPointerUp = (e: PointerEvent<HTMLDialogElement>) => {
@@ -263,9 +282,21 @@ export function AdminDrawerShell({
       closeMobileDrawer();
     }
     pressedOutsideRef.current = false;
+    window.setTimeout(() => {
+      suppressOutsideClickRef.current = false;
+    }, 0);
+  };
+
+  const handleDialogPointerCancel = () => {
+    pressedOutsideRef.current = false;
+    suppressOutsideClickRef.current = false;
   };
 
   const handleDialogClick = (e: MouseEvent<HTMLDialogElement>) => {
+    if (suppressOutsideClickRef.current) {
+      suppressOutsideClickRef.current = false;
+      return;
+    }
     if (isTargetOutsideSheet(e.target)) {
       closeMobileDrawer();
     }
@@ -277,7 +308,7 @@ export function AdminDrawerShell({
       <aside
         aria-label="قائمة لوحة الإدارة"
         className={cn(
-          'hidden shrink-0 flex-col border-e border-sidebar bg-sidebar text-sidebar-text transition-[width] duration-menu ease-standard lg:flex',
+          'hidden shrink-0 flex-col border-e border-sidebar bg-sidebar text-sidebar-text lg:flex',
           desktopCollapsed ? 'w-[72px]' : 'w-64',
         )}
       >
@@ -295,7 +326,7 @@ export function AdminDrawerShell({
             className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-control text-sidebar-muted hover:bg-sidebar-active hover:text-sidebar-text"
           >
             <DirectionalIcon
-              icon={desktopCollapsed ? PanelRightOpen : PanelRightClose}
+              icon={desktopCollapsed ? PanelLeftOpen : PanelLeftClose}
               directional
               size={18}
             />
@@ -322,6 +353,7 @@ export function AdminDrawerShell({
         }}
         onPointerDown={handleDialogPointerDown}
         onPointerUp={handleDialogPointerUp}
+        onPointerCancel={handleDialogPointerCancel}
         onClick={handleDialogClick}
         className="admin-drawer-dialog lg:hidden"
       >

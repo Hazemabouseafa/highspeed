@@ -12,7 +12,10 @@ const globalsPath = path.join(srcRoot, 'app', 'globals.css');
 
 function extractSelectorBlock(css: string, selector: string): string {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const pattern = new RegExp(`(?:^|\\n)\\s*${escaped}\\s*\\{([\\s\\S]*?)\\n\\}`, 'm');
+  const pattern = new RegExp(
+    `(?:^|\\n)(?:[^{\n]+,\\s*)*${escaped}(?:\\s*,\\s*[^{\n]+)*\\s*\\{([\\s\\S]*?)\\n\\}`,
+    'm',
+  );
   const match = pattern.exec(css);
   if (!match || !match[1]) {
     throw new Error(`Missing top-level CSS block for selector: ${selector}`);
@@ -82,6 +85,14 @@ describe('Design tokens & RTL CSS guardrails', () => {
     expect(driverDarkVars['--border-hairline']).toBe(
       DESIGN_TOKEN_VALUES.dark['--border-hairline'],
     );
+
+    const descendantDriverDarkVars = parseCssCustomProperties(
+      extractSelectorBlock(css, '[data-theme="dark"] [data-surface="driver"]'),
+    );
+    expect(descendantDriverDarkVars['--bg-canvas']).toBe(DESIGN_TOKEN_VALUES.dark['--bg-canvas']);
+    expect(descendantDriverDarkVars['--border-hairline']).toBe(
+      DESIGN_TOKEN_VALUES.dark['--border-hairline'],
+    );
   });
 
   it('enforces mandatory RTL, dialog scroll containment, reduced-motion, and safe-area rules in globals.css', () => {
@@ -121,7 +132,7 @@ describe('Design tokens & RTL CSS guardrails', () => {
     const physicalClassPattern =
       /(?<![a-zA-Z0-9_-])(?:ml|mr|pl|pr|left|right|rounded-l|rounded-r)-(?:\[[^\]]+\]|\d+(?:\.\d+)?|px|auto|full|1\/2)\b|(?<![a-zA-Z0-9_-])text-(?:left|right)\b/;
     const forbiddenUtilityPattern =
-      /(?<![a-zA-Z0-9_-])(?:transition-all|animate-pulse|tracking-tight|tracking-wide|tracking-wider|tracking-widest|uppercase)\b/;
+      /(?<![a-zA-Z0-9_-])(?:transition-all|transition-\[(?:width|height|top|left|right|bottom|margin|padding)[^\]]*\]|(?<!motion-safe:)transition-transform|animate-pulse|tracking-tight|tracking-wide|tracking-wider|tracking-widest|uppercase)\b/;
     const emojiPattern = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
 
     for (const file of files) {

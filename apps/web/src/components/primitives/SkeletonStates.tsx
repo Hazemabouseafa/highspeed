@@ -1,6 +1,7 @@
 import { AlertTriangle, CheckCircle2, SearchX, type LucideIcon } from 'lucide-react';
+import type { CSSProperties } from 'react';
 import { cn } from '@/lib/cn';
-import { Button } from './Button';
+import { Button, type ButtonVariant } from './Button';
 import { DirectionalIcon } from './DirectionalIcon';
 
 export interface SkeletonBlockProps {
@@ -75,6 +76,61 @@ export interface StateCardProps {
   className?: string;
 }
 
+interface SharedStateCardProps {
+  title: string;
+  description: string;
+  icon: LucideIcon;
+  iconStyle?: CSSProperties;
+  iconClassName?: string;
+  actionLabel?: string;
+  actionVariant: ButtonVariant;
+  onAction?: () => void;
+  role?: 'alert' | 'status';
+  className?: string;
+}
+
+function StateCard({
+  title,
+  description,
+  icon,
+  iconStyle,
+  iconClassName,
+  actionLabel,
+  actionVariant,
+  onAction,
+  role,
+  className,
+}: SharedStateCardProps) {
+  return (
+    <div
+      role={role}
+      className={cn(
+        'flex flex-col items-start gap-3 rounded-card border border-hairline bg-card p-5 shadow-card',
+        className,
+      )}
+    >
+      <div
+        className={cn(
+          'inline-flex h-10 w-10 items-center justify-center rounded-control',
+          iconClassName,
+        )}
+        style={iconStyle}
+      >
+        <DirectionalIcon icon={icon} size={20} />
+      </div>
+      <div>
+        <h3 className="text-base font-semibold text-primary">{title}</h3>
+        <p className="mt-1 text-sm text-secondary">{description}</p>
+      </div>
+      {actionLabel && onAction ? (
+        <Button variant={actionVariant} size="md" onClick={onAction}>
+          {actionLabel}
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
 export interface EmptyStateProps extends StateCardProps {
   actionLabel?: string;
   onAction?: () => void;
@@ -92,25 +148,16 @@ export function EmptyState({
   className,
 }: EmptyStateProps) {
   return (
-    <div
-      className={cn(
-        'flex flex-col items-start gap-3 rounded-card border border-hairline bg-card p-5 shadow-card',
-        className,
-      )}
-    >
-      <div className="inline-flex h-10 w-10 items-center justify-center rounded-control bg-raised text-secondary">
-        <DirectionalIcon icon={icon} size={20} />
-      </div>
-      <div>
-        <h3 className="text-base font-semibold text-primary">{title}</h3>
-        <p className="mt-1 text-sm text-secondary">{description}</p>
-      </div>
-      {actionLabel && onAction ? (
-        <Button variant="secondary" size="md" onClick={onAction}>
-          {actionLabel}
-        </Button>
-      ) : null}
-    </div>
+    <StateCard
+      title={title}
+      description={description}
+      icon={icon}
+      iconClassName="bg-raised text-secondary"
+      actionLabel={actionLabel}
+      actionVariant="secondary"
+      onAction={onAction}
+      className={className}
+    />
   );
 }
 
@@ -131,32 +178,20 @@ export function ErrorState({
   className,
 }: ErrorStateProps) {
   return (
-    <div
+    <StateCard
       role="alert"
-      className={cn(
-        'flex flex-col items-start gap-3 rounded-card border border-hairline bg-card p-5 shadow-card',
-        className,
-      )}
-    >
-      <div
-        className="inline-flex h-10 w-10 items-center justify-center rounded-control"
-        style={{
-          backgroundColor: 'var(--status-danger-bg)',
-          color: 'var(--status-danger)',
-        }}
-      >
-        <DirectionalIcon icon={icon} size={20} />
-      </div>
-      <div>
-        <h3 className="text-base font-semibold text-primary">{title}</h3>
-        <p className="mt-1 text-sm text-secondary">{description}</p>
-      </div>
-      {onRetry ? (
-        <Button variant="outline" size="md" onClick={onRetry}>
-          {retryLabel}
-        </Button>
-      ) : null}
-    </div>
+      title={title}
+      description={description}
+      icon={icon}
+      iconStyle={{
+        backgroundColor: 'var(--status-danger-bg)',
+        color: 'var(--status-danger)',
+      }}
+      actionLabel={onRetry ? retryLabel : undefined}
+      actionVariant="outline"
+      onAction={onRetry}
+      className={className}
+    />
   );
 }
 
@@ -177,31 +212,19 @@ export function SuccessState({
   className,
 }: SuccessStateProps) {
   return (
-    <div
+    <StateCard
       role="status"
-      className={cn(
-        'flex flex-col items-start gap-3 rounded-card border border-hairline bg-card p-5 shadow-card',
-        className,
-      )}
-    >
-      <div
-        className="inline-flex h-10 w-10 items-center justify-center rounded-control"
-        style={{
-          backgroundColor: 'var(--status-positive-bg)',
-          color: 'var(--status-positive)',
-        }}
-      >
-        <DirectionalIcon icon={icon} size={20} />
-      </div>
-      <div>
-        <h3 className="text-base font-semibold text-primary">{title}</h3>
-        <p className="mt-1 text-sm text-secondary">{description}</p>
-      </div>
-      {actionLabel && onAction ? (
-        <Button variant="primary" size="md" onClick={onAction}>
-          {actionLabel}
-        </Button>
-      ) : null}
-    </div>
+      title={title}
+      description={description}
+      icon={icon}
+      iconStyle={{
+        backgroundColor: 'var(--status-positive-bg)',
+        color: 'var(--status-positive)',
+      }}
+      actionLabel={actionLabel}
+      actionVariant="primary"
+      onAction={onAction}
+      className={className}
+    />
   );
 }

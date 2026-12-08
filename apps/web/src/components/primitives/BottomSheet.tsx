@@ -34,9 +34,9 @@ const SNAP_LABELS: Record<BottomSheetSnap, string> = {
 };
 
 const SNAP_HEIGHT_CLASSES: Record<BottomSheetSnap, string> = {
-  collapsed: 'h-[28svh] min-h-[168px]',
-  half: 'h-[55svh] min-h-[300px]',
-  expanded: 'h-[90svh] min-h-[420px]',
+  collapsed: 'h-[28svh]',
+  half: 'h-[55svh]',
+  expanded: 'h-[90svh]',
 };
 
 /**
@@ -157,7 +157,7 @@ export function BottomSheet({
       aria-label={title}
       className={cn(
         'flex flex-col overflow-hidden rounded-t-sheet border border-hairline bg-card shadow-floating',
-        'max-h-[90svh] transition-[height] duration-sheet ease-standard',
+        'max-h-[90svh]',
         SNAP_HEIGHT_CLASSES[currentSnap],
         className,
       )}
@@ -187,7 +187,7 @@ export function BottomSheet({
               icon={ChevronUp}
               size={16}
               className={cn(
-                'transition-transform duration-fast ease-standard',
+                'motion-safe:transition-transform motion-safe:duration-fast motion-safe:ease-standard',
                 currentSnap === 'expanded' && 'rotate-180',
               )}
             />
@@ -203,7 +203,7 @@ export function BottomSheet({
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">{children}</div>
 
-      {footer ? <div className="shrink-0 border-t border-hairline px-4 pt-3">{footer}</div> : null}
+      {footer ? <div className="shrink-0">{footer}</div> : null}
     </section>
   );
 }

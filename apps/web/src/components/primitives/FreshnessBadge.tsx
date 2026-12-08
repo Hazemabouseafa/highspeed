@@ -2,7 +2,7 @@ import {
   formatArabicRelativeAge,
   formatCairoDateTime,
   LOCATION_FRESHNESS_META,
-  type LocationFreshness,
+  LocationFreshness,
 } from '@smart-fleet/shared';
 import { cn } from '@/lib/cn';
 import { Bdi } from './Bdi';
@@ -38,8 +38,9 @@ export function FreshnessBadge({
   className,
 }: FreshnessBadgeProps) {
   const meta = LOCATION_FRESHNESS_META[freshness];
-  const relativeAge = formatArabicRelativeAge(recordedAt, now);
-  const cairoTime = showCairoTime ? tryFormatCairoTime(recordedAt) : null;
+  const hasTimestamp = recordedAt !== undefined && recordedAt !== null;
+  const relativeAge = hasTimestamp ? formatArabicRelativeAge(recordedAt, now) : null;
+  const cairoTime = hasTimestamp && showCairoTime ? tryFormatCairoTime(recordedAt) : null;
 
   return (
     <span
@@ -59,16 +60,18 @@ export function FreshnessBadge({
         style={{ backgroundColor: `var(${meta.fgToken})` }}
       />
       <span>{meta.labelAr}</span>
-      {recordedAt !== undefined && recordedAt !== null ? (
-        <Bdi mono className="text-[12px] opacity-90">
-          {relativeAge}
-          {cairoTime ? ` · ${cairoTime}` : ''}
+      {relativeAge ? (
+        <span className="text-[13px] opacity-90">
+          <Bdi>{relativeAge}</Bdi>
+        </span>
+      ) : freshness !== LocationFreshness.UNKNOWN ? (
+        <span className="text-[13px] opacity-90">لم تُسجَّل قراءة</span>
+      ) : null}
+      {cairoTime ? (
+        <Bdi mono ltr className="text-[12px] opacity-90">
+          {cairoTime}
         </Bdi>
-      ) : (
-        <Bdi mono className="text-[12px] opacity-90">
-          {relativeAge}
-        </Bdi>
-      )}
+      ) : null}
     </span>
   );
 }

@@ -153,7 +153,8 @@
 }
 
 /* Higher-specificity override so Driver dark mode never loses to light [data-surface="driver"] */
-[data-surface="driver"][data-theme="dark"] {
+[data-surface="driver"][data-theme="dark"],
+[data-theme="dark"] [data-surface="driver"] {
   color-scheme: dark;
   --bg-canvas: #141415;
   --border-hairline: rgba(237, 237, 237, 0.08);

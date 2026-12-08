@@ -35,6 +35,16 @@ function resolveChromiumPath() {
       return candidate;
     }
   }
+
+  try {
+    const fallbackPath = chromium.executablePath();
+    if (fallbackPath && fs.existsSync(fallbackPath)) {
+      return fallbackPath;
+    }
+  } catch {
+    // Ignore when Playwright-managed browser binary is absent
+  }
+
   throw new Error(`No cached Chromium binary found. Checked: ${candidates.join(', ')}`);
 }
 

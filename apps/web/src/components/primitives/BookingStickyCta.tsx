@@ -13,6 +13,7 @@ export interface BookingStickyCtaProps {
   loading?: boolean;
   tone?: 'primary' | 'signal';
   position?: 'sticky' | 'fixed' | 'static';
+  safeArea?: boolean;
   className?: string;
 }
 
@@ -29,6 +30,7 @@ export function BookingStickyCta({
   loading = false,
   tone = 'primary',
   position = 'sticky',
+  safeArea = position !== 'static',
   className,
 }: BookingStickyCtaProps) {
   const formattedFare = formatEgpCurrency(amount, 'ar-EG');
@@ -46,9 +48,14 @@ export function BookingStickyCta({
       className={cn(
         positionClass,
         'border-t border-hairline bg-card px-4 pt-3 shadow-floating',
+        !safeArea && 'pb-3',
         className,
       )}
-      style={{ paddingBlockEnd: 'max(12px, env(safe-area-inset-bottom, 0px))' }}
+      style={
+        safeArea
+          ? { paddingBlockEnd: 'max(12px, env(safe-area-inset-bottom, 0px))' }
+          : undefined
+      }
     >
       <div className="mx-auto flex max-w-2xl flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
