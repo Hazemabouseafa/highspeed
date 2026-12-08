@@ -78,13 +78,16 @@ Legend: `Yes` = granted by default in `DEFAULT_ROLE_PERMISSIONS`; `No` = denied 
 
 ## 4. Endpoint Authorization Matrix (`/api/v1/*`)
 
-### 4.1 Implemented in Phase 2 (Tasks 2.3–2.5)
+### 4.1 Implemented in Phase 2 (Tasks 2.3–2.6)
 
 | Method & Path | Auth / Public | `@Roles` | `@RequirePermissions` | Ownership / Extra Security Controls |
 |---|---|---|---|---|
 | `GET /api/v1/health` | `@Public()` | — | — | `@SkipThrottle()`, process liveness |
 | `GET /api/v1/ready` | `@Public()` | — | — | `@SkipThrottle()`, Postgres/PostGIS/Redis/GPS config readiness |
 | `GET /api/v1/settings/public` | `@Public()` | — | — | Whitelisted non-secret company identity & policy defaults only |
+| `GET /api/v1/routes` | `@Public()` | — | — | Active, non-archived fixed routes with ordered stops; excludes internal default driver/vehicle IDs |
+| `GET /api/v1/routes/:id` | `@Public()` | — | — | Active, non-archived fixed route detail with ordered stops; UUID param validated |
+| `GET /api/v1/trips` | `@Public()` | — | — | Bookable `FIXED_ROUTE` trips (`SCHEDULED`/`ACCEPTING_REQUESTS`/`DRIVER_ASSIGNED`/`READY`, future departure, active route, `availableSeats >= seats`); excludes driver/vehicle IDs and PII |
 | `POST /api/v1/auth/register` | `@Public()` | — | — | Always forces `primaryRole = CUSTOMER` and `status = ACTIVE` |
 | `POST /api/v1/auth/login` | `@Public()` | — | — | Egypt phone or email, blocks `SUSPENDED`/`ARCHIVED`, sets `sf_refresh_token` (`HttpOnly`) + `sf_csrf_token` |
 | `POST /api/v1/auth/refresh` | `@Public()` | — | — | Cookie flow: requires `Origin` allowlist + timing-safe `x-csrf-token` == `sf_csrf_token`; detects refresh reuse and revokes entire `tokenFamilyId` |
@@ -104,6 +107,9 @@ Legend: `Yes` = granted by default in `DEFAULT_ROLE_PERMISSIONS`; `No` = denied 
 | `PATCH /api/v1/admin/drivers/:id` | JWT Required | `ADMIN` | `drivers:manage` | Soft archival (`ARCHIVED`) closes active `VehicleAssignment` and revokes `UserSession`s when user is archived/suspended |
 | `GET /api/v1/driver/me` | JWT Required | `DRIVER` | `driver:self:read` | Self-scoped via `@CurrentUser()` (`OwnershipService.assertDriverOwns`) |
 | `GET /api/v1/driver/me/vehicle` | JWT Required | `DRIVER` | `driver:self:vehicle:read` | Self-scoped via `@CurrentUser()`; ignores client ID params, returns `vehicle: null` when unassigned |
+| `GET /api/v1/driver/trips` | JWT Required | `DRIVER` | `trips:read` | Self-scoped to `@CurrentUser().driverId` (`OwnershipService.assertDriverOwns(..., { allowAdmin: false })`); paginated & filterable |
+| `GET /api/v1/driver/trips/:id` | JWT Required | `DRIVER` | `trips:read` | Enforced via `OwnershipService.assertDriverOwns(user, trip.driverId, { allowAdmin: false })`; denies unowned trips (`403`) |
+| `POST /api/v1/driver/trips/:id/status` | JWT Required | `DRIVER` | `trips:execute` | Enforced via `assertDriverOwns(..., { allowAdmin: false })` + row lock; restricted strictly to `DRIVER_ASSIGNED -> READY`, `READY -> IN_PROGRESS`, `IN_PROGRESS -> COMPLETED`; strict schema blocks extra fields (`400`) |
 | `GET /api/v1/admin/vehicles` | JWT Required | `ADMIN` | `vehicles:read` | Paginated fleet search/filter; excludes GPS vendor credentials |
 | `POST /api/v1/admin/vehicles` | JWT Required | `ADMIN` | `vehicles:manage` | Strict separation from `User` (zero user accounts); validates `1 <= seatCapacity <= 100` |
 | `GET /api/v1/admin/vehicles/:id` | JWT Required | `ADMIN` | `vehicles:read` | UUID param validation; includes current assignment summary |
@@ -111,13 +117,24 @@ Legend: `Yes` = granted by default in `DEFAULT_ROLE_PERMISSIONS`; `No` = denied 
 | `POST /api/v1/admin/vehicles/:id/assign-driver` | JWT Required | `ADMIN` | `vehicles:manage` | Transactional driver swap; rejects `ARCHIVED` vehicle or `SUSPENDED`/`ARCHIVED`/inactive driver; idempotent on identical active pair; logs `VEHICLE_DRIVER_ASSIGNED` |
 | `POST /api/v1/admin/vehicles/:id/unassign-driver` | JWT Required | `ADMIN` | `vehicles:manage` | Closes active `VehicleAssignment` (`isCurrent = false`, `unassignedAt`) and logs `VEHICLE_DRIVER_UNASSIGNED` |
 | `GET /api/v1/admin/vehicles/:id/assignments` | JWT Required | `ADMIN` | `vehicles:read` | Paginated immutable `VehicleAssignment` history (current + historical swaps) |
+| `GET /api/v1/admin/routes` | JWT Required | `ADMIN` | `routes:read` | Paginated fixed route list with ordered stops; deterministic ordering |
+| `POST /api/v1/admin/routes` | JWT Required | `ADMIN` | `routes:manage` | Parameterized PostGIS point/line insertion (`Decimal(12,2)` prices, unique `code`, optional ordered stops, default vehicle/driver validation) |
+| `GET /api/v1/admin/routes/:id` | JWT Required | `ADMIN` | `routes:read` | UUID param validation; includes ordered `RouteStop`s |
+| `PATCH /api/v1/admin/routes/:id` | JWT Required | `ADMIN` | `routes:manage` | Row-locked partial update + PostGIS point update; template edits never mutate existing materialized `Trip`s |
+| `PUT /api/v1/admin/routes/:id/stops` | JWT Required | `ADMIN` | `routes:manage` | Atomic stop replacement + `routeGeometry` recomputation; blocks (`409`) if any `Booking` references existing stops (`pickupStopId`/`dropoffStopId`) |
+| `POST /api/v1/admin/routes/:id/archive` | JWT Required | `ADMIN` | `routes:manage` | Soft-archives route (`archivedAt`, `isActive = false`) without deleting historical trips/bookings |
+| `POST /api/v1/admin/routes/:id/generate-trips` | JWT Required | `ADMIN` | `trips:manage` | Idempotent Cairo-local (`Africa/Cairo` DST-safe) trip materializer; skips past/existing departures; rejects inactive/archived routes (`409`) |
+| `GET /api/v1/admin/trips` | JWT Required | `ADMIN` | `trips:read` | Paginated trips filterable by `status`, `tripKind`, `routeId`, `driverId`, `vehicleId`, `from`/`to` |
+| `GET /api/v1/admin/trips/:id` | JWT Required | `ADMIN` | `trips:read` | UUID param validation; includes route, vehicle, and sanitized driver summary |
+| `PATCH /api/v1/admin/trips/:id` | JWT Required | `ADMIN` | `trips:manage` | Row-locked assignment & pricing/capacity adjustment (only in `SCHEDULED`/`ACCEPTING_REQUESTS`, capacity >= `bookedSeatsCount`) |
+| `POST /api/v1/admin/trips/:id/status` | JWT Required | `ADMIN` | `trips:manage` | Row-locked state-machine transition via `assertTripTransition`; `CANCELLED` requires `reason`; `DRIVER_ASSIGNED`/`READY`/`IN_PROGRESS` require driver+vehicle |
 
 ### 4.2 Planned Phase 3–4 Domain Endpoints (Locked Authorization Contract)
 
 | Domain Module | Planned Endpoints | Required Roles | Required Permissions | Ownership Enforcement |
 |---|---|---|---|---|
 | **GPS Telemetry** | `/api/v1/admin/gps/*`, `/api/v1/webhooks/gps/:provider` | `ADMIN` (admin), HMAC/token-verified provider (webhook) | `gps:read`, `gps:manage` | Provider webhooks verify shared secret/signature before ingestion |
-| **Fixed Routes & Trips** | `/api/v1/routes` (browse), `/api/v1/admin/routes/*`, `/api/v1/trips`, `/api/v1/driver/trips/:id/status` | Public/`CUSTOMER`/`DRIVER`/`ADMIN` (browse), `ADMIN` (manage), `DRIVER` (execute) | `routes:read`/`manage`, `trips:read`/`manage`/`execute` | `DRIVER` trip execution transitions verified via `assertDriverOwns(user, trip.driverId)` |
+| **Fixed Routes & Trips (Worker & Extensions)** | Phase 3 rolling trip-generator worker job (`TripGeneratorService`) | Background Worker (internal) | — | Reuses `TripGeneratorService.generateTripsForRoute` idempotently (`@@unique([routeId, scheduledDepartureAt])`) |
 | **Flexible Trip Requests** | `/api/v1/trip-requests` (create/own), `/api/v1/driver/trip-requests/*` (open/accept), `/api/v1/admin/trip-requests/*` | `CUSTOMER`, `DRIVER`, `ADMIN` | `trip_requests:create`, `read_own`, `read_open`, `accept`, `manage` | Customer sees only own (`assertCustomerOwns`); driver accept is atomic `WHERE status = 'OPEN'` |
 | **Bookings** | `/api/v1/bookings/*`, `/api/v1/driver/trips/:id/passengers`, `/api/v1/admin/bookings/*` | `CUSTOMER`, `DRIVER`, `ADMIN` | `bookings:create`, `read_own`, `read_assigned`, `manage` | Customer read/cancel verified via `assertCustomerOwns`; driver manifest verified via `assertDriverOwns(user, trip.driverId)` |
 | **Payments & Webhooks** | `/api/v1/bookings/:id/payments`, `/api/v1/payments/:id/collect-cash`, `/api/v1/admin/payments/*`, `/api/v1/webhooks/payments/:provider` | `CUSTOMER` (initiate/own), `DRIVER` (cash), `ADMIN` (manage/refund), Provider HMAC (webhook) | `payments:initiate`, `read_own`, `collect_cash`, `manage` | Cash collection requires `ADMIN` or assigned `DRIVER` (`assertDriverOwns`); webhook uses raw-body `HMAC-SHA256` + anti-replay |
@@ -152,6 +169,14 @@ Every authorization failure in `RolesGuard`, `PermissionsGuard`, or `OwnershipSe
 - `VEHICLE_ARCHIVED`
 - `VEHICLE_DRIVER_ASSIGNED`
 - `VEHICLE_DRIVER_UNASSIGNED`
+- `ROUTE_CREATED`
+- `ROUTE_UPDATED`
+- `ROUTE_STOPS_REPLACED`
+- `ROUTE_ARCHIVED`
+- `TRIPS_GENERATED`
+- `TRIP_UPDATED`
+- `TRIP_STATUS_UPDATED`
+- `TRIP_CANCELLED`
 
 ---
 

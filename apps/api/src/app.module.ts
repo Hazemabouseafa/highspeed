@@ -14,7 +14,9 @@ import { PermissionsGuard } from './modules/rbac/guards/permissions.guard';
 import { RolesGuard } from './modules/rbac/guards/roles.guard';
 import { RbacModule } from './modules/rbac/rbac.module';
 import { RedisModule } from './modules/redis/redis.module';
+import { RoutesModule } from './modules/routes/routes.module';
 import { SettingsModule } from './modules/settings/settings.module';
+import { TripsModule } from './modules/trips/trips.module';
 import { UsersModule } from './modules/users/users.module';
 import { VehiclesModule } from './modules/vehicles/vehicles.module';
 
@@ -46,6 +48,8 @@ import { VehiclesModule } from './modules/vehicles/vehicles.module';
     UsersModule,
     DriversModule,
     VehiclesModule,
+    RoutesModule,
+    TripsModule,
     HealthModule,
   ],
   providers: [
