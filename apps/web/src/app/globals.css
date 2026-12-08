@@ -1,0 +1,323 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    scroll-padding-bottom: calc(4.5rem + env(safe-area-inset-bottom, 0px));
+    accent-color: var(--accent-primary);
+    scrollbar-color: var(--text-muted) transparent;
+    scrollbar-width: thin;
+    letter-spacing: 0;
+  }
+
+  html[data-fonts="next"] {
+    --font-sans-ar: var(--font-next-sans-ar), 'IBM Plex Sans Arabic', system-ui, sans-serif;
+    --font-sans-latin: var(--font-next-sans-latin), 'IBM Plex Sans', system-ui, sans-serif;
+    --font-mono: var(--font-next-mono), 'IBM Plex Mono', ui-monospace, monospace;
+  }
+
+  body {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: var(--font-sans-ar), var(--font-sans-latin), system-ui, sans-serif;
+    font-style: normal;
+    letter-spacing: 0;
+    line-height: 1.65;
+    overflow-wrap: break-word;
+  }
+
+  [lang="ar"],
+  [dir="rtl"] {
+    letter-spacing: 0;
+    font-style: normal;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+    letter-spacing: 0;
+  }
+
+  p,
+  li {
+    text-wrap: pretty;
+  }
+
+  img,
+  video {
+    max-inline-size: 100%;
+    block-size: auto;
+  }
+
+  :where(a, code) {
+    overflow-wrap: anywhere;
+  }
+
+  bdi {
+    unicode-bidi: isolate;
+  }
+
+  input,
+  select,
+  textarea {
+    font-size: max(1rem, 1em);
+    caret-color: var(--accent-primary);
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    letter-spacing: 0;
+  }
+
+  ::selection {
+    background-color: var(--accent-primary-subtle);
+    color: var(--text-primary);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
+  }
+
+  dialog:modal {
+    overscroll-behavior: contain;
+  }
+
+  dialog::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
+    background-color: rgba(15, 23, 42, 0.48);
+  }
+}
+
+/* Scoped LTR input alignment inside RTL forms */
+[dir="rtl"] :is(input, textarea)[dir="ltr"] {
+  text-align: end;
+}
+
+/* Single-mirror policy for directional icons */
+[dir="rtl"] .icon-directional {
+  transform: scaleX(-1);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+.drag-handle {
+  cursor: grab;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.drag-handle[data-dragging="true"] {
+  cursor: grabbing;
+}
+
+.skeleton-shimmer {
+  background-color: var(--surface-raised);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .skeleton-shimmer {
+    background-image: linear-gradient(
+      90deg,
+      var(--surface-raised) 0%,
+      var(--surface-card) 50%,
+      var(--surface-raised) 100%
+    );
+    background-size: 200% 100%;
+    animation: sf-shimmer 1.6s var(--ease-standard) infinite;
+  }
+
+  .admin-drawer-scroller {
+    scroll-behavior: smooth;
+  }
+}
+
+@keyframes sf-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+/* ResponsiveDataView container-query adaptive layout */
+.rdv-region {
+  container: data-view / inline-size;
+  overflow: auto;
+  max-inline-size: 100%;
+}
+
+.rdv-table {
+  inline-size: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.rdv-table thead th {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  background-color: var(--surface-raised);
+}
+
+.rdv-table tbody th {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 1;
+  background-color: var(--surface-card);
+}
+
+@container data-view (inline-size < 600px) {
+  .rdv-table,
+  .rdv-table thead,
+  .rdv-table tbody,
+  .rdv-table tr,
+  .rdv-table th,
+  .rdv-table td {
+    display: block;
+  }
+
+  .rdv-table thead {
+    display: none;
+  }
+
+  .rdv-table tbody {
+    display: grid;
+    gap: var(--space-3);
+  }
+
+  .rdv-table tbody tr {
+    background-color: var(--surface-card);
+    border: 1px solid var(--border-hairline);
+    border-radius: var(--radius-card);
+    padding: var(--space-3);
+    box-shadow: var(--shadow-card);
+  }
+
+  .rdv-table tbody th {
+    position: static;
+    background-color: transparent;
+    padding-block-end: var(--space-2);
+    margin-block-end: var(--space-2);
+    border-block-end: 1px solid var(--border-hairline);
+    font-weight: 600;
+    text-align: start;
+  }
+
+  .rdv-table tbody td {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding-block: var(--space-1);
+    padding-inline: 0;
+    border: 0;
+    text-align: end;
+  }
+
+  .rdv-table tbody td[data-col-label]::before {
+    content: var(--col-label) ": ";
+    color: var(--text-muted);
+    font-size: 0.875rem;
+    font-weight: 500;
+    text-align: start;
+    flex-shrink: 0;
+  }
+
+  .rdv-table tbody td.rdv-actions {
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    min-block-size: 44px;
+    padding-block-start: var(--space-3);
+    margin-block-start: var(--space-2);
+    border-block-start: 1px solid var(--border-hairline);
+  }
+
+  .rdv-table tbody td.rdv-actions::before {
+    display: none;
+  }
+}
+
+/* Mobile Admin Top-Layer Navigation Drawer */
+.admin-drawer-dialog {
+  --drawer-width: min(20rem, 80dvw, 100dvw - 24px);
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  max-inline-size: none;
+  max-block-size: none;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  overflow: visible;
+}
+
+.admin-drawer-scroller {
+  display: grid;
+  grid-template-columns: var(--drawer-width) 100%;
+  inline-size: 100%;
+  block-size: 100svh;
+  overflow-x: scroll;
+  overscroll-behavior: none;
+  scrollbar-width: none;
+  scroll-snap-type: x mandatory;
+}
+
+.admin-drawer-sheet {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  block-size: 100svh;
+  overflow-y: auto;
+  scroll-snap-align: start;
+  scrollbar-width: none;
+  background-color: var(--bg-sidebar);
+  color: var(--sidebar-text-primary);
+  border-inline-end: 1px solid var(--sidebar-border);
+}
+
+.admin-drawer-spacer {
+  block-size: 100svh;
+  scroll-snap-align: end;
+}
+
+@supports not (scrollbar-color: auto) {
+  html {
+    scrollbar-width: auto;
+  }
+
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background-color: var(--text-muted);
+    border-radius: 9999px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background-color: transparent;
+  }
+}

@@ -1,0 +1,160 @@
+:root {
+  color-scheme: light;
+
+  /* === Surfaces & Borders (Daylight Transit Ramp) === */
+  --bg-canvas: #F5F7FA;
+  --bg-sidebar: #0F172A;
+  --surface-card: #FFFFFF;
+  --surface-raised: #EEF1F5;
+  --border-hairline: rgba(15, 23, 42, 0.08);
+
+  /* === Text Roles (Strictly 3 Roles) === */
+  --text-primary: #111827;
+  --text-secondary: #475569;
+  --text-muted: #556070;
+
+  /* === Sidebar Dark-Ink Text Roles === */
+  --sidebar-surface-active: #1E293B;
+  --sidebar-border: rgba(241, 245, 249, 0.10);
+  --sidebar-text-primary: #F1F5F9;
+  --sidebar-text-muted: #94A3B8;
+
+  /* === Brand & Signal Accents === */
+  --accent-primary: #1D4ED8;
+  --accent-primary-hover: #1E40AF;
+  --accent-primary-fg: #FFFFFF;
+  --accent-primary-subtle: #DBEAFE;
+
+  --accent-signal: #C2410C;
+  --accent-signal-hover: #9A3412;
+  --accent-signal-fg: #FFFFFF;
+  --accent-signal-subtle: #FFEDD5;
+
+  /* === Semantic & GPS Freshness Tokens === */
+  --status-live: #15803D;
+  --status-live-bg: #DCFCE7;
+  --status-stale: #B45309;
+  --status-stale-bg: #FEF3C7;
+  --status-offline: #B91C1C;
+  --status-offline-bg: #FEE2E2;
+  --status-unknown: #475569;
+  --status-unknown-bg: #F1F5F9;
+
+  --status-positive: #15803D;
+  --status-positive-bg: #DCFCE7;
+  --status-warning: #B45309;
+  --status-warning-bg: #FEF3C7;
+  --status-danger: #B91C1C;
+  --status-danger-bg: #FEE2E2;
+
+  /* === Spacing Scale (4px Base Grid) === */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+
+  /* === Radius Scale (with Nested Radius Discipline) === */
+  --radius-tag: 6px;
+  --radius-control: 8px;
+  --radius-input: 10px;
+  --radius-card: 12px;
+  --radius-card-lg: 16px;
+  --radius-panel: 16px;
+  --radius-sheet: 20px;
+
+  /* === Neutral Elevation === */
+  --shadow-control: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow-card: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-floating: 0 8px 24px rgba(15, 23, 42, 0.08);
+  --shadow-sidebar-active: inset 0 1px 0 rgba(255, 255, 255, 0.10);
+
+  /* === Motion === */
+  --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+  --duration-fast: 150ms;
+  --duration-menu: 180ms;
+  --duration-sheet: 320ms;
+
+  /* === Typography === */
+  --font-sans-ar: 'IBM Plex Sans Arabic', system-ui, sans-serif;
+  --font-sans-latin: 'IBM Plex Sans', system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+
+  /* === Touch Targets === */
+  --target-size: 24px;
+}
+
+@media (pointer: coarse) {
+  :root {
+    --target-size: 44px;
+  }
+}
+
+/* === Portal Surface Overrides === */
+[data-surface="driver"] {
+  --bg-canvas: #F3F5F8;
+  --border-hairline: rgba(15, 23, 42, 0.12);
+}
+
+/* === Cabin Night / Dark Admin Mode Tokens === */
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* === Surfaces & Borders === */
+  --bg-canvas: #141415;
+  --bg-sidebar: #0F0F10;
+  --surface-card: #19191B;
+  --surface-raised: #232325;
+  --border-hairline: rgba(237, 237, 237, 0.08);
+
+  /* === Text Roles (Strictly 3 Roles) === */
+  --text-primary: #EDEDED;
+  --text-secondary: #A1A1A6;
+  --text-muted: #94949C;
+
+  /* === Sidebar Dark-Ink Text Roles === */
+  --sidebar-surface-active: #232326;
+  --sidebar-border: rgba(237, 237, 237, 0.08);
+  --sidebar-text-primary: #F1F5F9;
+  --sidebar-text-muted: #94A3B8;
+
+  /* === Brand & Signal Accents === */
+  --accent-primary: #60A5FA;
+  --accent-primary-hover: #93C5FD;
+  --accent-primary-fg: #0F172A;
+  --accent-primary-subtle: #172554;
+
+  --accent-signal: #F97316;
+  --accent-signal-hover: #FB923C;
+  --accent-signal-fg: #111827;
+  --accent-signal-subtle: #2E1408;
+
+  /* === Semantic & GPS Freshness Tokens === */
+  --status-live: #4CC38A;
+  --status-live-bg: #112A1E;
+  --status-stale: #F59E0B;
+  --status-stale-bg: #2E2009;
+  --status-offline: #F87171;
+  --status-offline-bg: #321417;
+  --status-unknown: #94A3B8;
+  --status-unknown-bg: #1E242D;
+
+  --status-positive: #4CC38A;
+  --status-positive-bg: #112A1E;
+  --status-warning: #F59E0B;
+  --status-warning-bg: #2E2009;
+  --status-danger: #F87171;
+  --status-danger-bg: #321417;
+}
+
+/* Higher-specificity override so Driver dark mode never loses to light [data-surface="driver"] */
+[data-surface="driver"][data-theme="dark"] {
+  color-scheme: dark;
+  --bg-canvas: #141415;
+  --border-hairline: rgba(237, 237, 237, 0.08);
+}
