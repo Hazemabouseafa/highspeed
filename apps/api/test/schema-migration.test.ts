@@ -262,11 +262,45 @@ describe('Database Prisma schema & PostGIS SQL migration invariants', () => {
     ]);
     const multiplierFieldNames = new Set(['fullVehicleMultiplier', 'peakMultiplier']);
 
+    const allowedGeoAndTelemetryFloatFields = new Set([
+      'latitude',
+      'longitude',
+      'lastLatitude',
+      'lastLongitude',
+      'lastSpeedKmh',
+      'lastHeadingDeg',
+      'speedKmh',
+      'headingDeg',
+      'originLat',
+      'originLng',
+      'pickupLat',
+      'pickupLng',
+      'destinationLat',
+      'destinationLng',
+    ]);
+    const allowedFloatModels = new Set([
+      'Vehicle',
+      'GPSPosition',
+      'Route',
+      'RouteStop',
+      'Trip',
+      'TripRequest',
+    ]);
+
     let verifiedMoneyCount = 0;
     let verifiedTimestampCount = 0;
 
     for (const [modelName, model] of models) {
       for (const field of model.fields) {
+        const baseType = field.typeToken.replace(/[?[\]]/g, '');
+        if (baseType === 'Float') {
+          expect(
+            allowedGeoAndTelemetryFloatFields.has(field.name) &&
+              allowedFloatModels.has(modelName),
+            `Unexpected Float field ${modelName}.${field.name}; Float is strictly restricted to GPS/spatial telemetry fields`,
+          ).toBe(true);
+        }
+
         if (moneyFieldNames.has(field.name)) {
           verifiedMoneyCount += 1;
           expect(
@@ -305,8 +339,8 @@ describe('Database Prisma schema & PostGIS SQL migration invariants', () => {
     const sql = readRequiredFile(MIGRATION_SQL_PATH);
     const models = parsePrismaModels(schema);
 
-    expect(schema).not.toMatch(/onDelete:\s*Cascade/i);
-    expect(sql).not.toMatch(/ON\s+DELETE\s+CASCADE/i);
+    expect(schema).not.toMatch(/onDelete:\s*(Cascade|SetNull|NoAction|SetDefault)/i);
+    expect(sql).not.toMatch(/ON\s+DELETE\s+(CASCADE|SET\s+NULL)/i);
     expect(sql).not.toMatch(/\bDROP\s+DATABASE\b/i);
     expect(sql).not.toMatch(/\bDROP\s+TABLE\b/i);
     expect(sql).not.toMatch(/\bTRUNCATE\b/i);
@@ -318,8 +352,23 @@ describe('Database Prisma schema & PostGIS SQL migration invariants', () => {
     expect(driver?.fields.some((f) => f.name === 'currentVehicleId')).toBe(false);
     expect(vehicle?.fields.some((f) => f.name === 'currentDriverId')).toBe(false);
 
-    // Confirm onDelete: Restrict on relational foreign keys
-    expect(schema).toContain('onDelete: Restrict');
+    // Confirm EVERY FK-owning relation field in schema.prisma explicitly declares onDelete: Restrict
+    let fkRelationCount = 0;
+    for (const [modelName, model] of models) {
+      for (const field of model.fields) {
+        if (field.line.includes('@relation') && /\bfields:\s*\[/.test(field.line)) {
+          fkRelationCount += 1;
+          expect(
+            field.line,
+            `Relation ${modelName}.${field.name} must explicitly declare onDelete: Restrict`,
+          ).toContain('onDelete: Restrict');
+        }
+      }
+    }
+    expect(fkRelationCount).toBe(46);
+
+    const sqlFkMatches = sql.match(/ADD\s+CONSTRAINT\s+"[^"]+"\s+FOREIGN\s+KEY/gi) ?? [];
+    expect(sqlFkMatches).toHaveLength(46);
     expect(sql).toMatch(/ON\s+DELETE\s+RESTRICT/i);
   });
 
@@ -426,5 +475,7 @@ describe('Database Prisma schema & PostGIS SQL migration invariants', () => {
     expect(docs).toContain('SELECT ... FOR UPDATE');
     expect(docs).toContain('GPS_HISTORY_RETENTION_DAYS');
     expect(docs).toContain('ON DELETE RESTRICT');
+    expect(docs).toContain('46 foreign keys');
+    expect(docs).toContain('prisma migrate dev --create-only');
   });
 });

@@ -144,10 +144,11 @@ Database-level constraints reinforce application-level transactions (`prisma.$tr
 
 ## 6. Financial & Historical Immutability Rules
 
-- **Strict `ON DELETE RESTRICT` Policy:** All 44 foreign keys use `ON DELETE RESTRICT ON UPDATE CASCADE` — zero `ON DELETE CASCADE` exists anywhere in the schema or migrations.
+- **Strict `ON DELETE RESTRICT` Policy:** All 46 foreign keys use `ON DELETE RESTRICT ON UPDATE CASCADE` — zero `ON DELETE CASCADE` or `ON DELETE SET NULL` exists anywhere in the schema or migrations.
 - **Soft-Archival Only:** Users, drivers, vehicles, and routes are deactivated via `status` (`ARCHIVED` / `is_active = false`) and `archived_at` timestamps so historical trips, bookings, payments, refunds, and audit trails can never be orphaned or deleted.
 - **Append-Only Ledgers:** `booking_status_history`, `payment_transactions`, and `audit_logs` record immutable point-in-time state transitions and raw verification evidence.
 - **Zero-Data-Loss Migrations:** Production boots run `prisma migrate deploy` only (`infra/docker/api-entrypoint.sh`). Destructive commands (`DROP DATABASE`, `DROP TABLE`, `TRUNCATE`, `DELETE FROM` in migrations, `prisma migrate reset`) are strictly forbidden.
+- **Custom Spatial & Concurrency Migration Discipline (`--create-only`):** Future schema changes MUST be authored using `prisma migrate dev --create-only` and carefully reviewed before applying — never auto-applied without inspecting generated SQL — so Prisma never auto-drops custom `GIST` spatial indexes, partial unique indexes, `EXCLUDE USING gist` constraints, or `CHECK` constraints maintained in raw SQL migrations.
 
 ---
 
