@@ -39,6 +39,8 @@ Legend: `Yes` = granted by default in `DEFAULT_ROLE_PERMISSIONS`; `No` = denied 
 | `roles:manage` | `roles` | `manage` | No | No | Yes | List roles/permissions & update role permission grants (`ADMIN` retains `roles:manage` lockout protection) |
 | `drivers:read` | `drivers` | `read` | No | No | Yes | View driver directory and license metadata |
 | `drivers:manage` | `drivers` | `manage` | No | No | Yes | Create, update, suspend, archive driver records |
+| `driver:self:read` | `driver` | `self:read` | No | Yes | Yes | Read own driver operational profile (`GET /api/v1/driver/me`) |
+| `driver:self:vehicle:read` | `driver` | `self:vehicle:read` | No | Yes | Yes | Read own currently assigned vehicle (`GET /api/v1/driver/me/vehicle`) |
 | `vehicles:read` | `vehicles` | `read` | No | Yes | Yes | View fleet vehicles (`DRIVER` scoped to own active `VehicleAssignment` via ownership check) |
 | `vehicles:manage` | `vehicles` | `manage` | No | No | Yes | Manage vehicles & transactional driver-to-vehicle assignments |
 | `gps:read` | `gps` | `read` | No | No | Yes | View live/historical GPS telemetry and device freshness diagnostics |
@@ -76,7 +78,7 @@ Legend: `Yes` = granted by default in `DEFAULT_ROLE_PERMISSIONS`; `No` = denied 
 
 ## 4. Endpoint Authorization Matrix (`/api/v1/*`)
 
-### 4.1 Implemented in Phase 2 (Task 2.3 & Task 2.4)
+### 4.1 Implemented in Phase 2 (Tasks 2.3–2.5)
 
 | Method & Path | Auth / Public | `@Roles` | `@RequirePermissions` | Ownership / Extra Security Controls |
 |---|---|---|---|---|
@@ -96,12 +98,24 @@ Legend: `Yes` = granted by default in `DEFAULT_ROLE_PERMISSIONS`; `No` = denied 
 | `GET /api/v1/admin/permissions` | JWT Required | `ADMIN` | `roles:manage` | Lists canonical `Permission` catalog |
 | `PUT /api/v1/admin/roles/:roleId/permissions` | JWT Required | `ADMIN` | `roles:manage` | Validates canonical permission codes; prevents removing `roles:manage` from `ADMIN`; logs `ROLE_PERMISSIONS_UPDATED` |
 | `GET /api/v1/admin/audit-logs` | JWT Required | `ADMIN` | `audit:read` | Filterable by `action`, `entityType`, `actorUserId`, `entityId`; read-only immutable view |
+| `GET /api/v1/admin/drivers` | JWT Required | `ADMIN` | `drivers:read` | Paginated driver search/filter without `passwordHash` |
+| `POST /api/v1/admin/drivers` | JWT Required | `ADMIN` | `drivers:manage` | Atomic `User(DRIVER)` + `Driver` creation or non-`ADMIN` user promotion inside `$transaction`; validates Egyptian phone via `normalizeEgyptPhone` |
+| `GET /api/v1/admin/drivers/:id` | JWT Required | `ADMIN` | `drivers:read` | UUID param validation; includes current vehicle assignment summary |
+| `PATCH /api/v1/admin/drivers/:id` | JWT Required | `ADMIN` | `drivers:manage` | Soft archival (`ARCHIVED`) closes active `VehicleAssignment` and revokes `UserSession`s when user is archived/suspended |
+| `GET /api/v1/driver/me` | JWT Required | `DRIVER` | `driver:self:read` | Self-scoped via `@CurrentUser()` (`OwnershipService.assertDriverOwns`) |
+| `GET /api/v1/driver/me/vehicle` | JWT Required | `DRIVER` | `driver:self:vehicle:read` | Self-scoped via `@CurrentUser()`; ignores client ID params, returns `vehicle: null` when unassigned |
+| `GET /api/v1/admin/vehicles` | JWT Required | `ADMIN` | `vehicles:read` | Paginated fleet search/filter; excludes GPS vendor credentials |
+| `POST /api/v1/admin/vehicles` | JWT Required | `ADMIN` | `vehicles:manage` | Strict separation from `User` (zero user accounts); validates `1 <= seatCapacity <= 100` |
+| `GET /api/v1/admin/vehicles/:id` | JWT Required | `ADMIN` | `vehicles:read` | UUID param validation; includes current assignment summary |
+| `PATCH /api/v1/admin/vehicles/:id` | JWT Required | `ADMIN` | `vehicles:manage` | Soft archival (`ARCHIVED`) sets `archivedAt` and closes active `VehicleAssignment` |
+| `POST /api/v1/admin/vehicles/:id/assign-driver` | JWT Required | `ADMIN` | `vehicles:manage` | Transactional driver swap; rejects `ARCHIVED` vehicle or `SUSPENDED`/`ARCHIVED`/inactive driver; idempotent on identical active pair; logs `VEHICLE_DRIVER_ASSIGNED` |
+| `POST /api/v1/admin/vehicles/:id/unassign-driver` | JWT Required | `ADMIN` | `vehicles:manage` | Closes active `VehicleAssignment` (`isCurrent = false`, `unassignedAt`) and logs `VEHICLE_DRIVER_UNASSIGNED` |
+| `GET /api/v1/admin/vehicles/:id/assignments` | JWT Required | `ADMIN` | `vehicles:read` | Paginated immutable `VehicleAssignment` history (current + historical swaps) |
 
 ### 4.2 Planned Phase 3–4 Domain Endpoints (Locked Authorization Contract)
 
 | Domain Module | Planned Endpoints | Required Roles | Required Permissions | Ownership Enforcement |
 |---|---|---|---|---|
-| **Fleet (`Drivers` & `Vehicles`)** | `/api/v1/admin/drivers/*`, `/api/v1/admin/vehicles/*`, `/api/v1/driver/vehicle` | `ADMIN` (admin CRUD/assign), `DRIVER` (read own vehicle) | `drivers:read`/`manage`, `vehicles:read`/`manage` | `DRIVER` restricted to own `driverId` active `VehicleAssignment` (`assertDriverOwns`) |
 | **GPS Telemetry** | `/api/v1/admin/gps/*`, `/api/v1/webhooks/gps/:provider` | `ADMIN` (admin), HMAC/token-verified provider (webhook) | `gps:read`, `gps:manage` | Provider webhooks verify shared secret/signature before ingestion |
 | **Fixed Routes & Trips** | `/api/v1/routes` (browse), `/api/v1/admin/routes/*`, `/api/v1/trips`, `/api/v1/driver/trips/:id/status` | Public/`CUSTOMER`/`DRIVER`/`ADMIN` (browse), `ADMIN` (manage), `DRIVER` (execute) | `routes:read`/`manage`, `trips:read`/`manage`/`execute` | `DRIVER` trip execution transitions verified via `assertDriverOwns(user, trip.driverId)` |
 | **Flexible Trip Requests** | `/api/v1/trip-requests` (create/own), `/api/v1/driver/trip-requests/*` (open/accept), `/api/v1/admin/trip-requests/*` | `CUSTOMER`, `DRIVER`, `ADMIN` | `trip_requests:create`, `read_own`, `read_open`, `accept`, `manage` | Customer sees only own (`assertCustomerOwns`); driver accept is atomic `WHERE status = 'OPEN'` |
@@ -130,6 +144,14 @@ Every authorization failure in `RolesGuard`, `PermissionsGuard`, or `OwnershipSe
 - `USER_STATUS_UPDATED`
 - `ROLE_PERMISSIONS_UPDATED`
 - `SYSTEM_SETTINGS_UPDATED`
+- `DRIVER_CREATED`
+- `DRIVER_UPDATED`
+- `DRIVER_ARCHIVED`
+- `VEHICLE_CREATED`
+- `VEHICLE_UPDATED`
+- `VEHICLE_ARCHIVED`
+- `VEHICLE_DRIVER_ASSIGNED`
+- `VEHICLE_DRIVER_UNASSIGNED`
 
 ---
 

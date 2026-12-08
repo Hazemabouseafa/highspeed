@@ -8,6 +8,8 @@ export const PERMISSIONS = {
   ROLES_MANAGE: 'roles:manage',
   DRIVERS_READ: 'drivers:read',
   DRIVERS_MANAGE: 'drivers:manage',
+  DRIVER_SELF_READ: 'driver:self:read',
+  DRIVER_SELF_VEHICLE_READ: 'driver:self:vehicle:read',
   VEHICLES_READ: 'vehicles:read',
   VEHICLES_MANAGE: 'vehicles:manage',
   GPS_READ: 'gps:read',
@@ -57,6 +59,8 @@ const PERMISSION_DESCRIPTIONS: Record<PermissionCode, string> = {
   [PERMISSIONS.ROLES_MANAGE]: 'View roles/permissions and update role permission assignments',
   [PERMISSIONS.DRIVERS_READ]: 'View driver operational profiles and license status',
   [PERMISSIONS.DRIVERS_MANAGE]: 'Create, edit, suspend, and archive driver records',
+  [PERMISSIONS.DRIVER_SELF_READ]: 'Read own authenticated driver operational profile',
+  [PERMISSIONS.DRIVER_SELF_VEHICLE_READ]: 'Read own currently assigned vehicle details',
   [PERMISSIONS.VEHICLES_READ]: 'View fleet vehicles and active driver assignments',
   [PERMISSIONS.VEHICLES_MANAGE]: 'Manage fleet vehicles and driver-vehicle assignments',
   [PERMISSIONS.GPS_READ]: 'View live/historical vehicle positions and GPS device status',
@@ -94,7 +98,8 @@ export const PERMISSION_CODES_SET: ReadonlySet<string> = new Set(ALL_PERMISSION_
 
 export const PERMISSION_CATALOG: readonly PermissionCatalogEntry[] = ALL_PERMISSION_CODES.map(
   (code) => {
-    const [resource = '', action = ''] = code.split(':');
+    const [resource = '', ...rest] = code.split(':');
+    const action = rest.join(':');
     return {
       code,
       resource,
@@ -122,6 +127,8 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, readonly PermissionCode[
   [UserRole.DRIVER]: [
     PERMISSIONS.PROFILE_READ,
     PERMISSIONS.PROFILE_UPDATE,
+    PERMISSIONS.DRIVER_SELF_READ,
+    PERMISSIONS.DRIVER_SELF_VEHICLE_READ,
     PERMISSIONS.ROUTES_READ,
     PERMISSIONS.TRIPS_READ,
     PERMISSIONS.TRIPS_EXECUTE,

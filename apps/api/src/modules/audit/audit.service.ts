@@ -52,11 +52,12 @@ function clampNullable(value: string | null | undefined, maxLength: number): str
 export class AuditService {
   constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
 
-  async record(input: RecordAuditInput): Promise<AuditLog> {
+  async record(input: RecordAuditInput, tx?: Prisma.TransactionClient): Promise<AuditLog> {
     const beforeState = toAuditJsonValue(input.beforeState);
     const afterState = toAuditJsonValue(input.afterState);
+    const client = tx ?? this.prisma;
 
-    return this.prisma.auditLog.create({
+    return client.auditLog.create({
       data: {
         actorUserId: input.actorUserId ?? null,
         actorRole: input.actorRole ?? null,

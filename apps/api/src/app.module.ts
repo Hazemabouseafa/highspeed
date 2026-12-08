@@ -6,6 +6,7 @@ import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { validateEnv, type AppEnv } from './config/env';
 import { AuditModule } from './modules/audit/audit.module';
 import { AuthModule } from './modules/auth/auth.module';
+import { DriversModule } from './modules/drivers/drivers.module';
 import { HealthModule } from './modules/health/health.module';
 import { PrismaModule } from './modules/prisma/prisma.module';
 import { JwtAuthGuard } from './modules/rbac/guards/jwt-auth.guard';
@@ -15,6 +16,7 @@ import { RbacModule } from './modules/rbac/rbac.module';
 import { RedisModule } from './modules/redis/redis.module';
 import { SettingsModule } from './modules/settings/settings.module';
 import { UsersModule } from './modules/users/users.module';
+import { VehiclesModule } from './modules/vehicles/vehicles.module';
 
 @Module({
   imports: [
@@ -42,6 +44,8 @@ import { UsersModule } from './modules/users/users.module';
     RbacModule,
     AuthModule,
     UsersModule,
+    DriversModule,
+    VehiclesModule,
     HealthModule,
   ],
   providers: [
