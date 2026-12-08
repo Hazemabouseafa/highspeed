@@ -27,7 +27,8 @@ interface MockDeviceState {
   imei?: string;
   plateNumber?: string;
   scenario: MockDeviceScenario;
-  stepIndex: number;
+  segmentIndex: number;
+  segmentDistanceMeters: number;
   lastEmittedRecordedAtMs?: number;
   corridor: readonly CorridorPoint[];
   customCoords?: {
@@ -57,6 +58,42 @@ const GIZA_CORRIDOR: readonly CorridorPoint[] = [
 const MAADI_CORRIDOR: readonly CorridorPoint[] = [
   { latitude: 29.9602, longitude: 31.2569, heading: 180, speed: 0 }, // Maadi
 ];
+
+const MAX_MOCK_SIMULATED_SPEED_KMH = 90;
+const DEFAULT_MOCK_SPEED_KMH = 45;
+const EARTH_RADIUS_METERS = 6_371_000;
+
+function toRadians(deg: number): number {
+  return (deg * Math.PI) / 180;
+}
+
+function haversineDistanceMeters(
+  from: { latitude: number; longitude: number },
+  to: { latitude: number; longitude: number },
+): number {
+  const dLat = toRadians(to.latitude - from.latitude);
+  const dLon = toRadians(to.longitude - from.longitude);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRadians(from.latitude)) *
+      Math.cos(toRadians(to.latitude)) *
+      Math.sin(dLon / 2) ** 2;
+  return 2 * EARTH_RADIUS_METERS * Math.asin(Math.min(1, Math.sqrt(a)));
+}
+
+function computeBearingDegrees(
+  from: { latitude: number; longitude: number },
+  to: { latitude: number; longitude: number },
+): number {
+  const lat1 = toRadians(from.latitude);
+  const lat2 = toRadians(to.latitude);
+  const dLon = toRadians(to.longitude - from.longitude);
+  const y = Math.sin(dLon) * Math.cos(lat2);
+  const x =
+    Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon);
+  const deg = (Math.atan2(y, x) * 180) / Math.PI;
+  return ((deg % 360) + 360) % 360;
+}
 
 function computeCanonicalPayloadHash(payload: {
   externalDeviceId: string;
@@ -149,19 +186,16 @@ export class MockGpsProvider implements GpsProviderAdapter {
     for (const externalDeviceId of targetIds) {
       let state = this.devices.get(externalDeviceId);
       if (!state) {
-        state = {
+        state = this.createDeviceState({
           externalDeviceId,
           label: `Mock Unit ${externalDeviceId}`,
           scenario: 'LIVE',
-          stepIndex: 0,
           corridor: CAIRO_TRANSIT_CORRIDOR,
-          history: [],
-        };
+        });
         this.devices.set(externalDeviceId, state);
       }
 
       const position = this.buildPositionForState(state, nowUtc);
-      state.stepIndex = (state.stepIndex + 1) % state.corridor.length;
       state.history.push(position);
       if (state.history.length > 50) {
         state.history.shift();
@@ -223,14 +257,14 @@ export class MockGpsProvider implements GpsProviderAdapter {
     customCoords?: MockDeviceState['customCoords'],
   ): void {
     const existing = this.devices.get(externalDeviceId);
-    const next: MockDeviceState = existing ?? {
-      externalDeviceId,
-      label: `Mock Unit ${externalDeviceId}`,
-      scenario,
-      stepIndex: 0,
-      corridor: CAIRO_TRANSIT_CORRIDOR,
-      history: [],
-    };
+    const next =
+      existing ??
+      this.createDeviceState({
+        externalDeviceId,
+        label: `Mock Unit ${externalDeviceId}`,
+        scenario,
+        corridor: CAIRO_TRANSIT_CORRIDOR,
+      });
     next.scenario = scenario;
     if (customCoords !== undefined) {
       next.customCoords = customCoords;
@@ -243,44 +277,124 @@ export class MockGpsProvider implements GpsProviderAdapter {
     this.seedDefaultDevices();
   }
 
+  private createDeviceState(params: {
+    externalDeviceId: string;
+    label: string;
+    imei?: string;
+    scenario: MockDeviceScenario;
+    corridor: readonly CorridorPoint[];
+  }): MockDeviceState {
+    return {
+      externalDeviceId: params.externalDeviceId,
+      label: params.label,
+      ...(params.imei ? { imei: params.imei } : {}),
+      scenario: params.scenario,
+      segmentIndex: 0,
+      segmentDistanceMeters: 0,
+      corridor: params.corridor,
+      history: [],
+    };
+  }
+
   private seedDefaultDevices(): void {
-    this.devices.set('MOCK-CAI-LIVE-01', {
-      externalDeviceId: 'MOCK-CAI-LIVE-01',
-      label: 'Cairo Tahrir-Nasr City Express (LIVE)',
-      imei: '359881090001001',
-      scenario: 'LIVE',
-      stepIndex: 0,
-      corridor: CAIRO_TRANSIT_CORRIDOR,
-      history: [],
-    });
-    this.devices.set('MOCK-CAI-STALE-01', {
-      externalDeviceId: 'MOCK-CAI-STALE-01',
-      label: 'Giza-Dokki Feeder (STALE)',
-      imei: '359881090001002',
-      scenario: 'STALE',
-      stepIndex: 0,
-      corridor: GIZA_CORRIDOR,
-      history: [],
-    });
-    this.devices.set('MOCK-CAI-OFFLINE-01', {
-      externalDeviceId: 'MOCK-CAI-OFFLINE-01',
-      label: 'Maadi Depot Unit (OFFLINE)',
-      imei: '359881090001003',
-      scenario: 'OFFLINE',
-      stepIndex: 0,
-      corridor: MAADI_CORRIDOR,
-      history: [],
-    });
+    this.devices.set(
+      'MOCK-CAI-LIVE-01',
+      this.createDeviceState({
+        externalDeviceId: 'MOCK-CAI-LIVE-01',
+        label: 'Cairo Tahrir-Nasr City Express (LIVE)',
+        imei: '359881090001001',
+        scenario: 'LIVE',
+        corridor: CAIRO_TRANSIT_CORRIDOR,
+      }),
+    );
+    this.devices.set(
+      'MOCK-CAI-STALE-01',
+      this.createDeviceState({
+        externalDeviceId: 'MOCK-CAI-STALE-01',
+        label: 'Giza-Dokki Feeder (STALE)',
+        imei: '359881090001002',
+        scenario: 'STALE',
+        corridor: GIZA_CORRIDOR,
+      }),
+    );
+    this.devices.set(
+      'MOCK-CAI-OFFLINE-01',
+      this.createDeviceState({
+        externalDeviceId: 'MOCK-CAI-OFFLINE-01',
+        label: 'Maadi Depot Unit (OFFLINE)',
+        imei: '359881090001003',
+        scenario: 'OFFLINE',
+        corridor: MAADI_CORRIDOR,
+      }),
+    );
+  }
+
+  private advanceCorridorPosition(
+    state: MockDeviceState,
+    speedKmh: number,
+    elapsedMs: number,
+  ): void {
+    if (state.corridor.length <= 1 || elapsedMs <= 0 || speedKmh <= 0) {
+      return;
+    }
+
+    const cappedSpeedKmh = Math.min(speedKmh, MAX_MOCK_SIMULATED_SPEED_KMH);
+    let remainingMeters = cappedSpeedKmh * (elapsedMs / 3_600_000) * 1_000;
+    let zeroLengthSegments = 0;
+
+    while (remainingMeters > 0) {
+      const fromPt = state.corridor[state.segmentIndex % state.corridor.length]!;
+      const nextIndex = (state.segmentIndex + 1) % state.corridor.length;
+      const toPt = state.corridor[nextIndex]!;
+      const segmentLengthMeters = haversineDistanceMeters(fromPt, toPt);
+
+      if (segmentLengthMeters <= 0) {
+        zeroLengthSegments += 1;
+        if (zeroLengthSegments >= state.corridor.length) {
+          break;
+        }
+        state.segmentIndex = nextIndex;
+        state.segmentDistanceMeters = 0;
+        continue;
+      }
+
+      zeroLengthSegments = 0;
+      const remainingOnSegment = Math.max(0, segmentLengthMeters - state.segmentDistanceMeters);
+      if (remainingMeters < remainingOnSegment) {
+        state.segmentDistanceMeters += remainingMeters;
+        remainingMeters = 0;
+      } else {
+        remainingMeters -= remainingOnSegment;
+        state.segmentIndex = nextIndex;
+        state.segmentDistanceMeters = 0;
+      }
+    }
+  }
+
+  private interpolateCorridorPoint(state: MockDeviceState): CorridorPoint {
+    const idx = state.segmentIndex % state.corridor.length;
+    const fromPt = state.corridor[idx] ?? CAIRO_TRANSIT_CORRIDOR[0]!;
+    if (state.corridor.length <= 1) {
+      return fromPt;
+    }
+
+    const nextIndex = (idx + 1) % state.corridor.length;
+    const toPt = state.corridor[nextIndex]!;
+    const segmentLengthMeters = haversineDistanceMeters(fromPt, toPt);
+    const fraction =
+      segmentLengthMeters > 0
+        ? Math.min(1, Math.max(0, state.segmentDistanceMeters / segmentLengthMeters))
+        : 0;
+
+    return {
+      latitude: fromPt.latitude + (toPt.latitude - fromPt.latitude) * fraction,
+      longitude: fromPt.longitude + (toPt.longitude - fromPt.longitude) * fraction,
+      heading: segmentLengthMeters > 0 ? computeBearingDegrees(fromPt, toPt) : fromPt.heading,
+      speed: fromPt.speed,
+    };
   }
 
   private buildPositionForState(state: MockDeviceState, nowUtc: Date): RawVendorPosition {
-    const point = state.corridor[state.stepIndex % state.corridor.length] ?? CAIRO_TRANSIT_CORRIDOR[0]!;
-    const latitude = state.customCoords?.latitude ?? point.latitude;
-    const longitude = state.customCoords?.longitude ?? point.longitude;
-    const speed = state.customCoords?.speed !== undefined ? state.customCoords.speed : point.speed;
-    const heading =
-      state.customCoords?.heading !== undefined ? state.customCoords.heading : point.heading;
-
     let recordedAt: Date;
     let isDeviceOffline = false;
     if (state.customCoords?.recordedAt) {
@@ -298,6 +412,29 @@ export class MockGpsProvider implements GpsProviderAdapter {
       recordedAt = new Date(nowUtc.getTime() - 420_000);
       isDeviceOffline = true;
     }
+
+    if (
+      !state.customCoords &&
+      state.scenario === 'LIVE' &&
+      state.lastEmittedRecordedAtMs !== undefined
+    ) {
+      const elapsedMs = Math.max(0, recordedAt.getTime() - state.lastEmittedRecordedAtMs);
+      const currentPt =
+        state.corridor[state.segmentIndex % state.corridor.length] ?? CAIRO_TRANSIT_CORRIDOR[0]!;
+      const speedKmh = Math.min(
+        Math.max(0, currentPt.speed ?? DEFAULT_MOCK_SPEED_KMH),
+        MAX_MOCK_SIMULATED_SPEED_KMH,
+      );
+      this.advanceCorridorPosition(state, speedKmh, elapsedMs);
+    }
+
+    const point = this.interpolateCorridorPoint(state);
+    const latitude = state.customCoords?.latitude ?? point.latitude;
+    const longitude = state.customCoords?.longitude ?? point.longitude;
+    const speed = state.customCoords?.speed !== undefined ? state.customCoords.speed : point.speed;
+    const heading =
+      state.customCoords?.heading !== undefined ? state.customCoords.heading : point.heading;
+
     state.lastEmittedRecordedAtMs = recordedAt.getTime();
 
     return {

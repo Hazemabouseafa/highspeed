@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { INestApplication } from '@nestjs/common';
+import { type INestApplication, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import { Prisma } from '@prisma/client';
@@ -445,6 +445,16 @@ function createInMemoryGpsPrisma() {
     }
     if (where.archivedAt === null && v.archivedAt !== null) return false;
     if (where.locationFreshness && v.locationFreshness !== where.locationFreshness) return false;
+    if ('lastGpsRecordedAt' in where) {
+      const expected = where.lastGpsRecordedAt;
+      if (expected === null) {
+        if (v.lastGpsRecordedAt !== null) return false;
+      } else if (expected instanceof Date) {
+        if (!v.lastGpsRecordedAt || v.lastGpsRecordedAt.getTime() !== expected.getTime()) {
+          return false;
+        }
+      }
+    }
     if (Array.isArray(where.OR)) {
       const matched = where.OR.some((clause: Record<string, unknown>) => {
         for (const [field, cond] of Object.entries(clause)) {
@@ -819,6 +829,23 @@ function createInMemoryGpsPrisma() {
           return hydrateVehicle(v, include, select);
         },
       ),
+      updateMany: vi.fn(
+        async ({
+          where,
+          data,
+        }: {
+          where?: Record<string, unknown>;
+          data: Partial<MockVehicleRow>;
+        }) => {
+          let count = 0;
+          for (const v of vehicles) {
+            if (!matchesVehicleWhere(v, where)) continue;
+            Object.assign(v, data, { updatedAt: new Date() });
+            count += 1;
+          }
+          return { count };
+        },
+      ),
     },
     gPSDevice: {
       findUnique: vi.fn(
@@ -968,6 +995,27 @@ function createInMemoryGpsPrisma() {
           }
           Object.assign(d, normalizedData, { updatedAt: new Date() });
           return hydrateGpsDevice(d, include, select);
+        },
+      ),
+      updateMany: vi.fn(
+        async ({
+          where,
+          data,
+        }: {
+          where?: Record<string, unknown>;
+          data: Partial<MockGpsDeviceRow>;
+        }) => {
+          let count = 0;
+          for (const d of gpsDevices) {
+            if (!matchesDeviceWhere(d, where)) continue;
+            const normalizedData = { ...data };
+            if ((normalizedData.metadata as unknown) === Prisma.DbNull) {
+              normalizedData.metadata = null;
+            }
+            Object.assign(d, normalizedData, { updatedAt: new Date() });
+            count += 1;
+          }
+          return { count };
         },
       ),
     },
@@ -1221,6 +1269,7 @@ describe('GpsModule, MockGpsProvider, ITrackGpsAdapter & Readiness GPS Telemetry
   });
 
   afterEach(async () => {
+    vi.useRealTimers();
     if (app) {
       await app.close();
       app = undefined;
@@ -1447,6 +1496,23 @@ describe('GpsModule, MockGpsProvider, ITrackGpsAdapter & Readiness GPS Telemetry
       .expect(200);
     expect(unlinkedListRes.body.total).toBe(1);
     expect(unlinkedListRes.body.items[0].id).toBe(unlinkedRes.body.id);
+
+    // Search devices across externalDeviceId, imei, label, and linked vehicle plate/fleetCode
+    for (const searchTerm of ['MOCK-UNIT-101', '359881090000101', 'القاهرة 101', 'FLT-101']) {
+      const searchRes = await request(booted.getHttpServer())
+        .get(`/api/v1/admin/gps/devices?search=${encodeURIComponent(searchTerm)}`)
+        .set('Authorization', `Bearer ${admin.token}`)
+        .expect(200);
+      expect(searchRes.body.total).toBe(1);
+      expect(searchRes.body.items[0].id).toBe(createdRes.body.id);
+    }
+
+    const emptySearchRes = await request(booted.getHttpServer())
+      .get('/api/v1/admin/gps/devices?search=NO_SUCH_GPS_UNIT')
+      .set('Authorization', `Bearer ${admin.token}`)
+      .expect(200);
+    expect(emptySearchRes.body.total).toBe(0);
+    expect(emptySearchRes.body.items).toEqual([]);
 
     // Reject empty/reason-only PATCH -> 400
     await request(booted.getHttpServer())
@@ -1687,6 +1753,16 @@ describe('GpsModule, MockGpsProvider, ITrackGpsAdapter & Readiness GPS Telemetry
     expect(historyRes.body.total).toBe(2);
     expect(historyRes.body.items[0].isSpikeFlagged).toBe(true);
     expect(historyRes.body.items[1].isSpikeFlagged).toBe(false);
+
+    // ?includeSpikes=false filters out flagged spike rows cleanly
+    const nonSpikeHistoryRes = await request(booted.getHttpServer())
+      .get(`/api/v1/admin/gps/vehicles/${vehicle.id}/history?includeSpikes=false&page=1&limit=10`)
+      .set('Authorization', `Bearer ${admin.token}`)
+      .expect(200);
+    expect(nonSpikeHistoryRes.body.total).toBe(1);
+    expect(nonSpikeHistoryRes.body.items).toHaveLength(1);
+    expect(nonSpikeHistoryRes.body.items[0].isSpikeFlagged).toBe(false);
+    expect(nonSpikeHistoryRes.body.items[0].latitude).toBe(30.0444);
 
     // Limit > 100 rejected with 400
     await request(booted.getHttpServer())
@@ -2175,5 +2251,276 @@ describe('GpsModule, MockGpsProvider, ITrackGpsAdapter & Readiness GPS Telemetry
     expect(badReadyRes.body.checks.gps.healthy).toBe(false);
     expect(badReadyRes.body.checks.gps.errorCode).toBe('GPS_MOCK_FORBIDDEN_IN_PRODUCTION');
     await badProdApp.close();
+  });
+
+  it('moves MockGpsProvider LIVE vehicles smoothly across consecutive pollNow() calls at 1s and 15s intervals with zero TELEPORTATION_SPIKE flags', async () => {
+    const booted = await bootFullApp({ GPS_PROVIDER: 'mock' });
+    const { admin } = await seedActors(booted, prisma);
+
+    const vLive = addVehicleToState(prisma, { fleetCode: 'FLT-MOCK-LIVE' });
+    const vStale = addVehicleToState(prisma, { fleetCode: 'FLT-MOCK-STALE' });
+    const vOffline = addVehicleToState(prisma, { fleetCode: 'FLT-MOCK-OFFLINE' });
+
+    await prisma.gPSDevice.create({
+      data: {
+        providerKey: 'mock',
+        externalDeviceId: 'MOCK-CAI-LIVE-01',
+        vehicleId: vLive.id,
+        isActive: true,
+      },
+    });
+    await prisma.gPSDevice.create({
+      data: {
+        providerKey: 'mock',
+        externalDeviceId: 'MOCK-CAI-STALE-01',
+        vehicleId: vStale.id,
+        isActive: true,
+      },
+    });
+    await prisma.gPSDevice.create({
+      data: {
+        providerKey: 'mock',
+        externalDeviceId: 'MOCK-CAI-OFFLINE-01',
+        vehicleId: vOffline.id,
+        isActive: true,
+      },
+    });
+
+    const baseEpochMs = Date.now();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(baseEpochMs);
+
+    const liveSnapshots: Array<{ lat: number; lng: number; recordedAtMs: number }> = [];
+    const pollOffsetsMs = [0, 1_000, 2_000, 17_000, 32_000, 47_000];
+
+    for (const offsetMs of pollOffsetsMs) {
+      vi.setSystemTime(baseEpochMs + offsetMs);
+      const pollRes = await request(booted.getHttpServer())
+        .post('/api/v1/admin/gps/poll-now')
+        .set('Authorization', `Bearer ${admin.token}`)
+        .expect(200);
+
+      expect(pollRes.body.ok).toBe(true);
+      expect(pollRes.body.ingestion.ingested).toBe(3);
+      expect(pollRes.body.ingestion.spikesFlagged).toBe(0);
+      expect(vLive.locationFreshness).toBe('LIVE');
+      expect(vLive.lastLatitude).not.toBeNull();
+      expect(vLive.lastLongitude).not.toBeNull();
+      expect(vLive.lastGpsRecordedAt).not.toBeNull();
+
+      liveSnapshots.push({
+        lat: vLive.lastLatitude!,
+        lng: vLive.lastLongitude!,
+        recordedAtMs: vLive.lastGpsRecordedAt!.getTime(),
+      });
+    }
+
+    expect(liveSnapshots).toHaveLength(6);
+    for (let i = 1; i < liveSnapshots.length; i += 1) {
+      const prev = liveSnapshots[i - 1]!;
+      const curr = liveSnapshots[i]!;
+      expect(curr.recordedAtMs).toBeGreaterThan(prev.recordedAtMs);
+      expect(curr.lat !== prev.lat || curr.lng !== prev.lng).toBe(true);
+    }
+
+    const livePositions = prisma._state.gpsPositions.filter((p) => p.vehicleId === vLive.id);
+    expect(livePositions).toHaveLength(6);
+    expect(livePositions.every((p) => p.isSpikeFlagged === false)).toBe(true);
+
+    expect(vStale.locationFreshness).toBe('STALE');
+    expect(vOffline.locationFreshness).toBe('OFFLINE');
+    const stalePositions = prisma._state.gpsPositions.filter((p) => p.vehicleId === vStale.id);
+    const offlinePositions = prisma._state.gpsPositions.filter((p) => p.vehicleId === vOffline.id);
+    expect(stalePositions.every((p) => p.isSpikeFlagged === false)).toBe(true);
+    expect(offlinePositions.every((p) => p.isSpikeFlagged === false)).toBe(true);
+  });
+
+  it('guards sweepStaleness() atomically against TOCTOU races with concurrent ingestSinglePosition() commits', async () => {
+    const booted = await bootFullApp();
+    const ingestion = booted.get(GpsIngestionService);
+    const events = booted.get(GpsEventsService);
+
+    const vehicle = addVehicleToState(prisma, { fleetCode: 'FLT-TOCTOU' });
+    const device = await prisma.gPSDevice.create({
+      data: {
+        providerKey: 'mock',
+        externalDeviceId: 'DEV-TOCTOU-1',
+        vehicleId: vehicle.id,
+        isActive: true,
+      },
+    });
+
+    const t0 = new Date('2026-12-08T12:00:00.000Z');
+    await ingestion.ingestSinglePosition(
+      'mock',
+      {
+        externalDeviceId: 'DEV-TOCTOU-1',
+        latitude: 30.0444,
+        longitude: 31.2357,
+        speed: 45,
+        heading: 60,
+        recordedAt: new Date(t0.getTime() - 10_000),
+        source: GpsSource.MOCK_DEV,
+      },
+      { nowUtc: t0 },
+    );
+
+    const sweepTime = new Date(t0.getTime() + 90_000);
+    const freshnessEvents: unknown[] = [];
+    const unsubscribe = events.onFreshnessChanged((evt) => {
+      freshnessEvents.push(evt);
+    });
+
+    const originalTx = prisma.$transaction;
+    prisma.$transaction.mockImplementationOnce(async (cb: (tx: unknown) => Promise<unknown>) => {
+      // Simulate concurrent fresh fix committing after sweepStaleness() read findMany()
+      // and right before sweepStaleness() enters its per-vehicle transaction.
+      await ingestion.ingestSinglePosition(
+        'mock',
+        {
+          externalDeviceId: 'DEV-TOCTOU-1',
+          latitude: 30.0555,
+          longitude: 31.2455,
+          speed: 52,
+          heading: 85,
+          recordedAt: new Date(sweepTime.getTime() - 5_000),
+          source: GpsSource.MOCK_DEV,
+        },
+        { nowUtc: sweepTime },
+      );
+
+      return originalTx(cb);
+    });
+
+    const sweepRes = await ingestion.sweepStaleness(sweepTime);
+    unsubscribe();
+
+    expect(sweepRes.transitionedToStale).toBe(0);
+    expect(sweepRes.transitionedToOffline).toBe(0);
+    expect(sweepRes.transitions).toHaveLength(0);
+    expect(freshnessEvents).toHaveLength(0);
+
+    const storedVehicle = prisma._state.vehicles.find((v) => v.id === vehicle.id)!;
+    const storedDevice = prisma._state.gpsDevices.find((d) => d.id === device.id)!;
+    expect(storedVehicle.locationFreshness).toBe('LIVE');
+    expect(storedVehicle.lastLatitude).toBe(30.0555);
+    expect(storedVehicle.lastLongitude).toBe(31.2455);
+    expect(storedVehicle.lastGpsRecordedAt?.getTime()).toBe(sweepTime.getTime() - 5_000);
+    expect(storedDevice.lastFreshness).toBe('LIVE');
+
+    const cached = await ingestion.readVehicleSnapshotCache(vehicle.id);
+    expect(cached?.locationFreshness).toBe('LIVE');
+    expect(cached?.latitude).toBe(30.0555);
+  });
+
+  it('handles concurrent GPSDevice rebinding in ingestSinglePosition() via bounded retry preserving vehicles -> gps_devices lock order', async () => {
+    const booted = await bootFullApp();
+    const ingestion = booted.get(GpsIngestionService);
+
+    const vehicleA = addVehicleToState(prisma, { fleetCode: 'FLT-REBIND-A' });
+    const vehicleB = addVehicleToState(prisma, { fleetCode: 'FLT-REBIND-B' });
+    const device = await prisma.gPSDevice.create({
+      data: {
+        providerKey: 'mock',
+        externalDeviceId: 'DEV-REBIND-1',
+        vehicleId: vehicleA.id,
+        isActive: true,
+      },
+    });
+
+    const t0 = new Date('2026-12-08T12:00:00.000Z');
+    const originalFindUnique = prisma.gPSDevice.findUnique.getMockImplementation()!;
+    let deviceReads = 0;
+    prisma.gPSDevice.findUnique.mockImplementation(async (args) => {
+      deviceReads += 1;
+      if (deviceReads === 2) {
+        // Rebind happens between pre-tx lookup (#1) and inside-tx re-read (#2)
+        const stored = prisma._state.gpsDevices.find((d) => d.id === device.id)!;
+        stored.vehicleId = vehicleB.id;
+      }
+      return originalFindUnique(args);
+    });
+
+    prisma._state.rowLocks.length = 0;
+    const outcome = await ingestion.ingestSinglePosition(
+      'mock',
+      {
+        externalDeviceId: 'DEV-REBIND-1',
+        latitude: 30.06,
+        longitude: 31.26,
+        speed: 48,
+        heading: 90,
+        recordedAt: new Date(t0.getTime() - 5_000),
+        source: GpsSource.MOCK_DEV,
+      },
+      { nowUtc: t0 },
+    );
+
+    expect(outcome.accepted).toBe(true);
+    expect(outcome.status).toBe('INGESTED');
+    expect(outcome.vehicleId).toBe(vehicleB.id);
+    expect(vehicleA.lastLatitude).toBeNull();
+    expect(vehicleB.lastLatitude).toBe(30.06);
+    expect(vehicleB.locationFreshness).toBe('LIVE');
+
+    const lockSliceForB = prisma._state.rowLocks.slice(-2);
+    expect(lockSliceForB).toEqual([
+      { table: 'vehicles', id: vehicleB.id },
+      { table: 'gps_devices', id: device.id },
+    ]);
+
+    // Exhausting bounded retry (rebound twice in a row) returns clean DEVICE_REBOUND without mutating either vehicle
+    const vehicleC = addVehicleToState(prisma, { fleetCode: 'FLT-REBIND-C' });
+    deviceReads = 0;
+    prisma.gPSDevice.findUnique.mockImplementation(async (args) => {
+      deviceReads += 1;
+      const stored = prisma._state.gpsDevices.find((d) => d.id === device.id)!;
+      if (deviceReads === 2) stored.vehicleId = vehicleA.id;
+      if (deviceReads === 3) stored.vehicleId = vehicleC.id;
+      return originalFindUnique(args);
+    });
+
+    const reboundOutcome = await ingestion.ingestSinglePosition(
+      'mock',
+      {
+        externalDeviceId: 'DEV-REBIND-1',
+        latitude: 30.07,
+        longitude: 31.27,
+        speed: 48,
+        heading: 90,
+        recordedAt: new Date(t0.getTime() - 1_000),
+        source: GpsSource.MOCK_DEV,
+      },
+      { nowUtc: t0 },
+    );
+
+    expect(reboundOutcome.accepted).toBe(false);
+    expect(reboundOutcome.status).toBe('DEVICE_REBOUND');
+    expect(reboundOutcome.errorCode).toBe('GPS_DEVICE_REBOUND');
+    expect(vehicleC.lastLatitude).toBeNull();
+  });
+
+  it('maps GPS_PROVIDER_UNCONFIGURED in pollNow() to ServiceUnavailableException (503) instead of 500', async () => {
+    const booted = await bootFullApp({ GPS_PROVIDER: 'mock' });
+    const { admin } = await seedActors(booted, prisma);
+    const registry = booted.get(GpsProviderRegistry);
+    const gpsService = booted.get(GpsService);
+
+    vi.spyOn(registry, 'getActiveProvider').mockImplementation(() => {
+      throw new GpsProviderError(
+        'GPS_PROVIDER must be configured explicitly in production.',
+        GpsErrorCode.GPS_PROVIDER_AUTH_FAILED,
+        { contractStatus: 'GPS_PROVIDER_UNCONFIGURED' },
+      );
+    });
+
+    await expect(gpsService.pollNow({})).rejects.toBeInstanceOf(ServiceUnavailableException);
+
+    const res = await request(booted.getHttpServer())
+      .post('/api/v1/admin/gps/poll-now')
+      .set('Authorization', `Bearer ${admin.token}`)
+      .expect(503);
+    expect(res.body.statusCode).toBe(503);
+    expect(res.body.errorCode).toBe('GPS_PROVIDER_UNCONFIGURED');
   });
 });

@@ -47,6 +47,7 @@ export interface IngestPositionResult {
     | 'STALE_TIMESTAMP_IGNORED'
     | 'DEVICE_UNLINKED'
     | 'DEVICE_INACTIVE'
+    | 'DEVICE_REBOUND'
     | 'VEHICLE_ARCHIVED';
   vehicleId: string | null;
   deviceId: string | null;
@@ -223,12 +224,85 @@ export class GpsIngestionService {
       };
     }
 
-    const txResult = await this.prisma.$transaction(async (tx): Promise<IngestPositionResult> => {
-      await lockRowForUpdate(tx, 'vehicles', deviceLookup.vehicleId!);
-      await lockRowForUpdate(tx, 'gps_devices', deviceLookup.id);
+    const maxRebindAttempts = 2;
+    let targetVehicleId = deviceLookup.vehicleId;
+    let txResult: IngestPositionResult | null = null;
+
+    for (let attempt = 0; attempt < maxRebindAttempts; attempt += 1) {
+      const attemptOutcome = await this.executeSinglePositionAttempt(
+        deviceLookup.id,
+        targetVehicleId,
+        raw,
+        nowUtc,
+        thresholds,
+      );
+
+      if (attemptOutcome.kind === 'DONE') {
+        txResult = attemptOutcome.result;
+        break;
+      }
+
+      if (attempt + 1 < maxRebindAttempts) {
+        targetVehicleId = attemptOutcome.nextVehicleId;
+        continue;
+      }
+
+      txResult = {
+        accepted: false,
+        status: 'DEVICE_REBOUND',
+        vehicleId: attemptOutcome.nextVehicleId,
+        deviceId: deviceLookup.id,
+        isSpikeFlagged: false,
+        errorCode: 'GPS_DEVICE_REBOUND',
+        reason: 'GPS device was concurrently rebound to another vehicle during ingestion',
+      };
+    }
+
+    const finalResult = txResult!;
+    if (finalResult.accepted && finalResult.position) {
+      if (!finalResult.isSpikeFlagged) {
+        await this.writeVehicleSnapshotCache(finalResult.position);
+      }
+
+      this.gpsEvents.emitPositionUpdated({
+        vehicleId: finalResult.position.vehicleId,
+        deviceId: finalResult.position.deviceId,
+        externalDeviceId: finalResult.position.externalDeviceId,
+        latitude: finalResult.position.latitude,
+        longitude: finalResult.position.longitude,
+        speedKmh: finalResult.position.speed,
+        headingDeg: finalResult.position.heading,
+        locationFreshness: finalResult.position.locationFreshness,
+        source: finalResult.position.source,
+        isSpikeFlagged: finalResult.isSpikeFlagged,
+        recordedAt: finalResult.position.recordedAt,
+        receivedAt: finalResult.position.receivedAt,
+      });
+    }
+
+    return finalResult;
+  }
+
+  /**
+   * Executes one locked `vehicles -> gps_devices` transaction attempt for position ingestion,
+   * signaling a clean retry if the device was concurrently rebound to a different vehicle.
+   */
+  private async executeSinglePositionAttempt(
+    deviceId: string,
+    expectedVehicleId: string,
+    raw: RawVendorPosition,
+    nowUtc: Date,
+    thresholds: FreshnessThresholds,
+  ): Promise<
+    | { kind: 'DONE'; result: IngestPositionResult }
+    | { kind: 'RETRY_REBOUND'; nextVehicleId: string }
+  > {
+    return this.prisma.$transaction(async (tx) => {
+      await lockRowForUpdate(tx, 'vehicles', expectedVehicleId);
+      await lockRowForUpdate(tx, 'gps_devices', deviceId);
 
       const device = await tx.gPSDevice.findUnique({
-        where: { id: deviceLookup.id },
+        where: { id: deviceId },
         select: {
           id: true,
           isActive: true,
@@ -237,24 +311,36 @@ export class GpsIngestionService {
       });
       if (!device || !device.vehicleId) {
         return {
-          accepted: false,
-          status: 'DEVICE_UNLINKED',
-          vehicleId: null,
-          deviceId: deviceLookup.id,
-          isSpikeFlagged: false,
-          errorCode: GpsErrorCode.GPS_DEVICE_UNLINKED,
-          reason: 'GPS device is not linked to a vehicle',
+          kind: 'DONE',
+          result: {
+            accepted: false,
+            status: 'DEVICE_UNLINKED',
+            vehicleId: null,
+            deviceId,
+            isSpikeFlagged: false,
+            errorCode: GpsErrorCode.GPS_DEVICE_UNLINKED,
+            reason: 'GPS device is not linked to a vehicle',
+          },
         };
       }
       if (!device.isActive) {
         return {
-          accepted: false,
-          status: 'DEVICE_INACTIVE',
-          vehicleId: device.vehicleId,
-          deviceId: device.id,
-          isSpikeFlagged: false,
-          errorCode: GpsErrorCode.GPS_DEVICE_UNLINKED,
-          reason: 'GPS device is marked inactive',
+          kind: 'DONE',
+          result: {
+            accepted: false,
+            status: 'DEVICE_INACTIVE',
+            vehicleId: device.vehicleId,
+            deviceId: device.id,
+            isSpikeFlagged: false,
+            errorCode: GpsErrorCode.GPS_DEVICE_UNLINKED,
+            reason: 'GPS device is marked inactive',
+          },
+        };
+      }
+      if (device.vehicleId !== expectedVehicleId) {
+        return {
+          kind: 'RETRY_REBOUND',
+          nextVehicleId: device.vehicleId,
         };
       }
 
@@ -264,13 +350,16 @@ export class GpsIngestionService {
       });
       if (!vehicle || vehicle.status === 'ARCHIVED') {
         return {
-          accepted: false,
-          status: 'VEHICLE_ARCHIVED',
-          vehicleId: device.vehicleId,
-          deviceId: device.id,
-          isSpikeFlagged: false,
-          errorCode: 'VEHICLE_ARCHIVED',
-          reason: 'Vehicle is missing or archived',
+          kind: 'DONE',
+          result: {
+            accepted: false,
+            status: 'VEHICLE_ARCHIVED',
+            vehicleId: device.vehicleId,
+            deviceId: device.id,
+            isSpikeFlagged: false,
+            errorCode: 'VEHICLE_ARCHIVED',
+            reason: 'Vehicle is missing or archived',
+          },
         };
       }
 
@@ -292,13 +381,16 @@ export class GpsIngestionService {
 
       if (!normalized.ok) {
         return {
-          accepted: false,
-          status: 'REJECTED_INVALID',
-          vehicleId: vehicle.id,
-          deviceId: device.id,
-          isSpikeFlagged: false,
-          errorCode: normalized.errorCode,
-          reason: normalized.reason,
+          kind: 'DONE',
+          result: {
+            accepted: false,
+            status: 'REJECTED_INVALID',
+            vehicleId: vehicle.id,
+            deviceId: device.id,
+            isSpikeFlagged: false,
+            errorCode: normalized.errorCode,
+            reason: normalized.reason,
+          },
         };
       }
 
@@ -307,13 +399,16 @@ export class GpsIngestionService {
         normalized.position.recordedAt.getTime() <= vehicle.lastGpsRecordedAt.getTime()
       ) {
         return {
-          accepted: false,
-          status: 'STALE_TIMESTAMP_IGNORED',
-          vehicleId: vehicle.id,
-          deviceId: device.id,
-          isSpikeFlagged: false,
-          errorCode: 'GPS_STALE_TIMESTAMP',
-          reason: 'Incoming GPS recordedAt is older than or equal to vehicle.lastGpsRecordedAt',
+          kind: 'DONE',
+          result: {
+            accepted: false,
+            status: 'STALE_TIMESTAMP_IGNORED',
+            vehicleId: vehicle.id,
+            deviceId: device.id,
+            isSpikeFlagged: false,
+            errorCode: 'GPS_STALE_TIMESTAMP',
+            reason: 'Incoming GPS recordedAt is older than or equal to vehicle.lastGpsRecordedAt',
+          },
         };
       }
 
@@ -355,38 +450,18 @@ export class GpsIngestionService {
       }
 
       return {
-        accepted: true,
-        status: isSpikeFlagged ? 'SPIKE_FLAGGED' : 'INGESTED',
-        vehicleId: vehicle.id,
-        deviceId: device.id,
-        positionId,
-        isSpikeFlagged,
-        position: normalized.position,
+        kind: 'DONE',
+        result: {
+          accepted: true,
+          status: isSpikeFlagged ? 'SPIKE_FLAGGED' : 'INGESTED',
+          vehicleId: vehicle.id,
+          deviceId: device.id,
+          positionId,
+          isSpikeFlagged,
+          position: normalized.position,
+        },
       };
     });
-
-    if (txResult.accepted && txResult.position) {
-      if (!txResult.isSpikeFlagged) {
-        await this.writeVehicleSnapshotCache(txResult.position);
-      }
-
-      this.gpsEvents.emitPositionUpdated({
-        vehicleId: txResult.position.vehicleId,
-        deviceId: txResult.position.deviceId,
-        externalDeviceId: txResult.position.externalDeviceId,
-        latitude: txResult.position.latitude,
-        longitude: txResult.position.longitude,
-        speedKmh: txResult.position.speed,
-        headingDeg: txResult.position.heading,
-        locationFreshness: txResult.position.locationFreshness,
-        source: txResult.position.source,
-        isSpikeFlagged: txResult.isSpikeFlagged,
-        recordedAt: txResult.position.recordedAt,
-        receivedAt: txResult.position.receivedAt,
-      });
-    }
-
-    return txResult;
   }
 
   async sweepStaleness(
@@ -440,23 +515,23 @@ export class GpsIngestionService {
         continue;
       }
 
-      await this.prisma.$transaction(async (tx) => {
-        if (vehicleChanged) {
-          await tx.vehicle.update({
-            where: { id: vehicle.id },
-            data: { locationFreshness: targetFreshness },
-          });
-        }
-        if (deviceChanged && vehicle.gpsDevice) {
-          await tx.gPSDevice.update({
-            where: { id: vehicle.gpsDevice.id },
-            data: { lastFreshness: targetFreshness },
-          });
-        }
-      });
+      const sweepOutcome = await this.applyFreshnessSweepTransitionTx(
+        vehicle,
+        targetFreshness,
+        vehicleChanged,
+        deviceChanged,
+      );
+
+      if (!sweepOutcome.applied) {
+        continue;
+      }
 
       if (vehicleChanged) {
-        await this.updateCachedFreshness(vehicle.id, targetFreshness);
+        await this.updateCachedFreshness(
+          vehicle.id,
+          targetFreshness,
+          vehicle.lastGpsRecordedAt,
+        );
 
         if (targetFreshness === LocationFreshness.LIVE) transitionedToLive += 1;
         else if (targetFreshness === LocationFreshness.STALE) transitionedToStale += 1;
@@ -489,6 +564,79 @@ export class GpsIngestionService {
       transitionedToUnknown,
       transitions,
     };
+  }
+
+  /**
+   * Atomically applies a staleness freshness transition under `vehicles -> gps_devices` row locks
+   * and optimistic `lastGpsRecordedAt`/`locationFreshness` predicates so newer fixes are never regressed.
+   */
+  private async applyFreshnessSweepTransitionTx(
+    vehicle: {
+      id: string;
+      lastGpsRecordedAt: Date | null;
+      locationFreshness: string;
+      gpsDevice: { id: string; lastFreshness: string } | null;
+    },
+    targetFreshness: LocationFreshness,
+    vehicleChanged: boolean,
+    deviceChanged: boolean,
+  ): Promise<{ applied: boolean }> {
+    return this.prisma.$transaction(async (tx) => {
+      await lockRowForUpdate(tx, 'vehicles', vehicle.id);
+      if (vehicle.gpsDevice) {
+        await lockRowForUpdate(tx, 'gps_devices', vehicle.gpsDevice.id);
+      }
+
+      if (vehicleChanged) {
+        const updated = await tx.vehicle.updateMany({
+          where: {
+            id: vehicle.id,
+            lastGpsRecordedAt: vehicle.lastGpsRecordedAt,
+            locationFreshness: vehicle.locationFreshness as LocationFreshness,
+            status: { not: 'ARCHIVED' },
+            archivedAt: null,
+          },
+          data: { locationFreshness: targetFreshness },
+        });
+        if (updated.count === 0) {
+          return { applied: false };
+        }
+      } else {
+        const currentVehicle = await tx.vehicle.findUnique({
+          where: { id: vehicle.id },
+          select: {
+            lastGpsRecordedAt: true,
+            locationFreshness: true,
+            status: true,
+            archivedAt: true,
+          },
+        });
+        const currentRecordedMs = currentVehicle?.lastGpsRecordedAt?.getTime() ?? null;
+        const snapshotRecordedMs = vehicle.lastGpsRecordedAt?.getTime() ?? null;
+        if (
+          !currentVehicle ||
+          currentVehicle.status === 'ARCHIVED' ||
+          currentVehicle.archivedAt !== null ||
+          currentVehicle.locationFreshness !== vehicle.locationFreshness ||
+          currentRecordedMs !== snapshotRecordedMs
+        ) {
+          return { applied: false };
+        }
+      }
+
+      if (deviceChanged && vehicle.gpsDevice) {
+        await tx.gPSDevice.updateMany({
+          where: {
+            id: vehicle.gpsDevice.id,
+            vehicleId: vehicle.id,
+            lastFreshness: vehicle.gpsDevice.lastFreshness as LocationFreshness,
+          },
+          data: { lastFreshness: targetFreshness },
+        });
+      }
+
+      return { applied: true };
+    });
   }
 
   async readVehicleSnapshotCache(vehicleId: string): Promise<CachedVehicleGpsSnapshot | null> {
@@ -541,6 +689,7 @@ export class GpsIngestionService {
   private async updateCachedFreshness(
     vehicleId: string,
     nextFreshness: LocationFreshness,
+    expectedLastGpsRecordedAt?: Date | null,
   ): Promise<void> {
     const client = this.getReadyRedisClient();
     if (!client) {
@@ -551,6 +700,15 @@ export class GpsIngestionService {
       const raw = await client.get(key);
       if (!raw) return;
       const parsed = JSON.parse(raw) as CachedVehicleGpsSnapshot;
+      if (expectedLastGpsRecordedAt !== undefined) {
+        const cachedMs = parsed.recordedAt ? Date.parse(parsed.recordedAt) : Number.NaN;
+        if (
+          expectedLastGpsRecordedAt === null ||
+          (Number.isFinite(cachedMs) && cachedMs > expectedLastGpsRecordedAt.getTime())
+        ) {
+          return;
+        }
+      }
       parsed.locationFreshness = nextFreshness;
       await client.set(key, JSON.stringify(parsed), 'EX', REDIS_LATEST_TTL_SECONDS);
     } catch (error) {

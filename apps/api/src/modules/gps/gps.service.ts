@@ -5,6 +5,7 @@ import {
   Injectable,
   NotFoundException,
   Optional,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
@@ -136,7 +137,9 @@ export class GpsService {
       configStatus = this.providerRegistry.getConfigStatus();
     } catch (error) {
       const errorCode =
-        error instanceof GpsProviderError ? error.errorCode : 'GPS_PROVIDER_UNCONFIGURED';
+        error instanceof GpsProviderError
+          ? (error.contractStatus ?? error.errorCode)
+          : 'GPS_PROVIDER_UNCONFIGURED';
       return {
         provider: 'unknown',
         configured: false,
@@ -199,7 +202,10 @@ export class GpsService {
     let providerHealthLastErrorAt: Date | null = null;
     let providerConsecutiveFailures = 0;
 
-    if (telemetry.errorCode !== 'GPS_MOCK_FORBIDDEN_IN_PRODUCTION') {
+    if (
+      telemetry.errorCode !== 'GPS_MOCK_FORBIDDEN_IN_PRODUCTION' &&
+      telemetry.errorCode !== 'GPS_PROVIDER_UNCONFIGURED'
+    ) {
       try {
         const provider = this.providerRegistry.getProvider(telemetry.provider);
         capabilities = provider.getCapabilities();
@@ -312,7 +318,15 @@ export class GpsService {
     input: CreateGpsDeviceInput,
     actor: GpsActorContext,
   ): Promise<GpsDeviceDto> {
-    const providerKey = input.providerKey ?? this.providerRegistry.getConfiguredProviderKey();
+    let providerKey = input.providerKey;
+    if (!providerKey) {
+      try {
+        providerKey = this.providerRegistry.getConfiguredProviderKey();
+      } catch (error) {
+        this.rethrowMappedProviderConfigError(error);
+        throw error;
+      }
+    }
     const sanitizedMetadata = sanitizeGpsMetadata(input.metadata);
 
     try {
@@ -700,15 +714,7 @@ export class GpsService {
     try {
       provider = this.providerRegistry.getActiveProvider();
     } catch (error) {
-      if (
-        error instanceof GpsProviderError &&
-        error.contractStatus === 'GPS_MOCK_FORBIDDEN_IN_PRODUCTION'
-      ) {
-        throw new ForbiddenException({
-          errorCode: 'GPS_MOCK_FORBIDDEN_IN_PRODUCTION',
-          message: error.message,
-        });
-      }
+      this.rethrowMappedProviderConfigError(error);
       throw error;
     }
 
@@ -780,15 +786,7 @@ export class GpsService {
         outage: null,
       };
     } catch (error) {
-      if (
-        error instanceof GpsProviderError &&
-        error.contractStatus === 'GPS_MOCK_FORBIDDEN_IN_PRODUCTION'
-      ) {
-        throw new ForbiddenException({
-          errorCode: 'GPS_MOCK_FORBIDDEN_IN_PRODUCTION',
-          message: error.message,
-        });
-      }
+      this.rethrowMappedProviderConfigError(error);
 
       const outage = await this.recordProviderOutage(provider.providerKey, error, nowUtc);
 
@@ -1003,6 +1001,27 @@ export class GpsService {
       return rows as GpsOutageRowForDto[];
     } catch {
       return [];
+    }
+  }
+
+  private rethrowMappedProviderConfigError(error: unknown): void {
+    if (!(error instanceof GpsProviderError)) {
+      return;
+    }
+    if (error.contractStatus === 'GPS_MOCK_FORBIDDEN_IN_PRODUCTION') {
+      throw new ForbiddenException({
+        errorCode: 'GPS_MOCK_FORBIDDEN_IN_PRODUCTION',
+        message: error.message,
+      });
+    }
+    if (
+      error.contractStatus === 'GPS_PROVIDER_UNCONFIGURED' ||
+      String(error.errorCode) === 'GPS_PROVIDER_UNCONFIGURED'
+    ) {
+      throw new ServiceUnavailableException({
+        errorCode: 'GPS_PROVIDER_UNCONFIGURED',
+        message: error.message,
+      });
     }
   }
 
