@@ -88,14 +88,17 @@ Each match card shows **only** scannable operational facts (zero filler text):
   - Backend acquires `SELECT ... FOR UPDATE` trip lock, checks seat/full-vehicle mutual exclusion, creates `PENDING` hold (`holdExpiresAt`), and advances to **Step 8 (Payment)**.
   - **Concurrency `409 Conflict` Handling:** If the final seat or vehicle was claimed milliseconds earlier, shows clear inline alert (`عذراً، تم حجز آخر مقعد متاح للتو`) with a single `تحديث المركبات المتاحة` button returning to Step 4 preserving search inputs.
 - **Path B — Flexible Trip (`FLEXIBLE_TRIP`):**
-  - Backend creates `Booking` (`AWAITING_APPROVAL`) + `TripRequest` (`OPEN`, `expiresAt`).
+  - Customer optionally pre-selects preferred payment channel (`CASH` or `ONLINE`) or defers choice until approval, and submits the request. Backend creates `Booking` (`BookingStatus = AWAITING_APPROVAL`, `PaymentStatus = UNPAID`) + `TripRequest` (`OPEN`, `expiresAt`).
   - Customer sees **Live Request Waiting Screen** (`/bookings/[id]/pending-approval`) with countdown timer (`tabular-nums`), Socket.IO status updates (plus polling fallback), and safe `إلغاء الطلب` button (`<dialog>` confirm).
-  - Transitions automatically to **Step 8 (Payment)** or `CONFIRMED` (`CASH`) once a Driver or Admin atomically accepts; if expired/rejected, shows clear status + one-tap `البحث عن مركبة أخرى`.
+  - Upon Driver or Admin atomic acceptance (`UPDATE ... WHERE status = 'OPEN'`):
+    - If `CASH` was pre-selected (or confirmed), `BookingStatus` transitions directly to `CONFIRMED` with `PaymentStatus = UNPAID` (due to assigned Driver on boarding / Step 8 `Payment Collection`), advancing to Step 9 tracking.
+    - Otherwise (for `ONLINE` or deferred payment selection), `BookingStatus` transitions to `PENDING` with a temporary payment hold (`holdExpiresAt`, default `10 minutes` / `600s`) and routes to **Step 8 (Payment)** (`PaymentStatus`: `UNPAID -> PENDING -> PAID`, then `BookingStatus -> CONFIRMED`).
+  - If expired/rejected (`EXPIRED` / `REJECTED`), displays clear status + one-tap `البحث عن مركبة أخرى`.
 
 ### Step 8: Payment Selection & Verification (`/bookings/[id]/pay`)
-- Radio group (`<fieldset>`):
-  - **Cash (`CASH`):** `الدفع نقداً للسائق` — explains exact amount (`EGP`) collected upon boarding; confirming sets `BookingStatus = CONFIRMED`, `PaymentStatus = UNPAID` (due on trip).
-  - **Online (`ONLINE`, shown when active `OnlinePaymentAdapter` configured):** Dynamically renders based on `NormalizedPaymentIntent.nextAction.type`:
+- Radio group (`<fieldset>`, active when `BookingStatus = PENDING` and `PaymentStatus` is `UNPAID`/`FAILED`):
+  - **Cash (`CASH`):** `الدفع نقداً للسائق` — explains exact amount (`EGP`) collected upon boarding; confirming transitions `BookingStatus = CONFIRMED` with `PaymentStatus = UNPAID` (due on trip).
+  - **Online (`ONLINE`, shown when active `OnlinePaymentProvider` configured):** Dynamically renders based on `NormalizedPaymentIntent.nextAction.type`:
     - `DIRECT_WALLET_CONFIRM`: Egyptian MSISDN input (`dir="ltr"`, `text-align: end`, validated `01[0125]xxxxxxxx`), clear Arabic USSD/app instructions (`instructionsAr`), countdown timer (`ttlSeconds`), and `تأكيد الدفع` trigger when `requiresExplicitConfirm === true`.
     - `HOSTED_LINK` / `REDIRECT`: Opens gateway URL cleanly; return route `/bookings/[id]/payment-return` displays verification spinner and polls `GET /api/v1/bookings/:id/payment-status`—**never** trusting query params (`?status=paid`) as confirmation.
     - Error recovery: Failed/expired online attempt preserves remaining booking hold TTL so customer can retry or switch to `CASH`.
@@ -117,7 +120,7 @@ Each match card shows **only** scannable operational facts (zero filler text):
 Designed strictly for `320px`–`430px` mobile screens with one-handed thumb reach (`>= 44px` bottom nav targets, `48px–56px` primary action buttons, **zero desktop data tables**).
 
 ### Driver Shell & 4-Tab Fixed Bottom Navigation (`DriverBottomNav`)
-- **Top Compact Header (`56px`):** Current screen title (`h1`), live GPS/Socket signal indicator dot, quick-access Bell icon linking to **Notifications** (`/driver/notifications`) with unread badge, and RTL back button (`ArrowRight` in RTL) on drill-down screens.
+- **Top Compact Header (`56px`):** Current screen title (`h1`), live GPS/Socket signal indicator dot, quick-access Bell icon linking to **Notifications** (`/driver/notifications`) with unread badge, and canonical `ArrowLeft` back button carrying `.icon-directional` (mirrored right via CSS `[dir="rtl"] .icon-directional { transform: scaleX(-1); }`, never manually swapped to `ArrowRight`) on drill-down screens.
 - **4 Fixed Bottom Tabs (`min-block-size: 44px`, `safe-area-inset-bottom`):**
   1. `الرحلة` -> `/driver` (**Dashboard / Current Trip**)
   2. `الطلبات` -> `/driver/requests` (**Trip Requests**, live unread/open badge)
@@ -168,7 +171,7 @@ Designed strictly for `320px`–`430px` mobile screens with one-handed thumb rea
 | **13** | **Notifications** | `/admin/notifications` | Operational alert feed (`GpsProviderOutage`, payment anomalies, expiring trip requests) + template/channel status logs (`In-App`, Socket.IO, extensible Email/WhatsApp/Push hooks). |
 | **14** | **Reports** | `/admin/reports` | Date-range operational reporting (`Africa/Cairo`): 1 primary revenue/bookings trend chart (per `unslop` single-chart hierarchy) + semantic summary tables (seat vs full-vehicle share, cash vs online split, driver utilization, GPS `LIVE` uptime %) + CSV export. |
 | **15** | **GPS Integration** | `/admin/gps-integration` | Active `GpsProviderAdapter` health panel (`mock` vs `itrack`), circuit breaker state (`CLOSED` / `OPEN` / `HALF_OPEN`), last successful sync & error code, `GPSDevice` IMEI-to-Vehicle mapping editor, `GpsProviderOutage` history, and freshness threshold sliders (`LIVE <= 60s`, `STALE <= 300s`). **Zero secrets exposed.** |
-| **16** | **Payment Gateway Settings** | `/admin/payment-settings` | Enable/disable `CASH` & `ONLINE` checkout channels, select active `OnlinePaymentAdapter`, view non-secret gateway mode (`sandbox`/`live`), copy webhook callback URL (`/api/v1/webhooks/payments/:provider`), verify env-injected key readiness status (`configured: true/false`—never rendering secret values). |
+| **16** | **Payment Gateway Settings** | `/admin/payment-settings` | Enable/disable `CASH` & `ONLINE` checkout channels, select active `OnlinePaymentProvider`, view non-secret gateway mode (`sandbox`/`live`), copy webhook callback URL (`/api/v1/webhooks/payments/:provider`), verify env-injected key readiness status (`configured: true/false`—never rendering secret values). |
 | **17** | **Roles & Permissions** | `/admin/roles` | RBAC permission matrix across `CUSTOMER`, `DRIVER`, `ADMIN` and fine-grained `Permission` capabilities (`RolesGuard` / `PermissionsGuard`), preventing lock-out edits on core Admin capabilities (`<dialog>` guard). |
 | **18** | **System Settings** | `/admin/settings` | Runtime white-label & policy editor (`SystemSetting`): **Company Name**, **Logo upload/URL**, **Support Phone / Email / WhatsApp**, **Country / Currency (`EGP`) / Timezone (`Africa/Cairo`)**, **Seat Hold TTL (`600s`)**, **Cancellation Policy rules**, and **Matching Engine scoring weights**. |
 | **19** | **Audit Logs** | `/admin/audit-logs` | Strictly read-only immutable `AuditLog` explorer: filter by actor, role, entity, action, date range; click row to inspect before/after JSON diff drawer, IP address, and trace ID (`<bdi>` mono). |

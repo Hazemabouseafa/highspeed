@@ -153,26 +153,51 @@ Tasks **1.2** and **1.3** MUST implement these exact CSS custom property names a
 
 /* Optional Cabin Night / Dark Admin Mode Tokens */
 [data-theme="dark"] {
+  /* === Surfaces & Borders === */
   --bg-canvas: #141415;
   --bg-sidebar: #0F0F10;
   --surface-card: #19191B;
   --surface-raised: #232325;
   --border-hairline: rgba(237, 237, 237, 0.08);
+
+  /* === Text Roles (Strictly 3 Roles) === */
   --text-primary: #EDEDED;
   --text-secondary: #A1A1A6;
-  --text-muted: #8E8E95;
-  --accent-primary: #3B82F6;
-  --accent-primary-hover: #60A5FA;
+  --text-muted: #94949C;
+
+  /* === Sidebar Dark-Ink Text Roles === */
+  --sidebar-surface-active: #232326;
+  --sidebar-border: rgba(237, 237, 237, 0.08);
+  --sidebar-text-primary: #F1F5F9;
+  --sidebar-text-muted: #94A3B8;
+
+  /* === Brand & Signal Accents === */
+  --accent-primary: #60A5FA;
+  --accent-primary-hover: #93C5FD;
   --accent-primary-fg: #0F172A;
+  --accent-primary-subtle: #172554;
+
   --accent-signal: #F97316;
+  --accent-signal-hover: #FB923C;
   --accent-signal-fg: #111827;
+  --accent-signal-subtle: #2E1408;
+
+  /* === Semantic & GPS Freshness Tokens === */
   --status-live: #4CC38A;
+  --status-live-bg: #112A1E;
   --status-stale: #F59E0B;
-  --status-offline: #E5484D;
+  --status-stale-bg: #2E2009;
+  --status-offline: #F87171;
+  --status-offline-bg: #321417;
   --status-unknown: #94A3B8;
+  --status-unknown-bg: #1E242D;
+
   --status-positive: #4CC38A;
+  --status-positive-bg: #112A1E;
   --status-warning: #F59E0B;
-  --status-danger: #E5484D;
+  --status-warning-bg: #2E2009;
+  --status-danger: #F87171;
+  --status-danger-bg: #321417;
 }
 ```
 
@@ -189,7 +214,21 @@ All primary UI color pairings were verified against WCAG AA (`>= 4.5:1` normal t
 - `--status-unknown` (`#475569`) on `--status-unknown-bg` (`#F1F5F9`): **6.92:1**
 - `--sidebar-text-primary` (`#F1F5F9`) on `--bg-sidebar` (`#0F172A`): **16.30:1** | `--sidebar-text-muted` (`#94A3B8`) on `--bg-sidebar`: **6.96:1**
 
-### 4.2 Nested Radius Formula
+### 4.2 Verified WCAG 2.1 Contrast Matrix (Dark / Cabin Night Mode `[data-theme="dark"]`)
+Every dark-mode foreground, surface, hover, subtle selection, and status pill pair passes WCAG AA (`>= 4.5:1`):
+- `--text-primary` (`#EDEDED`) on `--bg-canvas` (`#141415`): **15.73:1** | on `--surface-card` (`#19191B`): **15.00:1** | on `--surface-raised` (`#232325`): **13.40:1**
+- `--text-secondary` (`#A1A1A6`) on `--bg-canvas`: **7.16:1** | on `--surface-card`: **6.82:1** | on `--surface-raised`: **6.10:1**
+- `--text-muted` (`#94949C`) on `--bg-canvas`: **6.12:1** | on `--surface-card`: **5.83:1** | on `--surface-raised`: **5.21:1**
+- `--sidebar-text-primary` (`#F1F5F9`) on `--bg-sidebar` (`#0F0F10`): **17.49:1** | on `--sidebar-surface-active` (`#232326`): **14.31:1** | `--sidebar-text-muted` (`#94A3B8`) on `--bg-sidebar`: **7.47:1** | on `--sidebar-surface-active`: **6.11:1**
+- `--accent-primary-fg` (`#0F172A`) on `--accent-primary` (`#60A5FA`): **7.02:1** | on `--accent-primary-hover` (`#93C5FD`): **9.90:1** | `--accent-primary` (`#60A5FA`) on `--surface-card`: **6.90:1** | on `--surface-raised`: **6.17:1** | on `--accent-primary-subtle` (`#172554`): **5.78:1**
+- `::selection` (`--text-primary` `#EDEDED` on `--accent-primary-subtle` `#172554`): **12.55:1**
+- `--accent-signal-fg` (`#111827`) on `--accent-signal` (`#F97316`): **6.33:1** | on `--accent-signal-hover` (`#FB923C`): **7.84:1** | `--accent-signal` (`#F97316`) on `--accent-signal-subtle` (`#2E1408`): **6.14:1** | `--text-primary` (`#EDEDED`) on `--accent-signal-subtle`: **14.71:1**
+- `--status-live` / `--status-positive` (`#4CC38A`) on `--status-live-bg` (`#112A1E`): **6.90:1** | on `--surface-card`: **7.93:1** | on `--surface-raised`: **7.08:1**
+- `--status-stale` / `--status-warning` (`#F59E0B`) on `--status-stale-bg` (`#2E2009`): **7.37:1** | on `--surface-card`: **8.17:1** | on `--surface-raised`: **7.30:1**
+- `--status-offline` / `--status-danger` (`#F87171`) on `--status-offline-bg` (`#321417`): **6.08:1** | on `--surface-card`: **6.35:1** | on `--surface-raised`: **5.67:1**
+- `--status-unknown` (`#94A3B8`) on `--status-unknown-bg` (`#1E242D`): **6.09:1** | on `--surface-card`: **6.85:1** | on `--surface-raised`: **6.12:1**
+
+### 4.3 Nested Radius Formula
 For any container with outer radius $R_{\text{outer}}$ and inner padding $P$:
 $$R_{\text{inner}} = \max(4\text{px}, R_{\text{outer}} - P)$$
 Example: a `16px` card (`--radius-card-lg`) with `8px` padding wraps inner tiles at `8px` (`--radius-control`); a `12px` card with `12px` padding clamps inner tags at `4px`–`6px`.
@@ -224,7 +263,7 @@ Example: a `16px` card (`--radius-card-lg`) with `8px` padding wraps inner tiles
 4. **Bidirectional `<bdi>` Isolation:**
    - Wrap Latin brand/model names, plate numbers, booking codes (`BK-1042`), GPS coordinates, emails, URLs, and user-entered text in `<bdi>` (`unicode-bidi: isolate`).
    - Wrap signed deltas (`+12%`, `-3`) in `<bdi dir="ltr">` so signs never jump to the wrong side.
-   - Inputs for phone numbers (`type="tel"`), email (`type="email"`), URLs, OTP (`inputmode="numeric"`), and reference codes carry `dir="ltr"` with `text-align: end` so typing runs left-to-right while hugging the RTL start (right) edge.
+   - Inputs for phone numbers (`type="tel"`), email (`type="email"`), URLs, OTP (`inputmode="numeric"`), and reference codes carry `dir="ltr"` and are aligned via `[dir="rtl"] :is(input, textarea)[dir="ltr"] { text-align: end; }` so typing runs left-to-right while hugging the RTL start (right) edge without disturbing left-aligned `en` (`dir="ltr"`) mode.
 5. **Logical CSS Properties ONLY:**
    - Use `ms-*`, `me-*`, `ps-*`, `pe-*`, `start-*`, `end-*`, `text-start`, `text-end`, `rounded-s-*`, `rounded-e-*`, `border-s`, `border-e`, and CSS `inset-inline-start`, `margin-block-end`, `padding-inline`.
    - **Forbidden:** `ml-*`, `mr-*`, `pl-*`, `pr-*`, `left-*`, `right-*`, `text-left`, `text-right`, `rounded-l-*`, `rounded-r-*` (except inside explicit `dir="ltr"` containers).
@@ -236,8 +275,9 @@ Example: a `16px` card (`--radius-card-lg`) with `8px` padding wraps inner tiles
 
 - **Library:** `lucide-react` exclusively (`16px` or `18px` default, `20px` inside `>= 48px` Driver touch buttons, `strokeWidth={1.5}`).
 - **Alignment:** Fixed square icon slot (`size-5` / `20px`) with `8px` (`gap-2`) or `10px` (`gap-2.5`) logical gap before labels so vertical menu items align on a single straight line.
-- **RTL Mirroring Matrix:**
-  - **MUST Mirror (`[dir="rtl"] .icon-directional { transform: scaleX(-1); }` or explicit RTL variant):** `ArrowRight` / `ArrowLeft` navigation, `ChevronRight` / `ChevronLeft` breadcrumbs & forward/back chevrons, `Undo2` / `Redo2`, `Send`, `LogOut`, `PanelRightOpen` / sidebar toggle.
+- **RTL Mirroring Matrix (Single Non-Doubling Convention):**
+  - **Canonical Rule:** Always render the LTR canonical directional icon (e.g., `ArrowLeft` for Back, `ArrowRight` for Next/Forward, `ChevronRight` for breadcrumb/advance) and mirror it strictly via CSS `[dir="rtl"] .icon-directional { transform: scaleX(-1); }`. **Never** manually swap `ArrowLeft` -> `ArrowRight` while also applying `.icon-directional` (which causes double-mirroring back to LTR!).
+  - **MUST Carry `.icon-directional`:** `ArrowLeft` (Back), `ArrowRight` (Next/Forward), `ChevronLeft` / `ChevronRight`, `Undo2` / `Redo2`, `Send`, `LogOut`, `PanelRightOpen` / sidebar toggle.
   - **NEVER Mirror:** `Clock`, `Check`, `Search`, `Phone`, `MapPin`, `Navigation`, `Bus`, `Car`, `Download`, `Play` / `Pause`, `AlertTriangle`, `Shield`, brand logos, or anything containing Latin symbols.
 
 ---
@@ -290,7 +330,7 @@ Task **1.3** scaffolds these 8 reusable RTL mobile-first components in `apps/web
 3. **`AdminDrawerShell` (Collapsible RTL Desktop Rail -> Mobile Top-Layer Drawer):**
    - Desktop (`>= 1024px`): Right-hand (`inline-start`) `<aside>` (`256px` expanded / `72px` collapsed), navigation rows `36px` tall (`2px`–`4px` gap), section labels `24px` margin-block-start and `8px` margin-block-end.
    - Mobile/Tablet (`< 1024px`): Top-layer `<dialog>` (`showModal()`) or `popover="manual"` + `inert` sliding from `inline-start` (right edge in RTL) via CSS `scroll-snap-type: x mandatory`, `100svh` height (`--drawer-width: min(20rem, 80dvw, 100dvw - 24px)`), swipe-to-dismiss, `Esc` (`cancel`), backdrop tap light-dismiss (with `pointerdown`/`pointerup` bounds fallback for Safari), and explicit close `<button autofocus>`.
-4. **`ResponsiveDataView` (Semantic Table -> `@container` Stacked Mobile Cards):**
+4. **`ResponsiveDataView` (supersedes `DataCardTable` from `IMPLEMENTATION_PLAN.md` — Semantic Table -> `@container` Stacked Mobile Cards):**
    - Renders standard semantic `<table>` (`<caption>`, `<thead>`, `<th scope="col">`, sticky `thead` + sticky `tbody th` at `inset-inline-start: 0`) inside `<div tabindex="0" role="region" aria-labelledby="..." style="container-type: inline-size">`.
    - Below `@container (inline-size < 600px)`, switches to stacked mobile card blocks (`thead { display: none }`, each cell displays injected label via `::before` `content: var(--col-label) ": "`, action buttons stack in a `>= 44px` footer strip). Guarantees **zero horizontal page overflow** at `320px`.
 5. **`FreshnessBadge`:**
@@ -300,7 +340,7 @@ Task **1.3** scaffolds these 8 reusable RTL mobile-first components in `apps/web
 7. **`BookingStickyCta`:**
    - Fixed bottom action bar with fare summary (`tabular-nums` in `EGP`), hold timer or status hint, and single `48px` primary button (`--accent-primary` or `--accent-signal`), padded by `env(safe-area-inset-bottom)`.
 8. **`SkeletonStates`:**
-   - Space-reserving loading skeletons matching card/row aspect ratios and heights (preventing CLS), static shimmer inside `@media (prefers-reduced-motion: no-preference)` only.
+   - Space-reserving loading skeletons matching card/row aspect ratios and heights (preventing CLS), with animated shimmer enabled inside `@media (prefers-reduced-motion: no-preference)` only and a flat static fill when reduced motion is preferred.
 
 ### 9.1 Browser Surfaces, Modals & Form Controls Checklist
 - **Browser Surfaces (`craft-floor.md`):** Style `::selection` (`background: var(--accent-primary-subtle); color: var(--text-primary)`), `caret-color: var(--accent-primary)`, slim subtle scrollbars, and `:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px }` (`>= 3:1` focus contrast; preserved under `forced-colors`).

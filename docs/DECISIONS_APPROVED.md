@@ -34,7 +34,7 @@
    - Collection recording is restricted on the backend to either an `ADMIN` or the `DRIVER` currently assigned to that booking's `Trip` (`OwnershipGuard` + `RolesGuard`).
    - Every cash collection records collector user ID, UTC timestamp, optional receipt reference, and immutable `AuditLog` + `PaymentTransaction` entry. Drivers cannot edit or void an already-recorded cash payment.
 2. **Online Payment Strictly Abstracted (`ONLINE`):**
-   - Integrated via `PaymentProvider` / `OnlinePaymentAdapter` interfaces in `PaymentsModule` (detailed in [PAYMENT_ABSTRACTION_NOTES.md](./PAYMENT_ABSTRACTION_NOTES.md)).
+   - Integrated via `PaymentProvider` (`CashPaymentProvider` / pluggable `OnlinePaymentProvider` implementations) in `PaymentsModule` (detailed in [PAYMENT_ABSTRACTION_NOTES.md](./PAYMENT_ABSTRACTION_NOTES.md)).
    - **No vendor is coupled into core domain schemas or frontend flows.** Any future Egyptian/regional gateway (Paymob, Fawry, Tap, Moyasar, Sha7nawy, Stripe) plugs in as an isolated adapter.
    - Local Postman collections (`Sha7nawy-Gate-Payment-API.postman_collection.json` and `Sha7nawy-Gate-Payment-API-v2.postman_collection.json` in Downloads) were audited **strictly for pattern extraction** (`HOSTED_LINK` vs `DIRECT_WALLET_CONFIRM` vs `REDIRECT` intent types, external `order_id` idempotency, raw-body HMAC-SHA256 webhook verification + delivery UUID / timestamp anti-replay, server status inquiry fallback, unified error codes). Zero Sha7nawy keys, endpoints, or vendor coupling exist in platform interfaces.
 3. **Authoritative Payment State Rule:**

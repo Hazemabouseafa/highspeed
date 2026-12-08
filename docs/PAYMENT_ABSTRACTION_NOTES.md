@@ -1,6 +1,6 @@
 # Payment Abstraction Notes & Reusable Gateway Patterns
 
-**Document Purpose:** Define the provider-agnostic `PaymentProvider` / `OnlinePaymentAdapter` architecture for `packages/shared` (Task 1.2) and `apps/api/src/modules/payments/` (Phase 4), cleanly extracting verified architectural patterns from inspected Egyptian gateway documentation without coupling to or adopting Sha7nawy (or any single gateway).
+**Document Purpose:** Define the provider-agnostic `PaymentProvider` (`CashPaymentProvider` + pluggable `OnlinePaymentProvider`) architecture for `packages/shared` (Task 1.2) and `apps/api/src/modules/payments/` (Phase 4), cleanly extracting verified architectural patterns from inspected Egyptian gateway documentation without coupling to or adopting Sha7nawy (or any single gateway).
 
 ---
 
@@ -17,7 +17,7 @@
   - Structured error codes (`SH-4001/4002` auth, `SH-4010` validation, `SH-4021` invalid phone, `SH-4022` invalid amount).
 - **Non-Coupling Rule:**
   - Neither `Sha7nawy` names, `SH-*` error codes, `X-Sha7nawy-*` headers, nor Sha7nawy endpoints appear in `packages/shared`, `apps/api` domain entities, Prisma schema, or `apps/web` components.
-  - All gateway-specific details stay inside a dedicated future adapter (`Sha7nawyAdapter`, `PaymobAdapter`, `FawryAdapter`, `TapAdapter`, `StripeAdapter`) implementing `OnlinePaymentAdapter`.
+  - All gateway-specific details stay inside a dedicated future adapter (`Sha7nawyAdapter`, `PaymobAdapter`, `FawryAdapter`, `TapAdapter`, `StripeAdapter`) implementing `OnlinePaymentProvider`.
   - **Security Correction vs Collection Sample:** Even when a gateway documents an initiation key as a "Public Key", all `createIntent` and `confirmIntent` requests in this platform MUST originate from `apps/api` (never directly from browser JavaScript), keeping merchant credentials, `order_id` generation, and `EGP` amount calculation strictly server-controlled.
 
 ---
@@ -72,10 +72,14 @@ export interface NormalizedPaymentIntent {
   providerReference?: string | null;
   amount: string;          // Exact Decimal(12, 2) string, e.g. "250.00"
   currency: 'EGP';
-  status: 'PENDING' | 'PAID' | 'FAILED';
+  status: 'PENDING' | 'PAID' | 'FAILED'; // Intent attempt outcome (maps into PaymentStatus: UNPAID | PENDING | PAID | FAILED | PARTIALLY_REFUNDED | REFUNDED)
   nextAction: PaymentNextAction;
 }
 ```
+
+### Canonical `PaymentStatus` vs Provider Intent States
+- **Domain `PaymentStatus` (`packages/shared` & Prisma):** Strictly `UNPAID | PENDING | PAID | FAILED | PARTIALLY_REFUNDED | REFUNDED` (`ARCHITECTURE.md` & `DECISIONS_APPROVED.md`).
+- **Gateway State Mapping:** `NormalizedPaymentIntent.status` (`'PENDING' | 'PAID' | 'FAILED'`) represents a single initiation/confirm attempt's immediate result. External gateway link/order cancellation (`'CANCELLED'` at the gateway or `cancelIntent()`) maps to domain `PaymentStatus = 'FAILED'` (recording `'CANCELLED'` as the `PaymentTransaction` audit reason), never adding `'CANCELLED'` to `PaymentStatus`.
 
 ### UI Rendering Contract by `nextAction.type`
 - `CASH_COLLECTION_PENDING`: Shows exact `EGP` amount due to the assigned Driver at pickup/boarding; Driver records collection in Driver Portal (`Payment Collection` screen).
@@ -106,7 +110,7 @@ Mobile networks on highways drop packets and users double-tap pay buttons. The a
 
 ### 4.1 Raw-Body HMAC-SHA256 Signature Verification
 - The webhook controller (`/api/v1/webhooks/payments/:providerKey`) MUST mount with raw request buffer capture enabled (NestJS `rawBody: true`, preserving exact wire bytes before JSON parsing or key-reordering).
-- Signature verification inside `OnlinePaymentAdapter.verifyAndParseWebhook(...)`:
+- Signature verification inside `OnlinePaymentProvider.verifyAndParseWebhook(...)`:
   1. Extract signature header (normalized lowercase) and strip any optional algorithm prefix (`sha256=`) if the adapter specifies one.
   2. Compute `crypto.createHmac('sha256', serverSecret).update(rawBodyBuffer).digest()` (or exact hex/base64 buffer matching provider spec).
   3. Reject immediately if header is missing, non-hex/malformed, or byte length differs from computed digest.
@@ -125,7 +129,7 @@ Before `PaymentsModule` transitions any `Payment` from `UNPAID` / `PENDING` to `
 3. **Reference Match:** `merchantOrderId` (or `providerReference`) matches the locked `Payment` record.
 4. **Currency Check:** Normalized uppercase `currency === payment.currency` (`EGP`). Mismatch marks transaction as flagged anomaly, alerts Admin, and refuses `PAID` transition.
 5. **Exact Decimal Amount Check:** `new Decimal(receivedAmount).equals(payment.expectedAmount)`. Rejects any discrepancy (partial/tampered amount) without floating-point rounding drift.
-6. **Valid Transition Guard:** Only `UNPAID` or `PENDING` may transition to `PAID`; terminal states (`PAID`, `REFUNDED`, `CANCELLED`) remain immutable (unexpected late payment on an `EXPIRED`/`CANCELLED` booking logs a `LATE_PAYMENT_NEEDS_RECONCILIATION` Admin alert rather than silently overbooking released seats!).
+6. **Valid Transition Guard:** Only `UNPAID` or `PENDING` (or a failed retry re-initiated into `PENDING`) may transition to `PAID`; terminal/settled `PaymentStatus` states (`PAID`, `PARTIALLY_REFUNDED`, `REFUNDED`) remain immutable for payment settlement (unexpected late gateway capture on an already `EXPIRED`/`CANCELLED` booking logs a `LATE_PAYMENT_NEEDS_RECONCILIATION` Admin alert rather than silently overbooking released seats!).
 
 **Fallback Reconciliation:**
 - When a customer returns to `success_url` / `fail_url`, when a `PENDING` online payment nears `holdExpiresAt`, or when a webhook timestamp fails skew validation, `PaymentsModule` calls `adapter.fetchPaymentStatus({ merchantOrderId, providerReference })` using the server-only secret credential and applies the identical 6-step verification checklist.
@@ -185,14 +189,14 @@ export interface VerifiedWebhookResult {
   rawStatus: string;
 }
 
-export interface OnlinePaymentAdapter {
+export interface OnlinePaymentProvider {
   readonly providerKey: string;
   readonly supportedIntentTypes: Array<Exclude<PaymentNextAction['type'], 'CASH_COLLECTION_PENDING'>>;
   createIntent(input: CreateOnlinePaymentInput): Promise<NormalizedPaymentIntent>;
   confirmIntent?(input: { merchantOrderId: string; providerReference: string }): Promise<NormalizedPaymentIntent>;
   cancelIntent?(input: { merchantOrderId: string; providerReference?: string }): Promise<{ cancelled: boolean }>;
   fetchPaymentStatus(input: { merchantOrderId: string; providerReference?: string }): Promise<{
-    status: 'PENDING' | 'PAID' | 'FAILED' | 'CANCELLED';
+    providerStatus: 'PENDING' | 'PAID' | 'FAILED' | 'CANCELLED'; // PaymentsModule maps 'CANCELLED' -> domain PaymentStatus 'FAILED'
     amount: string;
     currency: string;
     providerTransactionId?: string | null;
