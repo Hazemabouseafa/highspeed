@@ -5,15 +5,22 @@ import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { validateEnv, type AppEnv } from './config/env';
 import { AuditModule } from './modules/audit/audit.module';
+import { AuthModule } from './modules/auth/auth.module';
 import { HealthModule } from './modules/health/health.module';
 import { PrismaModule } from './modules/prisma/prisma.module';
+import { JwtAuthGuard } from './modules/rbac/guards/jwt-auth.guard';
+import { PermissionsGuard } from './modules/rbac/guards/permissions.guard';
+import { RolesGuard } from './modules/rbac/guards/roles.guard';
+import { RbacModule } from './modules/rbac/rbac.module';
 import { RedisModule } from './modules/redis/redis.module';
 import { SettingsModule } from './modules/settings/settings.module';
+import { UsersModule } from './modules/users/users.module';
 
 @Module({
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
+      ignoreEnvFile: process.env.NODE_ENV === 'test',
       validate: validateEnv,
     }),
     ThrottlerModule.forRootAsync({
@@ -32,6 +39,9 @@ import { SettingsModule } from './modules/settings/settings.module';
     RedisModule,
     AuditModule,
     SettingsModule,
+    RbacModule,
+    AuthModule,
+    UsersModule,
     HealthModule,
   ],
   providers: [
@@ -42,6 +52,18 @@ import { SettingsModule } from './modules/settings/settings.module';
     {
       provide: APP_GUARD,
       useClass: ThrottlerGuard,
+    },
+    {
+      provide: APP_GUARD,
+      useClass: JwtAuthGuard,
+    },
+    {
+      provide: APP_GUARD,
+      useClass: RolesGuard,
+    },
+    {
+      provide: APP_GUARD,
+      useClass: PermissionsGuard,
     },
   ],
 })

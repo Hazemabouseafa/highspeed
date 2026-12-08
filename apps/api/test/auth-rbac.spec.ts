@@ -1,0 +1,1134 @@
+import { randomUUID } from 'node:crypto';
+import { ForbiddenException, type INestApplication } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { Test } from '@nestjs/testing';
+import { UserRole } from '@smart-fleet/shared/enums';
+import request from 'supertest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AppModule } from '../src/app.module';
+import { configureApp } from '../src/bootstrap';
+import { validateEnv } from '../src/config/env';
+import { PasswordService } from '../src/modules/auth/password.service';
+import { PrismaService } from '../src/modules/prisma/prisma.service';
+import { OwnershipService } from '../src/modules/rbac/ownership.service';
+import {
+  DEFAULT_ROLE_PERMISSIONS,
+  PERMISSIONS,
+  PERMISSION_CATALOG,
+  SYSTEM_ROLE_DEFINITIONS,
+} from '../src/modules/rbac/rbac.constants';
+import type { AuthenticatedUser } from '../src/modules/rbac/rbac.decorators';
+import { RedisService } from '../src/modules/redis/redis.service';
+
+interface MockUserRow {
+  id: string;
+  email: string | null;
+  phone: string;
+  passwordHash: string;
+  fullName: string;
+  primaryRole: 'CUSTOMER' | 'DRIVER' | 'ADMIN';
+  status: 'ACTIVE' | 'SUSPENDED' | 'ARCHIVED';
+  preferredLocale: string;
+  emailVerifiedAt: Date | null;
+  phoneVerifiedAt: Date | null;
+  lastLoginAt: Date | null;
+  archivedAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+interface MockSessionRow {
+  id: string;
+  userId: string;
+  refreshTokenHash: string;
+  tokenFamilyId: string;
+  userAgent: string | null;
+  ipAddress: string | null;
+  expiresAt: Date;
+  revokedAt: Date | null;
+  replacedBySessionId: string | null;
+  createdAt: Date;
+}
+
+interface MockRoleRow {
+  id: string;
+  key: string;
+  baseRole: 'CUSTOMER' | 'DRIVER' | 'ADMIN';
+  nameAr: string;
+  nameEn: string;
+  description: string | null;
+  isSystem: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+interface MockPermissionRow {
+  id: string;
+  code: string;
+  resource: string;
+  action: string;
+  description: string | null;
+  createdAt: Date;
+}
+
+interface MockRolePermissionRow {
+  id: string;
+  roleId: string;
+  permissionId: string;
+  grantedAt: Date;
+}
+
+interface MockAuditLogRow {
+  id: string;
+  actorUserId: string | null;
+  actorRole: 'CUSTOMER' | 'DRIVER' | 'ADMIN' | null;
+  action: string;
+  entityType: string;
+  entityId: string | null;
+  beforeState: unknown;
+  afterState: unknown;
+  ipAddress: string | null;
+  userAgent: string | null;
+  traceId: string | null;
+  createdAt: Date;
+}
+
+function extractCookieValue(setCookieHeaders: string[] | string | undefined, name: string): string | null {
+  const list = Array.isArray(setCookieHeaders)
+    ? setCookieHeaders
+    : setCookieHeaders
+      ? [setCookieHeaders]
+      : [];
+  for (const header of list) {
+    const [pair] = header.split(';');
+    if (!pair) continue;
+    const eqIndex = pair.indexOf('=');
+    if (eqIndex === -1) continue;
+    const cookieName = pair.slice(0, eqIndex).trim();
+    if (cookieName === name) {
+      return decodeURIComponent(pair.slice(eqIndex + 1));
+    }
+  }
+  return null;
+}
+
+function extractRawCookieLine(setCookieHeaders: string[] | string | undefined, name: string): string | null {
+  const list = Array.isArray(setCookieHeaders)
+    ? setCookieHeaders
+    : setCookieHeaders
+      ? [setCookieHeaders]
+      : [];
+  for (const header of list) {
+    if (header.startsWith(`${name}=`)) {
+      return header;
+    }
+  }
+  return null;
+}
+
+function createInMemoryPrisma() {
+  const users: MockUserRow[] = [];
+  const drivers: Array<{ id: string; userId: string; status: string }> = [];
+  const sessions: MockSessionRow[] = [];
+  const roles: MockRoleRow[] = [];
+  const permissions: MockPermissionRow[] = [];
+  const rolePermissions: MockRolePermissionRow[] = [];
+  const userRoleAssignments: Array<{ id: string; userId: string; roleId: string }> = [];
+  const systemSettings: Array<{
+    id: string;
+    key: string;
+    value: unknown;
+    category: string;
+    description: string | null;
+    updatedByUserId: string | null;
+    createdAt: Date;
+    updatedAt: Date;
+  }> = [];
+  const auditLogs: MockAuditLogRow[] = [];
+
+  for (const perm of PERMISSION_CATALOG) {
+    permissions.push({
+      id: randomUUID(),
+      code: perm.code,
+      resource: perm.resource,
+      action: perm.action,
+      description: perm.description,
+      createdAt: new Date(),
+    });
+  }
+
+  for (const roleDef of SYSTEM_ROLE_DEFINITIONS) {
+    const roleId = randomUUID();
+    roles.push({
+      id: roleId,
+      key: roleDef.key,
+      baseRole: roleDef.baseRole,
+      nameAr: roleDef.nameAr,
+      nameEn: roleDef.nameEn,
+      description: roleDef.description,
+      isSystem: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    for (const permCode of DEFAULT_ROLE_PERMISSIONS[roleDef.baseRole]) {
+      const perm = permissions.find((p) => p.code === permCode);
+      if (perm) {
+        rolePermissions.push({
+          id: randomUUID(),
+          roleId,
+          permissionId: perm.id,
+          grantedAt: new Date(),
+        });
+      }
+    }
+  }
+
+  function hydrateUser(user: MockUserRow, include?: Record<string, unknown>) {
+    const out: Record<string, unknown> = { ...user };
+    if (include?.driverProfile) {
+      const drv = drivers.find((d) => d.userId === user.id) ?? null;
+      out.driverProfile = drv ? { id: drv.id, status: drv.status } : null;
+    }
+    return out;
+  }
+
+  function applySelect<T extends Record<string, unknown>>(row: T, select?: Record<string, unknown>): T {
+    if (!select) return row;
+    const picked: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(select)) {
+      if (v === true) {
+        picked[k] = row[k];
+      } else if (v && typeof v === 'object' && row[k] && typeof row[k] === 'object') {
+        picked[k] = applySelect(row[k] as Record<string, unknown>, (v as { select?: Record<string, unknown> }).select);
+      } else if (v && typeof v === 'object') {
+        picked[k] = row[k] ?? null;
+      }
+    }
+    return picked as T;
+  }
+
+  function matchesWhereUser(u: MockUserRow, where: Record<string, unknown>): boolean {
+    if (!where) return true;
+    if (where.id && u.id !== where.id) return false;
+    if (where.primaryRole && u.primaryRole !== where.primaryRole) return false;
+    if (where.status && u.status !== where.status) return false;
+    if (Array.isArray(where.OR)) {
+      const anyMatch = where.OR.some((clause: Record<string, unknown>) => {
+        for (const [field, cond] of Object.entries(clause)) {
+          const val = String((u as unknown as Record<string, unknown>)[field] ?? '').toLowerCase();
+          if (typeof cond === 'string' && val === cond.toLowerCase()) return true;
+          if (cond && typeof cond === 'object' && 'contains' in cond) {
+            const needle = String((cond as { contains: string }).contains).toLowerCase();
+            if (val.includes(needle)) return true;
+          }
+        }
+        return false;
+      });
+      if (!anyMatch) return false;
+    }
+    return true;
+  }
+
+  const prismaCore = {
+    users,
+    drivers,
+    sessions,
+    roles,
+    permissions,
+    rolePermissions,
+    auditLogs,
+    ping: vi.fn().mockResolvedValue({
+      dbOk: true,
+      postgisOk: true,
+      postgisVersion: '3.4 USE_GEOS=1',
+      latencyMs: 1,
+    }),
+    user: {
+      findUnique: vi.fn().mockImplementation(async ({ where, include, select }) => {
+        const found = users.find((u) => {
+          if (where.id) return u.id === where.id;
+          if (where.phone) return u.phone === where.phone;
+          if (where.email) return u.email?.toLowerCase() === String(where.email).toLowerCase();
+          return false;
+        });
+        if (!found) return null;
+        const hydrated = hydrateUser(found, include);
+        return select ? applySelect(hydrated, select) : hydrated;
+      }),
+      findFirst: vi.fn().mockImplementation(async ({ where }) => {
+        return (
+          users.find((u) => {
+            if (Array.isArray(where?.OR)) {
+              return where.OR.some(
+                (clause: { phone?: string; email?: string }) =>
+                  (clause.phone && u.phone === clause.phone) ||
+                  (clause.email && u.email?.toLowerCase() === clause.email.toLowerCase()),
+              );
+            }
+            return matchesWhereUser(u, where);
+          }) ?? null
+        );
+      }),
+      findMany: vi.fn().mockImplementation(async ({ where, skip = 0, take = 20, select } = {}) => {
+        const filtered = users
+          .filter((u) => matchesWhereUser(u, where))
+          .slice(skip, skip + take)
+          .map((u) => {
+            const hydrated = hydrateUser(u, { driverProfile: true });
+            return select ? applySelect(hydrated, select) : hydrated;
+          });
+        return filtered;
+      }),
+      count: vi.fn().mockImplementation(async ({ where } = {}) => {
+        return users.filter((u) => matchesWhereUser(u, where)).length;
+      }),
+      create: vi.fn().mockImplementation(async ({ data }) => {
+        const now = new Date();
+        const created: MockUserRow = {
+          id: data.id ?? randomUUID(),
+          email: data.email ?? null,
+          phone: data.phone,
+          passwordHash: data.passwordHash,
+          fullName: data.fullName,
+          primaryRole: data.primaryRole ?? 'CUSTOMER',
+          status: data.status ?? 'ACTIVE',
+          preferredLocale: data.preferredLocale ?? 'ar',
+          emailVerifiedAt: data.emailVerifiedAt ?? null,
+          phoneVerifiedAt: data.phoneVerifiedAt ?? null,
+          lastLoginAt: data.lastLoginAt ?? null,
+          archivedAt: data.archivedAt ?? null,
+          createdAt: now,
+          updatedAt: now,
+        };
+        users.push(created);
+        return { ...created };
+      }),
+      update: vi.fn().mockImplementation(async ({ where, data, select }) => {
+        const idx = users.findIndex((u) => u.id === where.id);
+        if (idx === -1) throw new Error('Record not found');
+        const target = users[idx]!;
+        const updated: MockUserRow = {
+          ...target,
+          ...data,
+          updatedAt: new Date(),
+        };
+        users[idx] = updated;
+        const hydrated = hydrateUser(updated, { driverProfile: true });
+        return select ? applySelect(hydrated, select) : hydrated;
+      }),
+    },
+    userSession: {
+      create: vi.fn().mockImplementation(async ({ data }) => {
+        const created: MockSessionRow = {
+          id: data.id ?? randomUUID(),
+          userId: data.userId,
+          refreshTokenHash: data.refreshTokenHash,
+          tokenFamilyId: data.tokenFamilyId,
+          userAgent: data.userAgent ?? null,
+          ipAddress: data.ipAddress ?? null,
+          expiresAt: data.expiresAt,
+          revokedAt: data.revokedAt ?? null,
+          replacedBySessionId: data.replacedBySessionId ?? null,
+          createdAt: new Date(),
+        };
+        sessions.push(created);
+        return { ...created };
+      }),
+      findUnique: vi.fn().mockImplementation(async ({ where, include }) => {
+        const found = sessions.find(
+          (s) =>
+            (where.id && s.id === where.id) ||
+            (where.refreshTokenHash && s.refreshTokenHash === where.refreshTokenHash),
+        );
+        if (!found) return null;
+        if (include?.user) {
+          const user = users.find((u) => u.id === found.userId) ?? null;
+          return { ...found, user: user ? hydrateUser(user, { driverProfile: true }) : null };
+        }
+        return { ...found };
+      }),
+      updateMany: vi.fn().mockImplementation(async ({ where, data }) => {
+        let count = 0;
+        for (const s of sessions) {
+          if (where.id && s.id !== where.id) continue;
+          if (where.userId && s.userId !== where.userId) continue;
+          if (where.tokenFamilyId && s.tokenFamilyId !== where.tokenFamilyId) continue;
+          if (where.revokedAt === null && s.revokedAt !== null) continue;
+          Object.assign(s, data);
+          count += 1;
+        }
+        return { count };
+      }),
+    },
+    role: {
+      findUnique: vi.fn().mockImplementation(async ({ where, include }) => {
+        const role = roles.find((r) => (where.id && r.id === where.id) || (where.key && r.key === where.key));
+        if (!role) return null;
+        if (include?.rolePermissions) {
+          const rps = rolePermissions
+            .filter((rp) => rp.roleId === role.id)
+            .map((rp) => ({
+              ...rp,
+              permission: permissions.find((p) => p.id === rp.permissionId)!,
+            }));
+          return { ...role, rolePermissions: rps };
+        }
+        return { ...role };
+      }),
+      findMany: vi.fn().mockImplementation(async ({ where, include } = {}) => {
+        return roles
+          .filter((r) => {
+            if (where?.key && r.key !== where.key) return false;
+            if (where?.baseRole && r.baseRole !== where.baseRole) return false;
+            return true;
+          })
+          .map((role) => {
+            if (include?.rolePermissions) {
+              const rps = rolePermissions
+                .filter((rp) => rp.roleId === role.id)
+                .map((rp) => ({
+                  ...rp,
+                  permission: permissions.find((p) => p.id === rp.permissionId)!,
+                }));
+              return { ...role, rolePermissions: rps };
+            }
+            return { ...role };
+          });
+      }),
+      upsert: vi.fn().mockImplementation(async ({ where, create }) => {
+        const existing = roles.find((r) => r.key === where.key);
+        if (existing) return { ...existing };
+        const created: MockRoleRow = {
+          id: randomUUID(),
+          ...create,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        };
+        roles.push(created);
+        return { ...created };
+      }),
+    },
+    permission: {
+      findMany: vi.fn().mockImplementation(async ({ where } = {}) => {
+        if (where?.code?.in) {
+          const allowed = new Set<string>(where.code.in);
+          return permissions.filter((p) => allowed.has(p.code));
+        }
+        return [...permissions];
+      }),
+      upsert: vi.fn().mockImplementation(async ({ where, create, update }) => {
+        const existing = permissions.find((p) => p.code === where.code);
+        if (existing) {
+          Object.assign(existing, update);
+          return { ...existing };
+        }
+        const created: MockPermissionRow = {
+          id: randomUUID(),
+          ...create,
+          createdAt: new Date(),
+        };
+        permissions.push(created);
+        return { ...created };
+      }),
+    },
+    rolePermission: {
+      deleteMany: vi.fn().mockImplementation(async ({ where }) => {
+        let removed = 0;
+        for (let i = rolePermissions.length - 1; i >= 0; i -= 1) {
+          if (where.roleId && rolePermissions[i]!.roleId !== where.roleId) continue;
+          rolePermissions.splice(i, 1);
+          removed += 1;
+        }
+        return { count: removed };
+      }),
+      createMany: vi.fn().mockImplementation(async ({ data }) => {
+        let count = 0;
+        for (const item of data as Array<{ roleId: string; permissionId: string }>) {
+          const dup = rolePermissions.some(
+            (rp) => rp.roleId === item.roleId && rp.permissionId === item.permissionId,
+          );
+          if (!dup) {
+            rolePermissions.push({
+              id: randomUUID(),
+              roleId: item.roleId,
+              permissionId: item.permissionId,
+              grantedAt: new Date(),
+            });
+            count += 1;
+          }
+        }
+        return { count };
+      }),
+    },
+    userRoleAssignment: {
+      findMany: vi.fn().mockImplementation(async ({ where } = {}) => {
+        return userRoleAssignments
+          .filter((ura) => !where?.userId || ura.userId === where.userId)
+          .map((ura) => {
+            const role = roles.find((r) => r.id === ura.roleId)!;
+            const rps = rolePermissions
+              .filter((rp) => rp.roleId === role.id)
+              .map((rp) => ({
+                ...rp,
+                permission: permissions.find((p) => p.id === rp.permissionId)!,
+              }));
+            return { ...ura, role: { ...role, rolePermissions: rps } };
+          });
+      }),
+    },
+    systemSetting: {
+      findUnique: vi.fn().mockImplementation(async ({ where }) => {
+        return systemSettings.find((s) => s.key === where.key) ?? null;
+      }),
+      upsert: vi.fn().mockImplementation(async ({ where, create, update }) => {
+        const existing = systemSettings.find((s) => s.key === where.key);
+        if (existing) {
+          if (Object.keys(update).length > 0) {
+            Object.assign(existing, update, { updatedAt: new Date() });
+          }
+          return existing;
+        }
+        const created = {
+          id: randomUUID(),
+          key: create.key,
+          value: create.value,
+          category: create.category,
+          description: create.description ?? null,
+          updatedByUserId: create.updatedByUserId ?? null,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        };
+        systemSettings.push(created);
+        return created;
+      }),
+    },
+    auditLog: {
+      create: vi.fn().mockImplementation(async ({ data }) => {
+        const created: MockAuditLogRow = {
+          id: randomUUID(),
+          actorUserId: data.actorUserId ?? null,
+          actorRole: data.actorRole ?? null,
+          action: data.action,
+          entityType: data.entityType,
+          entityId: data.entityId ?? null,
+          beforeState: data.beforeState ?? null,
+          afterState: data.afterState ?? null,
+          ipAddress: data.ipAddress ?? null,
+          userAgent: data.userAgent ?? null,
+          traceId: data.traceId ?? null,
+          createdAt: new Date(),
+        };
+        auditLogs.push(created);
+        return created;
+      }),
+      findMany: vi.fn().mockImplementation(async ({ where, skip = 0, take = 20 } = {}) => {
+        return [...auditLogs]
+          .reverse()
+          .filter((log) => {
+            if (where?.action && log.action !== where.action) return false;
+            if (where?.entityType && log.entityType !== where.entityType) return false;
+            if (where?.actorUserId && log.actorUserId !== where.actorUserId) return false;
+            if (where?.entityId && log.entityId !== where.entityId) return false;
+            return true;
+          })
+          .slice(skip, skip + take);
+      }),
+      count: vi.fn().mockImplementation(async ({ where } = {}) => {
+        return auditLogs.filter((log) => {
+          if (where?.action && log.action !== where.action) return false;
+          if (where?.entityType && log.entityType !== where.entityType) return false;
+          if (where?.actorUserId && log.actorUserId !== where.actorUserId) return false;
+          if (where?.entityId && log.entityId !== where.entityId) return false;
+          return true;
+        }).length;
+      }),
+    },
+  };
+
+  return {
+    ...prismaCore,
+    $transaction: async <T>(fn: (tx: typeof prismaCore) => Promise<T>): Promise<T> => fn(prismaCore),
+  };
+}
+
+describe('AuthModule, RbacModule, Admin Endpoints & Ownership (TDD)', () => {
+  let app: INestApplication | undefined;
+  let prismaMock: ReturnType<typeof createInMemoryPrisma>;
+  let passwordService: PasswordService;
+
+  beforeEach(async () => {
+    prismaMock = createInMemoryPrisma();
+    passwordService = new PasswordService();
+
+    const moduleRef = await Test.createTestingModule({
+      imports: [
+        ConfigModule.forRoot({
+          isGlobal: true,
+          ignoreEnvFile: true,
+          load: [
+            () =>
+              validateEnv({
+                NODE_ENV: 'test',
+                PORT: '4000',
+                DATABASE_URL: 'postgresql://fleet:test_pass@127.0.0.1:5432/smart_fleet',
+                REDIS_URL: 'redis://:test_pass@127.0.0.1:6379',
+                CORS_ORIGINS: 'http://localhost:3000,http://127.0.0.1:3000',
+                GPS_PROVIDER: 'mock',
+                JWT_ACCESS_SECRET: 'test_access_secret_key_at_least_32_characters_long',
+                JWT_REFRESH_SECRET: 'test_refresh_secret_key_at_least_32_characters_long',
+                COOKIE_SECURE: 'false',
+                SKIP_DB_CONNECT_ON_BOOT: 'true',
+              }),
+          ],
+        }),
+        AppModule,
+      ],
+    })
+      .overrideProvider(PrismaService)
+      .useValue(prismaMock)
+      .overrideProvider(RedisService)
+      .useValue({
+        ping: vi.fn().mockResolvedValue({ ok: true, latencyMs: 1 }),
+      })
+      .compile();
+
+    app = moduleRef.createNestApplication();
+    configureApp(app, { corsOrigins: ['http://localhost:3000', 'http://127.0.0.1:3000'] });
+    await app.init();
+  });
+
+  afterEach(async () => {
+    if (app) {
+      await app.close();
+      app = undefined;
+    }
+  });
+
+  async function seedUser(opts: {
+    phone: string;
+    email?: string | null;
+    password: string;
+    fullName: string;
+    primaryRole: 'CUSTOMER' | 'DRIVER' | 'ADMIN';
+    status?: 'ACTIVE' | 'SUSPENDED' | 'ARCHIVED';
+    driverId?: string;
+  }) {
+    const id = randomUUID();
+    const passwordHash = await passwordService.hashPassword(opts.password);
+    prismaMock.users.push({
+      id,
+      email: opts.email ?? null,
+      phone: opts.phone,
+      passwordHash,
+      fullName: opts.fullName,
+      primaryRole: opts.primaryRole,
+      status: opts.status ?? 'ACTIVE',
+      preferredLocale: 'ar',
+      emailVerifiedAt: null,
+      phoneVerifiedAt: null,
+      lastLoginAt: null,
+      archivedAt: opts.status === 'ARCHIVED' ? new Date() : null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    if (opts.primaryRole === 'DRIVER') {
+      prismaMock.drivers.push({
+        id: opts.driverId ?? randomUUID(),
+        userId: id,
+        status: 'ACTIVE',
+      });
+    }
+    return { id, driverId: prismaMock.drivers.find((d) => d.userId === id)?.id ?? null };
+  }
+
+  it('keeps /health, /ready, and /settings/public public while rejecting unauthenticated /admin/* and /auth/me with 401', async () => {
+    await request(app!.getHttpServer()).get('/api/v1/health').expect(200);
+    await request(app!.getHttpServer()).get('/api/v1/ready').expect(200);
+    await request(app!.getHttpServer()).get('/api/v1/settings/public').expect(200);
+
+    await request(app!.getHttpServer()).get('/api/v1/auth/me').expect(401);
+    await request(app!.getHttpServer()).get('/api/v1/admin/settings').expect(401);
+    await request(app!.getHttpServer()).patch('/api/v1/admin/settings').send({}).expect(401);
+    await request(app!.getHttpServer()).get('/api/v1/admin/users').expect(401);
+    await request(app!.getHttpServer()).get('/api/v1/admin/roles').expect(401);
+    await request(app!.getHttpServer()).get('/api/v1/admin/permissions').expect(401);
+    await request(app!.getHttpServer()).get('/api/v1/admin/audit-logs').expect(401);
+  });
+
+  it('POST /api/v1/auth/register enforces least-privilege CUSTOMER role even when client injects ADMIN', async () => {
+    const res = await request(app!.getHttpServer())
+      .post('/api/v1/auth/register')
+      .send({
+        fullName: 'أحمد محمود',
+        phone: '01012345678',
+        email: 'ahmed@smartfleet.eg',
+        password: 'CustomerPass#2026',
+        role: 'ADMIN',
+        primaryRole: 'ADMIN',
+        status: 'SUSPENDED',
+      })
+      .expect(201);
+
+    expect(res.body.user.primaryRole).toBe(UserRole.CUSTOMER);
+    expect(res.body.user.status).toBe('ACTIVE');
+    expect(res.body.user.phone).toBe('+201012345678');
+    expect(res.body.user.passwordHash).toBeUndefined();
+    expect(JSON.stringify(res.body)).not.toContain('scrypt$');
+    expect(typeof res.body.accessToken).toBe('string');
+
+    const refreshCookie = extractRawCookieLine(res.headers['set-cookie'], 'sf_refresh_token');
+    const csrfCookie = extractRawCookieLine(res.headers['set-cookie'], 'sf_csrf_token');
+    expect(refreshCookie).toContain('HttpOnly');
+    expect(refreshCookie).toContain('SameSite=Lax');
+    expect(refreshCookie).toContain('Path=/api/v1/auth');
+    expect(csrfCookie).not.toContain('HttpOnly');
+    expect(csrfCookie).toContain('Path=/');
+
+    // Duplicate phone registration must be rejected with 409
+    await request(app!.getHttpServer())
+      .post('/api/v1/auth/register')
+      .send({
+        fullName: 'أحمد ثاني',
+        phone: '+201012345678',
+        password: 'CustomerPass#2026',
+      })
+      .expect(409);
+  });
+
+  it('POST /api/v1/auth/login supports Egypt phone or email, blocks SUSPENDED/ARCHIVED users, and never leaks passwordHash', async () => {
+    await seedUser({
+      phone: '+201122334455',
+      email: 'customer.one@smartfleet.eg',
+      password: 'ValidUser#123',
+      fullName: 'سارة علي',
+      primaryRole: 'CUSTOMER',
+      status: 'ACTIVE',
+    });
+    await seedUser({
+      phone: '+201233445566',
+      email: 'suspended@smartfleet.eg',
+      password: 'ValidUser#123',
+      fullName: 'حساب موقوف',
+      primaryRole: 'CUSTOMER',
+      status: 'SUSPENDED',
+    });
+    await seedUser({
+      phone: '+201533445566',
+      email: 'archived@smartfleet.eg',
+      password: 'ValidUser#123',
+      fullName: 'حساب مؤرشف',
+      primaryRole: 'DRIVER',
+      status: 'ARCHIVED',
+    });
+
+    const phoneLogin = await request(app!.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({ identifier: '01122334455', password: 'ValidUser#123' })
+      .expect(200);
+    expect(phoneLogin.body.user.phone).toBe('+201122334455');
+    expect(phoneLogin.body.user.passwordHash).toBeUndefined();
+    expect(typeof phoneLogin.body.accessToken).toBe('string');
+
+    const emailLogin = await request(app!.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({ identifier: 'CUSTOMER.ONE@SMARTFLEET.EG', password: 'ValidUser#123' })
+      .expect(200);
+    expect(emailLogin.body.user.email).toBe('customer.one@smartfleet.eg');
+    expect(emailLogin.body.user.passwordHash).toBeUndefined();
+
+    await request(app!.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({ identifier: '01122334455', password: 'WrongPassword!' })
+      .expect(401);
+
+    const suspendedRes = await request(app!.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({ identifier: '01233445566', password: 'ValidUser#123' });
+    expect([401, 403]).toContain(suspendedRes.status);
+    expect(extractCookieValue(suspendedRes.headers['set-cookie'], 'sf_refresh_token')).toBeNull();
+
+    const archivedRes = await request(app!.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({ identifier: 'archived@smartfleet.eg', password: 'ValidUser#123' });
+    expect([401, 403]).toContain(archivedRes.status);
+    expect(extractCookieValue(archivedRes.headers['set-cookie'], 'sf_refresh_token')).toBeNull();
+  });
+
+  it('enforces CSRF double-submit + Origin validation and refresh token rotation with reuse family revocation', async () => {
+    await seedUser({
+      phone: '+201099887766',
+      email: 'rotate@smartfleet.eg',
+      password: 'RotatePass#2026',
+      fullName: 'محمد حسن',
+      primaryRole: 'CUSTOMER',
+    });
+
+    const loginRes = await request(app!.getHttpServer())
+      .post('/api/v1/auth/login')
+      .set('Origin', 'http://localhost:3000')
+      .send({ identifier: '01099887766', password: 'RotatePass#2026' })
+      .expect(200);
+
+    const refreshToken1 = extractCookieValue(loginRes.headers['set-cookie'], 'sf_refresh_token')!;
+    const csrfToken1 = extractCookieValue(loginRes.headers['set-cookie'], 'sf_csrf_token')!;
+    expect(refreshToken1).toBeTruthy();
+    expect(csrfToken1).toBeTruthy();
+
+    // Missing CSRF header -> 403
+    await request(app!.getHttpServer())
+      .post('/api/v1/auth/refresh')
+      .set('Origin', 'http://localhost:3000')
+      .set('Cookie', [`sf_refresh_token=${refreshToken1}`, `sf_csrf_token=${csrfToken1}`])
+      .expect(403);
+
+    // Mismatched CSRF header -> 403
+    await request(app!.getHttpServer())
+      .post('/api/v1/auth/refresh')
+      .set('Origin', 'http://localhost:3000')
+      .set('x-csrf-token', 'wrong_csrf_token')
+      .set('Cookie', [`sf_refresh_token=${refreshToken1}`, `sf_csrf_token=${csrfToken1}`])
+      .expect(403);
+
+    // Disallowed Origin -> 403
+    await request(app!.getHttpServer())
+      .post('/api/v1/auth/refresh')
+      .set('Origin', 'https://evil-attacker.example.com')
+      .set('x-csrf-token', csrfToken1)
+      .set('Cookie', [`sf_refresh_token=${refreshToken1}`, `sf_csrf_token=${csrfToken1}`])
+      .expect(403);
+
+    // Valid refresh rotates cookie and returns new accessToken
+    const refreshRes = await request(app!.getHttpServer())
+      .post('/api/v1/auth/refresh')
+      .set('Origin', 'http://localhost:3000')
+      .set('x-csrf-token', csrfToken1)
+      .set('Cookie', [`sf_refresh_token=${refreshToken1}`, `sf_csrf_token=${csrfToken1}`])
+      .expect(200);
+
+    const refreshToken2 = extractCookieValue(refreshRes.headers['set-cookie'], 'sf_refresh_token')!;
+    const csrfToken2 = extractCookieValue(refreshRes.headers['set-cookie'], 'sf_csrf_token')!;
+    expect(refreshToken2).toBeTruthy();
+    expect(refreshToken2).not.toBe(refreshToken1);
+    expect(typeof refreshRes.body.accessToken).toBe('string');
+
+    // Reuse detection: replaying refreshToken1 triggers family-wide revocation + AuditLog!
+    await request(app!.getHttpServer())
+      .post('/api/v1/auth/refresh')
+      .set('Origin', 'http://localhost:3000')
+      .set('x-csrf-token', csrfToken1)
+      .set('Cookie', [`sf_refresh_token=${refreshToken1}`, `sf_csrf_token=${csrfToken1}`])
+      .expect(401);
+
+    const reuseAudit = prismaMock.auditLogs.find((a) => a.action === 'AUTH_REFRESH_REUSE_DETECTED');
+    expect(reuseAudit).toBeDefined();
+
+    // Even the previously legitimate rotated token refreshToken2 MUST now be rejected (family revoked)!
+    await request(app!.getHttpServer())
+      .post('/api/v1/auth/refresh')
+      .set('Origin', 'http://localhost:3000')
+      .set('x-csrf-token', csrfToken2)
+      .set('Cookie', [`sf_refresh_token=${refreshToken2}`, `sf_csrf_token=${csrfToken2}`])
+      .expect(401);
+  });
+
+  it('POST /api/v1/auth/logout enforces CSRF and revokes current session cleanly', async () => {
+    await seedUser({
+      phone: '+201055667788',
+      password: 'LogoutPass#2026',
+      fullName: 'عمر طارق',
+      primaryRole: 'CUSTOMER',
+    });
+
+    const loginRes = await request(app!.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({ identifier: '01055667788', password: 'LogoutPass#2026' })
+      .expect(200);
+
+    const rt = extractCookieValue(loginRes.headers['set-cookie'], 'sf_refresh_token')!;
+    const csrf = extractCookieValue(loginRes.headers['set-cookie'], 'sf_csrf_token')!;
+
+    await request(app!.getHttpServer())
+      .post('/api/v1/auth/logout')
+      .set('Cookie', [`sf_refresh_token=${rt}`, `sf_csrf_token=${csrf}`])
+      .expect(403);
+
+    await request(app!.getHttpServer())
+      .post('/api/v1/auth/logout')
+      .set('Origin', 'http://localhost:3000')
+      .set('x-csrf-token', csrf)
+      .set('Cookie', [`sf_refresh_token=${rt}`, `sf_csrf_token=${csrf}`])
+      .expect(200);
+
+    await request(app!.getHttpServer())
+      .post('/api/v1/auth/refresh')
+      .set('Origin', 'http://localhost:3000')
+      .set('x-csrf-token', csrf)
+      .set('Cookie', [`sf_refresh_token=${rt}`, `sf_csrf_token=${csrf}`])
+      .expect(401);
+  });
+
+  it('strictly scopes DRIVER and CUSTOMER permissions and denies non-ADMIN access to /admin/* with 403', async () => {
+    expect(DEFAULT_ROLE_PERMISSIONS[UserRole.DRIVER]).not.toContain(PERMISSIONS.SETTINGS_MANAGE);
+    expect(DEFAULT_ROLE_PERMISSIONS[UserRole.DRIVER]).not.toContain(PERMISSIONS.USERS_MANAGE);
+    expect(DEFAULT_ROLE_PERMISSIONS[UserRole.DRIVER]).not.toContain(PERMISSIONS.ROUTES_MANAGE);
+    expect(DEFAULT_ROLE_PERMISSIONS[UserRole.DRIVER]).not.toContain(PERMISSIONS.PRICING_MANAGE);
+    expect(DEFAULT_ROLE_PERMISSIONS[UserRole.DRIVER]).not.toContain(PERMISSIONS.GPS_MANAGE);
+    expect(DEFAULT_ROLE_PERMISSIONS[UserRole.DRIVER]).not.toContain(PERMISSIONS.ROLES_MANAGE);
+    expect(DEFAULT_ROLE_PERMISSIONS[UserRole.DRIVER]).not.toContain(PERMISSIONS.AUDIT_READ);
+
+    await seedUser({
+      phone: '+201011111111',
+      password: 'RoleTest#2026',
+      fullName: 'عميل تجريبي',
+      primaryRole: 'CUSTOMER',
+    });
+    await seedUser({
+      phone: '+201022222222',
+      password: 'RoleTest#2026',
+      fullName: 'سائق تجريبي',
+      primaryRole: 'DRIVER',
+    });
+
+    const customerLogin = await request(app!.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({ identifier: '01011111111', password: 'RoleTest#2026' })
+      .expect(200);
+    const driverLogin = await request(app!.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({ identifier: '01022222222', password: 'RoleTest#2026' })
+      .expect(200);
+
+    for (const token of [customerLogin.body.accessToken, driverLogin.body.accessToken]) {
+      await request(app!.getHttpServer())
+        .get('/api/v1/admin/settings')
+        .set('Authorization', `Bearer ${token}`)
+        .expect(403);
+      await request(app!.getHttpServer())
+        .patch('/api/v1/admin/settings')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ companyName: 'اختراق' })
+        .expect(403);
+      await request(app!.getHttpServer())
+        .get('/api/v1/admin/users')
+        .set('Authorization', `Bearer ${token}`)
+        .expect(403);
+      await request(app!.getHttpServer())
+        .get('/api/v1/admin/roles')
+        .set('Authorization', `Bearer ${token}`)
+        .expect(403);
+      await request(app!.getHttpServer())
+        .get('/api/v1/admin/permissions')
+        .set('Authorization', `Bearer ${token}`)
+        .expect(403);
+      await request(app!.getHttpServer())
+        .get('/api/v1/admin/audit-logs')
+        .set('Authorization', `Bearer ${token}`)
+        .expect(403);
+    }
+  });
+
+  it('allows ADMIN to manage settings, users (revoking sessions on suspension), roles/permissions, and read audit logs', async () => {
+    const admin = await seedUser({
+      phone: '+201000000001',
+      email: 'admin@smartfleet.eg',
+      password: 'AdminPass#2026',
+      fullName: 'مدير النظام',
+      primaryRole: 'ADMIN',
+    });
+    const customer = await seedUser({
+      phone: '+201000000002',
+      email: 'target@smartfleet.eg',
+      password: 'TargetPass#2026',
+      fullName: 'عميل مستهدف',
+      primaryRole: 'CUSTOMER',
+    });
+
+    const customerLogin = await request(app!.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({ identifier: '01000000002', password: 'TargetPass#2026' })
+      .expect(200);
+
+    const adminLogin = await request(app!.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({ identifier: 'admin@smartfleet.eg', password: 'AdminPass#2026' })
+      .expect(200);
+    const adminToken = adminLogin.body.accessToken as string;
+
+    const meRes = await request(app!.getHttpServer())
+      .get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200);
+    expect(meRes.body.user.id).toBe(admin.id);
+    expect(meRes.body.user.permissions).toContain(PERMISSIONS.SETTINGS_MANAGE);
+
+    // Admin settings GET & PATCH
+    const getSettingsRes = await request(app!.getHttpServer())
+      .get('/api/v1/admin/settings')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200);
+    expect(getSettingsRes.body.currency).toBe('EGP');
+
+    const patchSettingsRes = await request(app!.getHttpServer())
+      .patch('/api/v1/admin/settings')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ companyName: 'الأسطول الملكي المصري', holdTtlSeconds: 900 })
+      .expect(200);
+    expect(patchSettingsRes.body.companyName).toBe('الأسطول الملكي المصري');
+    expect(patchSettingsRes.body.holdTtlSeconds).toBe(900);
+
+    // Admin users list with search & role filter (never leaks passwordHash)
+    const usersRes = await request(app!.getHttpServer())
+      .get('/api/v1/admin/users?role=CUSTOMER&search=target')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200);
+    expect(usersRes.body.items).toHaveLength(1);
+    expect(usersRes.body.items[0].passwordHash).toBeUndefined();
+    expect(JSON.stringify(usersRes.body)).not.toContain('scrypt$');
+
+    // Admin cannot self-suspend
+    await request(app!.getHttpServer())
+      .patch(`/api/v1/admin/users/${admin.id}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'SUSPENDED' })
+      .expect(400);
+
+    // Admin suspends customer -> revokes active sessions & blocks existing JWT on /auth/me!
+    const suspendRes = await request(app!.getHttpServer())
+      .patch(`/api/v1/admin/users/${customer.id}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'SUSPENDED', reason: 'مخالفة السياسة' })
+      .expect(200);
+    expect(suspendRes.body.status).toBe('SUSPENDED');
+    expect(suspendRes.body.passwordHash).toBeUndefined();
+
+    // Suspended customer's previously issued accessToken is immediately rejected!
+    await request(app!.getHttpServer())
+      .get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${customerLogin.body.accessToken}`)
+      .expect(401);
+
+    // Customer sessions are revoked
+    const activeCustomerSessions = prismaMock.sessions.filter(
+      (s) => s.userId === customer.id && s.revokedAt === null,
+    );
+    expect(activeCustomerSessions).toHaveLength(0);
+
+    // Admin roles & permissions
+    const rolesRes = await request(app!.getHttpServer())
+      .get('/api/v1/admin/roles')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200);
+    expect(Array.isArray(rolesRes.body)).toBe(true);
+    const driverRole = rolesRes.body.find((r: { key: string }) => r.key === 'DRIVER');
+    const adminRole = rolesRes.body.find((r: { key: string }) => r.key === 'ADMIN');
+    expect(driverRole).toBeDefined();
+    expect(adminRole).toBeDefined();
+
+    // Prevent admin lockout (stripping roles:manage from system ADMIN role)
+    await request(app!.getHttpServer())
+      .put(`/api/v1/admin/roles/${adminRole.id}/permissions`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ permissions: [PERMISSIONS.PROFILE_READ] })
+      .expect(400);
+
+    const permsRes = await request(app!.getHttpServer())
+      .get('/api/v1/admin/permissions')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200);
+    expect(permsRes.body.some((p: { code: string }) => p.code === PERMISSIONS.SETTINGS_MANAGE)).toBe(
+      true,
+    );
+
+    const updatedRoleRes = await request(app!.getHttpServer())
+      .put(`/api/v1/admin/roles/${driverRole.id}/permissions`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        permissions: [PERMISSIONS.PROFILE_READ, PERMISSIONS.TRIPS_READ, PERMISSIONS.TRIPS_EXECUTE],
+      })
+      .expect(200);
+    expect(updatedRoleRes.body.permissions).toEqual(
+      expect.arrayContaining([PERMISSIONS.PROFILE_READ, PERMISSIONS.TRIPS_READ, PERMISSIONS.TRIPS_EXECUTE]),
+    );
+
+    // Reject unknown permission code
+    await request(app!.getHttpServer())
+      .put(`/api/v1/admin/roles/${driverRole.id}/permissions`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ permissions: ['nonexistent:hack'] })
+      .expect(400);
+
+    // Admin audit logs filterable by action & actorUserId
+    const auditRes = await request(app!.getHttpServer())
+      .get(`/api/v1/admin/audit-logs?action=SYSTEM_SETTINGS_UPDATED&actorUserId=${admin.id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200);
+    expect(auditRes.body.items.length).toBeGreaterThanOrEqual(1);
+    expect(auditRes.body.items[0].action).toBe('SYSTEM_SETTINGS_UPDATED');
+  });
+
+  it('OwnershipService enforces customer and driver ownership and logs AUTH_FORBIDDEN on violations', async () => {
+    const ownershipService = app!.get(OwnershipService);
+
+    const customerA: AuthenticatedUser = {
+      id: randomUUID(),
+      email: 'a@smartfleet.eg',
+      phone: '+201011111112',
+      fullName: 'عميل أ',
+      primaryRole: UserRole.CUSTOMER,
+      status: 'ACTIVE',
+      preferredLocale: 'ar',
+      driverId: null,
+      roleKeys: ['CUSTOMER'],
+      permissions: [...DEFAULT_ROLE_PERMISSIONS.CUSTOMER],
+    };
+    const customerBId = randomUUID();
+    const driverAId = randomUUID();
+    const driverBId = randomUUID();
+    const driverA: AuthenticatedUser = {
+      id: randomUUID(),
+      email: 'drv@smartfleet.eg',
+      phone: '+201022222223',
+      fullName: 'سائق أ',
+      primaryRole: UserRole.DRIVER,
+      status: 'ACTIVE',
+      preferredLocale: 'ar',
+      driverId: driverAId,
+      roleKeys: ['DRIVER'],
+      permissions: [...DEFAULT_ROLE_PERMISSIONS.DRIVER],
+    };
+    const adminUser: AuthenticatedUser = {
+      id: randomUUID(),
+      email: 'adm@smartfleet.eg',
+      phone: '+201099999999',
+      fullName: 'مدير',
+      primaryRole: UserRole.ADMIN,
+      status: 'ACTIVE',
+      preferredLocale: 'ar',
+      driverId: null,
+      roleKeys: ['ADMIN'],
+      permissions: [...DEFAULT_ROLE_PERMISSIONS.ADMIN],
+    };
+
+    await expect(ownershipService.assertCustomerOwns(customerA, customerA.id)).resolves.toBeUndefined();
+    await expect(ownershipService.assertCustomerOwns(customerA, customerBId)).rejects.toThrow(
+      ForbiddenException,
+    );
+
+    await expect(ownershipService.assertDriverOwns(driverA, driverAId)).resolves.toBeUndefined();
+    await expect(ownershipService.assertDriverOwns(driverA, driverBId)).rejects.toThrow(
+      ForbiddenException,
+    );
+    await expect(ownershipService.assertDriverOwns(customerA, driverAId)).rejects.toThrow(
+      ForbiddenException,
+    );
+
+    await expect(ownershipService.assertCustomerOwns(adminUser, customerBId)).resolves.toBeUndefined();
+    await expect(ownershipService.assertDriverOwns(adminUser, driverAId)).resolves.toBeUndefined();
+    await expect(
+      ownershipService.assertCustomerOwns(adminUser, customerBId, { allowAdmin: false }),
+    ).rejects.toThrow(ForbiddenException);
+
+    const forbiddenAudits = prismaMock.auditLogs.filter((l) => l.action === 'AUTH_FORBIDDEN');
+    expect(forbiddenAudits).toHaveLength(4);
+  });
+});

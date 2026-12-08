@@ -1,0 +1,142 @@
+# Permissions & Authorization Matrix — Smart Transportation & Fleet Booking Platform
+
+**Scope:** Authoritative Backend RBAC (`RbacModule`), Authentication (`AuthModule`), Resource Ownership (`OwnershipService`), and Endpoint Access Control for `CUSTOMER`, `DRIVER`, and `ADMIN`.  
+**Source of Truth in Code:** `apps/api/src/modules/rbac/rbac.constants.ts`, `apps/api/src/modules/rbac/guards/`, `apps/api/src/modules/rbac/ownership.service.ts`, `apps/api/src/app.module.ts`.
+
+---
+
+## 1. Security Invariants & Guard Execution Chain
+
+1. **Global Guard Pipeline (`AppModule` `APP_GUARD` order):**
+   `ThrottlerGuard` → `JwtAuthGuard` → `RolesGuard` → `PermissionsGuard`
+2. **Deny-by-Default Policy:** Every route without `@Public()` requires a valid `HS256` Bearer access JWT (`type: 'access'`) belonging to an `ACTIVE` `User`. Suspended (`SUSPENDED`) or archived (`ARCHIVED`) accounts are denied (`401`) immediately even if a previously signed access token has not expired yet.
+3. **Least-Privilege Public Registration:** `POST /api/v1/auth/register` unconditionally assigns `primaryRole = 'CUSTOMER'` and `status = 'ACTIVE'`, ignoring any client-supplied `role`, `primaryRole`, or `status`.
+4. **Driver vs User vs Vehicle Separation:** `User` stores authentication identity; `Driver` stores operational driver data linked 1:1 via `Driver.userId`; `Vehicle` and `VehicleAssignment` remain separate entities. `JwtAuthGuard` attaches `driverId` (`Driver.id | null`) onto `req.user` from the database so ownership checks (`assertDriverOwns`) cannot be forged by client payloads.
+5. **UI Links Are Never Security:** Frontend route hiding or disabled buttons in `apps/web` are strictly UX conveniences; every authorization and ownership check runs on the NestJS backend (and Socket.IO gateways).
+
+---
+
+## 2. Canonical Roles (`UserRole`)
+
+| Role Key | Arabic Label | English Label | Operational Scope |
+|---|---|---|---|
+| `CUSTOMER` | عميل | Customer | Search routes/vehicles, create/cancel own flexible requests & bookings, initiate own payments, track own active trips, read own notifications. |
+| `DRIVER` | سائق | Driver | Execute assigned `Trip` status transitions, read assigned trip passenger manifest, inspect assigned `Vehicle`, view/accept `OPEN` flexible `TripRequest` items, record `CASH` payment collection **only** for assigned trips. |
+| `ADMIN` | مدير النظام | System Administrator | Full operational control across fleet, drivers, vehicles, GPS devices/outages, routes, trips, bookings, payments/refunds, pricing, users, roles/permissions, system settings, reports, and immutable audit logs. |
+
+---
+
+## 3. Granular Permission Matrix (`Permission` Catalog)
+
+Legend: `Yes` = granted by default in `DEFAULT_ROLE_PERMISSIONS`; `No` = denied by default.
+
+| Permission Code | Resource | Action | `CUSTOMER` | `DRIVER` | `ADMIN` | Purpose / Constraint |
+|---|---|---|---|---|---|---|
+| `profile:read` | `profile` | `read` | Yes | Yes | Yes | Read own authenticated profile (`GET /api/v1/auth/me`) |
+| `profile:update` | `profile` | `update` | Yes | Yes | Yes | Update own locale & profile preferences |
+| `users:read` | `users` | `read` | No | No | Yes | List/search user accounts (never returns `passwordHash`) |
+| `users:manage` | `users` | `manage` | No | No | Yes | Change user status (`ACTIVE` / `SUSPENDED` / `ARCHIVED`) & revoke active sessions |
+| `roles:manage` | `roles` | `manage` | No | No | Yes | List roles/permissions & update role permission grants (`ADMIN` retains `roles:manage` lockout protection) |
+| `drivers:read` | `drivers` | `read` | No | No | Yes | View driver directory and license metadata |
+| `drivers:manage` | `drivers` | `manage` | No | No | Yes | Create, update, suspend, archive driver records |
+| `vehicles:read` | `vehicles` | `read` | No | Yes | Yes | View fleet vehicles (`DRIVER` scoped to own active `VehicleAssignment` via ownership check) |
+| `vehicles:manage` | `vehicles` | `manage` | No | No | Yes | Manage vehicles & transactional driver-to-vehicle assignments |
+| `gps:read` | `gps` | `read` | No | No | Yes | View live/historical GPS telemetry and device freshness diagnostics |
+| `gps:manage` | `gps` | `manage` | No | No | Yes | Configure GPS devices, provider mode, and outage logs |
+| `routes:read` | `routes` | `read` | Yes | Yes | Yes | View active fixed routes and ordered stops |
+| `routes:manage` | `routes` | `manage` | No | No | Yes | Create, edit, and deactivate fixed route templates and stops |
+| `trips:read` | `trips` | `read` | Yes | Yes | Yes | View scheduled/active trips (`DRIVER` scoped to assigned/eligible trips) |
+| `trips:manage` | `trips` | `manage` | No | No | Yes | Schedule, reassign, override, and cancel trips |
+| `trips:execute` | `trips` | `execute` | No | Yes | Yes | Driver execution transitions (`READY -> IN_PROGRESS -> COMPLETED`) on assigned trips |
+| `trip_requests:create` | `trip_requests` | `create` | Yes | No | Yes | Create/cancel own flexible trip requests |
+| `trip_requests:read_own` | `trip_requests` | `read_own` | Yes | No | Yes | View own flexible trip requests (enforced via `assertCustomerOwns`) |
+| `trip_requests:read_open` | `trip_requests` | `read_open` | No | Yes | Yes | View eligible `OPEN` flexible trip requests |
+| `trip_requests:accept` | `trip_requests` | `accept` | No | Yes | Yes | Atomically accept an `OPEN` flexible trip request (`WHERE status = 'OPEN'`) |
+| `trip_requests:manage` | `trip_requests` | `manage` | No | No | Yes | Admin dispatch, manual driver assignment, or rejection of trip requests |
+| `bookings:create` | `bookings` | `create` | Yes | No | Yes | Create `SEAT` or `FULL_VEHICLE` bookings |
+| `bookings:read_own` | `bookings` | `read_own` | Yes | No | Yes | Read and cancel own bookings (enforced via `assertCustomerOwns`) |
+| `bookings:read_assigned` | `bookings` | `read_assigned` | No | Yes | Yes | View passenger manifest for trips assigned to the driver (enforced via `assertDriverOwns`) |
+| `bookings:manage` | `bookings` | `manage` | No | No | Yes | Admin view, force-confirm, reject, or cancel any booking |
+| `payments:initiate` | `payments` | `initiate` | Yes | No | Yes | Initiate online checkout intent for own booking (server computes `EGP` amount) |
+| `payments:read_own` | `payments` | `read_own` | Yes | No | Yes | Read payment status/receipt for own booking |
+| `payments:collect_cash` | `payments` | `collect_cash` | No | Yes | Yes | Record `CASH` collection (`DRIVER` restricted to assigned trip via `assertDriverOwns`; immutable once recorded) |
+| `payments:manage` | `payments` | `manage` | No | No | Yes | Reconcile transactions, view all ledgers, and issue refunds |
+| `pricing:read` | `pricing` | `read` | Yes | No | Yes | View fare quotes and applicable pricing tiers |
+| `pricing:manage` | `pricing` | `manage` | No | No | Yes | Create, edit, and deactivate `PricingRule` records |
+| `notifications:read_own` | `notifications` | `read_own` | Yes | Yes | Yes | Read and mark own notifications as read |
+| `notifications:manage` | `notifications` | `manage` | No | No | Yes | Manage system/operational notifications |
+| `settings:read` | `settings` | `read` | No | No | Yes | Read full admin system configuration (`SystemSetting`) |
+| `settings:manage` | `settings` | `manage` | No | No | Yes | Update company identity, currency, timezone, hold TTL, matching weights |
+| `audit:read` | `audit` | `read` | No | No | Yes | Read immutable `AuditLog` stream |
+| `reports:read` | `reports` | `read` | No | No | Yes | View operational and financial analytics reports |
+
+> **Strict Driver Isolation Verification:** `DRIVER` never receives `settings:manage`, `settings:read`, `users:read`, `users:manage`, `roles:manage`, `routes:manage`, `pricing:manage`, `gps:manage`, `audit:read`, `drivers:manage`, `vehicles:manage`, `trips:manage`, `bookings:manage`, or `payments:manage`.
+
+---
+
+## 4. Endpoint Authorization Matrix (`/api/v1/*`)
+
+### 4.1 Implemented in Phase 2 (Task 2.3 & Task 2.4)
+
+| Method & Path | Auth / Public | `@Roles` | `@RequirePermissions` | Ownership / Extra Security Controls |
+|---|---|---|---|---|
+| `GET /api/v1/health` | `@Public()` | — | — | `@SkipThrottle()`, process liveness |
+| `GET /api/v1/ready` | `@Public()` | — | — | `@SkipThrottle()`, Postgres/PostGIS/Redis/GPS config readiness |
+| `GET /api/v1/settings/public` | `@Public()` | — | — | Whitelisted non-secret company identity & policy defaults only |
+| `POST /api/v1/auth/register` | `@Public()` | — | — | Always forces `primaryRole = CUSTOMER` and `status = ACTIVE` |
+| `POST /api/v1/auth/login` | `@Public()` | — | — | Egypt phone or email, blocks `SUSPENDED`/`ARCHIVED`, sets `sf_refresh_token` (`HttpOnly`) + `sf_csrf_token` |
+| `POST /api/v1/auth/refresh` | `@Public()` | — | — | Cookie flow: requires `Origin` allowlist + timing-safe `x-csrf-token` == `sf_csrf_token`; detects refresh reuse and revokes entire `tokenFamilyId` |
+| `POST /api/v1/auth/logout` | `@Public()` | — | — | Cookie flow: requires `Origin` allowlist + timing-safe `x-csrf-token` == `sf_csrf_token`; revokes active `UserSession` and clears cookies |
+| `GET /api/v1/auth/me` | JWT Required | Any active user | — | Returns sanitized `AuthenticatedUser` + effective `permissions` |
+| `GET /api/v1/admin/settings` | JWT Required | `ADMIN` | `settings:manage` | Full `CompanyBrandAndPolicySettings` |
+| `PATCH /api/v1/admin/settings` | JWT Required | `ADMIN` | `settings:manage` | `systemSettingsPatchSchema`, logs `SYSTEM_SETTINGS_UPDATED` in `AuditLog` |
+| `GET /api/v1/admin/users` | JWT Required | `ADMIN` | `users:read` | Paginated search/filter; never selects or returns `passwordHash` |
+| `PATCH /api/v1/admin/users/:id/status` | JWT Required | `ADMIN` | `users:manage` | Blocks self-deactivation; revokes active `UserSession` rows on `SUSPENDED`/`ARCHIVED`; logs `USER_STATUS_UPDATED` |
+| `GET /api/v1/admin/roles` | JWT Required | `ADMIN` | `roles:manage` | Lists system/custom roles with effective permission codes |
+| `GET /api/v1/admin/permissions` | JWT Required | `ADMIN` | `roles:manage` | Lists canonical `Permission` catalog |
+| `PUT /api/v1/admin/roles/:roleId/permissions` | JWT Required | `ADMIN` | `roles:manage` | Validates canonical permission codes; prevents removing `roles:manage` from `ADMIN`; logs `ROLE_PERMISSIONS_UPDATED` |
+| `GET /api/v1/admin/audit-logs` | JWT Required | `ADMIN` | `audit:read` | Filterable by `action`, `entityType`, `actorUserId`, `entityId`; read-only immutable view |
+
+### 4.2 Planned Phase 3–4 Domain Endpoints (Locked Authorization Contract)
+
+| Domain Module | Planned Endpoints | Required Roles | Required Permissions | Ownership Enforcement |
+|---|---|---|---|---|
+| **Fleet (`Drivers` & `Vehicles`)** | `/api/v1/admin/drivers/*`, `/api/v1/admin/vehicles/*`, `/api/v1/driver/vehicle` | `ADMIN` (admin CRUD/assign), `DRIVER` (read own vehicle) | `drivers:read`/`manage`, `vehicles:read`/`manage` | `DRIVER` restricted to own `driverId` active `VehicleAssignment` (`assertDriverOwns`) |
+| **GPS Telemetry** | `/api/v1/admin/gps/*`, `/api/v1/webhooks/gps/:provider` | `ADMIN` (admin), HMAC/token-verified provider (webhook) | `gps:read`, `gps:manage` | Provider webhooks verify shared secret/signature before ingestion |
+| **Fixed Routes & Trips** | `/api/v1/routes` (browse), `/api/v1/admin/routes/*`, `/api/v1/trips`, `/api/v1/driver/trips/:id/status` | Public/`CUSTOMER`/`DRIVER`/`ADMIN` (browse), `ADMIN` (manage), `DRIVER` (execute) | `routes:read`/`manage`, `trips:read`/`manage`/`execute` | `DRIVER` trip execution transitions verified via `assertDriverOwns(user, trip.driverId)` |
+| **Flexible Trip Requests** | `/api/v1/trip-requests` (create/own), `/api/v1/driver/trip-requests/*` (open/accept), `/api/v1/admin/trip-requests/*` | `CUSTOMER`, `DRIVER`, `ADMIN` | `trip_requests:create`, `read_own`, `read_open`, `accept`, `manage` | Customer sees only own (`assertCustomerOwns`); driver accept is atomic `WHERE status = 'OPEN'` |
+| **Bookings** | `/api/v1/bookings/*`, `/api/v1/driver/trips/:id/passengers`, `/api/v1/admin/bookings/*` | `CUSTOMER`, `DRIVER`, `ADMIN` | `bookings:create`, `read_own`, `read_assigned`, `manage` | Customer read/cancel verified via `assertCustomerOwns`; driver manifest verified via `assertDriverOwns(user, trip.driverId)` |
+| **Payments & Webhooks** | `/api/v1/bookings/:id/payments`, `/api/v1/payments/:id/collect-cash`, `/api/v1/admin/payments/*`, `/api/v1/webhooks/payments/:provider` | `CUSTOMER` (initiate/own), `DRIVER` (cash), `ADMIN` (manage/refund), Provider HMAC (webhook) | `payments:initiate`, `read_own`, `collect_cash`, `manage` | Cash collection requires `ADMIN` or assigned `DRIVER` (`assertDriverOwns`); webhook uses raw-body `HMAC-SHA256` + anti-replay |
+| **Notifications** | `/api/v1/notifications/*`, `/api/v1/admin/notifications/*` | All authenticated (`own`), `ADMIN` (`manage`) | `notifications:read_own`, `notifications:manage` | `assertCustomerOwns(user, notification.userId)` |
+
+---
+
+## 5. Ownership Enforcement & Security Audit Events
+
+`OwnershipService` (`apps/api/src/modules/rbac/ownership.service.ts`) exposes:
+- `assertCustomerOwns(user, ownerUserId, options?)`: allows `ADMIN` (unless `allowAdmin: false`) or exact `user.id === ownerUserId`.
+- `assertDriverOwns(user, driverId, options?)`: allows `ADMIN` (unless `allowAdmin: false`) or `user.primaryRole === 'DRIVER' && user.driverId === driverId`.
+
+Every authorization failure in `RolesGuard`, `PermissionsGuard`, or `OwnershipService` throws `403 ForbiddenException` and records an `AUTH_FORBIDDEN` entry in `AuditLog` with sanitized context (`actorUserId`, `actorRole`, `ipAddress`, `userAgent`, `traceId`).
+
+### Security Audit Actions Recorded Across Auth & RBAC
+- `AUTH_REGISTERED`
+- `AUTH_LOGIN_SUCCEEDED`
+- `AUTH_LOGIN_BLOCKED_INACTIVE`
+- `AUTH_SESSION_ROTATED`
+- `AUTH_REFRESH_REUSE_DETECTED`
+- `AUTH_LOGOUT`
+- `AUTH_FORBIDDEN`
+- `USER_STATUS_UPDATED`
+- `ROLE_PERMISSIONS_UPDATED`
+- `SYSTEM_SETTINGS_UPDATED`
+
+---
+
+## 6. Cookie, CSRF & Refresh Rotation Contract
+
+- **Password Storage:** `node:crypto` `scrypt` (`N=16384`, `r=8`, `p=1`, `keylen=64`, 16-byte random salt) formatted as `scrypt$v=1$N=16384$r=8$p=1$<saltB64>$<hashB64>`, verified with `crypto.timingSafeEqual`.
+- **Access Token:** Short-lived `HS256` JWT (`JWT_ACCESS_TTL` default `15m`) sent in `Authorization: Bearer <token>`, carrying `{ sub: userId, role: primaryRole, type: 'access' }`.
+- **Refresh Token Cookie (`sf_refresh_token`):** 48-byte random opaque token stored as SHA-256 hash in `user_sessions.refresh_token_hash`, grouped by `token_family_id`. Cookie flags: `HttpOnly`, `SameSite=Lax`, `Secure` (`COOKIE_SECURE`, `true` in production), `Path=/api/v1/auth`.
+- **CSRF Cookie (`sf_csrf_token`):** Readable double-submit token (`HttpOnly: false`, `SameSite=Lax`, `Secure` via `COOKIE_SECURE`, `Path=/`). All cookie-authenticated mutations (`/auth/refresh`, `/auth/logout`) require matching `x-csrf-token` header (timing-safe SHA-256 digest comparison) AND reject any `Origin` header not listed in `CORS_ORIGINS`.
+- **Reuse Detection:** Presenting an already-revoked refresh token immediately revokes every active session sharing that `token_family_id`, clears auth cookies, logs `AUTH_REFRESH_REUSE_DETECTED`, and returns `401 Unauthorized`.

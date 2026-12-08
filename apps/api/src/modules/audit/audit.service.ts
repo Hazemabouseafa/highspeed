@@ -17,6 +17,23 @@ export interface RecordAuditInput {
   traceId?: string | null;
 }
 
+export interface QueryAuditLogsInput {
+  action?: string;
+  entityType?: string;
+  actorUserId?: string;
+  entityId?: string;
+  page: number;
+  limit: number;
+}
+
+export interface PaginatedAuditLogsResponse {
+  items: AuditLog[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+}
+
 function toAuditJsonValue(
   value: unknown,
 ): Prisma.NullableJsonNullValueInput | Prisma.InputJsonValue | undefined {
@@ -53,5 +70,33 @@ export class AuditService {
         traceId: clampNullable(input.traceId, 128),
       },
     });
+  }
+
+  async queryLogs(query: QueryAuditLogsInput): Promise<PaginatedAuditLogsResponse> {
+    const where: Prisma.AuditLogWhereInput = {
+      ...(query.action ? { action: query.action } : {}),
+      ...(query.entityType ? { entityType: query.entityType } : {}),
+      ...(query.actorUserId ? { actorUserId: query.actorUserId } : {}),
+      ...(query.entityId ? { entityId: query.entityId } : {}),
+    };
+
+    const skip = (query.page - 1) * query.limit;
+    const [items, total] = await Promise.all([
+      this.prisma.auditLog.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take: query.limit,
+      }),
+      this.prisma.auditLog.count({ where }),
+    ]);
+
+    return {
+      items,
+      total,
+      page: query.page,
+      limit: query.limit,
+      totalPages: Math.max(1, Math.ceil(total / query.limit)),
+    };
   }
 }

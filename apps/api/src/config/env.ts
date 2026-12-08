@@ -18,6 +18,8 @@ export interface AppEnv {
   jwtRefreshSecret: string;
   jwtAccessTtl: string;
   jwtRefreshTtl: string;
+  jwtAccessTtlSeconds: number;
+  jwtRefreshTtlSeconds: number;
   cookieDomain?: string;
   cookieSecure: boolean;
   skipDbConnectOnBoot: boolean;
@@ -29,6 +31,31 @@ export interface AppEnv {
   itrackUsername?: string;
   itrackPassword?: string;
   itrackWebhookSecret?: string;
+}
+
+const DURATION_PATTERN = /^(\d+)(ms|s|m|h|d)?$/i;
+
+export function parseDurationToMs(raw: string, fieldName: string): number {
+  const trimmed = raw.trim();
+  const match = DURATION_PATTERN.exec(trimmed);
+  if (!match) {
+    throw new Error(
+      `${fieldName} must be a positive duration (e.g. "15m", "30d", "3600s", or seconds)`,
+    );
+  }
+  const amount = Number(match[1]);
+  if (!Number.isSafeInteger(amount) || amount <= 0) {
+    throw new Error(`${fieldName} must be greater than zero`);
+  }
+  const unit = (match[2] ?? 's').toLowerCase();
+  const multipliers: Record<string, number> = {
+    ms: 1,
+    s: 1_000,
+    m: 60_000,
+    h: 3_600_000,
+    d: 86_400_000,
+  };
+  return amount * (multipliers[unit] ?? 1_000);
 }
 
 const PLACEHOLDER_SECRET_PATTERN = /CHANGE_ME|REPLACE_WITH|fleet_dev_|dev_local_only/i;
@@ -236,6 +263,9 @@ export function validateEnv(rawEnv: Record<string, unknown>): AppEnv {
     optionalNonEmpty(parsedRaw.JWT_REFRESH_SECRET) ??
     (isProd ? '' : 'dev_local_only_refresh_secret_replace_in_production_32chars');
 
+  const jwtAccessTtlMs = parseDurationToMs(parsedRaw.JWT_ACCESS_TTL, 'JWT_ACCESS_TTL');
+  const jwtRefreshTtlMs = parseDurationToMs(parsedRaw.JWT_REFRESH_TTL, 'JWT_REFRESH_TTL');
+
   const env: AppEnv = {
     nodeEnv,
     port,
@@ -251,6 +281,8 @@ export function validateEnv(rawEnv: Record<string, unknown>): AppEnv {
     jwtRefreshSecret,
     jwtAccessTtl: parsedRaw.JWT_ACCESS_TTL,
     jwtRefreshTtl: parsedRaw.JWT_REFRESH_TTL,
+    jwtAccessTtlSeconds: Math.max(1, Math.floor(jwtAccessTtlMs / 1000)),
+    jwtRefreshTtlSeconds: Math.max(1, Math.floor(jwtRefreshTtlMs / 1000)),
     cookieDomain: optionalNonEmpty(parsedRaw.COOKIE_DOMAIN),
     cookieSecure: parseBooleanFlag(parsedRaw.COOKIE_SECURE, isProd),
     skipDbConnectOnBoot: parseBooleanFlag(parsedRaw.SKIP_DB_CONNECT_ON_BOOT, false),

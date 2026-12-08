@@ -1,8 +1,10 @@
 import { Controller, Get, HttpStatus, Inject, Res } from '@nestjs/common';
 import { SkipThrottle } from '@nestjs/throttler';
 import type { Response } from 'express';
+import { Public } from '../rbac/rbac.decorators';
 import { HealthService, type LivenessResponse, type ReadinessResponse } from './health.service';
 
+@Public()
 @SkipThrottle()
 @Controller()
 export class HealthController {
