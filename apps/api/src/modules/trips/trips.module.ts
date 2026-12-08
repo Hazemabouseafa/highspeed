@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { AuditModule } from '../audit/audit.module';
 import { PrismaModule } from '../prisma/prisma.module';
 import { RbacModule } from '../rbac/rbac.module';
+import { RealtimeModule } from '../realtime/realtime.module';
 import { RoutesModule } from '../routes/routes.module';
 import { AdminTripsController } from './admin-trips.controller';
 import { DriverTripsController } from './driver-trips.controller';
@@ -11,7 +12,7 @@ import { TripsService } from './trips.service';
 import { TripsSqlRepository } from './trips.sql';
 
 @Module({
-  imports: [PrismaModule, AuditModule, RbacModule, RoutesModule],
+  imports: [PrismaModule, AuditModule, RbacModule, RoutesModule, RealtimeModule],
   controllers: [AdminTripsController, DriverTripsController, PublicTripsController],
   providers: [TripsService, TripGeneratorService, TripsSqlRepository],
   exports: [TripsService, TripGeneratorService, TripsSqlRepository],

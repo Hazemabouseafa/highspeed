@@ -154,14 +154,31 @@ Legend: `Yes` = granted by default in `DEFAULT_ROLE_PERMISSIONS`; `No` = denied 
   - `subscribe:booking` (`booking:<bookingId>`): UUID validated; `ADMIN` allowed; `CUSTOMER` allowed only if `booking.customerId === user.id`; `DRIVER` allowed only if assigned to `booking.tripId`. Unauthorized requests return `{ ok: false, errorCode: 'AUTH_FORBIDDEN' }` and record `AUTH_FORBIDDEN` in `AuditLog`.
   - `sync:snapshot`: Emits role-scoped `realtime:snapshot` and returns `{ ok: true, data }` matching `GET /api/v1/realtime/snapshot`.
 
-### 4.3 Planned Phase 3–4 Domain Endpoints (Locked Authorization Contract)
+### 4.3 Implemented in Phase 4 (Task 4.1 — Bookings & Pricing Engine)
+
+| Method & Path | Auth / Public | `@Roles` | `@RequirePermissions` | Ownership / Extra Security Controls |
+|---|---|---|---|---|
+| `POST /api/v1/bookings/quote` | `@Public()` + `@OptionalAuth()` | — | — | Server-authoritative quote preview (`Trip.seatPrice`/`fullVehiclePrice` or `PricingRule` in integer piasters); validates fixed route stop ordering & excludes driver PII |
+| `POST /api/v1/bookings` | JWT Required | `CUSTOMER`, `ADMIN` | `bookings:create` | Requires `Idempotency-Key` (`1..128` chars, SHA-256 payload check), `.strict()` Zod schema rejecting client `unitPrice`/`totalAmount`/`status`/`paymentStatus`, `SELECT ... FOR UPDATE` on `trips`, strict `SEAT` vs `FULL_VEHICLE` mutual exclusion, fixed `CASH` auto-`CONFIRMED` vs `ONLINE` `PENDING` hold |
+| `GET /api/v1/bookings/me` | JWT Required | `CUSTOMER`, `ADMIN` | `bookings:read_own` | Paginated own bookings (`customerId = user.id`), optional `status`/`bookingType` filters, omits driver PII |
+| `GET /api/v1/bookings/:id` | JWT Required | `CUSTOMER`, `ADMIN` | `bookings:read_own` | Enforced via `OwnershipService.assertCustomerOwns(user, booking.customerId)`; includes `statusHistory`, stop details, seat/vehicle locks, cancellation policy quote, omits driver PII |
+| `POST /api/v1/bookings/:id/cancel` | JWT Required | `CUSTOMER`, `ADMIN` | `bookings:read_own` | Enforced via `OwnershipService.assertCustomerOwns` + `bookings`/`trips` row locks + `assertBookingTransition(..., 'CANCELLED')` + `booking.cancellation_policy` tiers + seat/vehicle release + post-commit `publishBookingUpdated` |
+| `GET /api/v1/driver/trips/:tripId/bookings` (and `/passengers`) | JWT Required | `DRIVER` | `bookings:read_assigned` | Enforced via `OwnershipService.assertDriverOwns(user, trip.driverId, { allowAdmin: false })`; returns passenger manifest (`fullName`, `phone`, stops, payment status) without `passwordHash`/`email`/internal admin fields |
+| `GET /api/v1/admin/bookings` | JWT Required | `ADMIN` | `bookings:manage` | Paginated & filterable (`status`, `paymentStatus`, `bookingType`, `tripId`, `customerId`, `search`, `from`/`to`) without `passwordHash` |
+| `GET /api/v1/admin/bookings/:id` | JWT Required | `ADMIN` | `bookings:manage` | Full operational booking detail (`customer`, `trip`, `statusHistory`, allocations, cancellation quote) |
+| `POST /api/v1/admin/bookings/:id/cancel` | JWT Required | `ADMIN` | `bookings:manage` | Row-locked admin cancellation with mandatory `reason`, optional `waivePenalty`, full release & `AuditLog` |
+| `GET /api/v1/admin/pricing-rules` | JWT Required | `ADMIN` | `pricing:read` | Paginated `PricingRule` list filterable by `tripKind`, `isActive`, `routeId`, `vehicleType` |
+| `GET /api/v1/admin/pricing-rules/:id` | JWT Required | `ADMIN` | `pricing:read` | Single `PricingRule` detail by UUID |
+| `POST /api/v1/admin/pricing-rules` | JWT Required | `ADMIN` | `pricing:manage` | Creates `PricingRule` (`Decimal(12,2)` fares, positive multipliers) + logs `PRICING_RULE_CREATED` |
+| `PATCH /api/v1/admin/pricing-rules/:id` | JWT Required | `ADMIN` | `pricing:manage` | Updates `PricingRule` inside `$transaction` + logs `PRICING_RULE_UPDATED` |
+
+### 4.4 Planned Phase 3–4 Domain Endpoints (Locked Authorization Contract)
 
 | Domain Module | Planned Endpoints | Required Roles | Required Permissions | Ownership Enforcement |
 |---|---|---|---|---|
 | **GPS Telemetry (Webhooks)** | `/api/v1/webhooks/gps/:provider` | HMAC/token-verified provider | — | Provider webhooks verify shared secret/signature before ingestion (gated on `docs/ITRACK_INTEGRATION_CONTRACT.md` §5) |
 | **Fixed Routes & Trips (Worker & Extensions)** | Phase 3 rolling trip-generator worker job (`TripGeneratorService`) | Background Worker (internal) | — | Reuses `TripGeneratorService.generateTripsForRoute` idempotently (`@@unique([routeId, scheduledDepartureAt])`) |
 | **Flexible Trip Requests** | `/api/v1/trip-requests` (create/own), `/api/v1/driver/trip-requests/*` (open/accept), `/api/v1/admin/trip-requests/*` | `CUSTOMER`, `DRIVER`, `ADMIN` | `trip_requests:create`, `read_own`, `read_open`, `accept`, `manage` | Customer sees only own (`assertCustomerOwns`); driver accept is atomic `WHERE status = 'OPEN'` |
-| **Bookings** | `/api/v1/bookings/*`, `/api/v1/driver/trips/:id/passengers`, `/api/v1/admin/bookings/*` | `CUSTOMER`, `DRIVER`, `ADMIN` | `bookings:create`, `read_own`, `read_assigned`, `manage` | Customer read/cancel verified via `assertCustomerOwns`; driver manifest verified via `assertDriverOwns(user, trip.driverId)` |
 | **Payments & Webhooks** | `/api/v1/bookings/:id/payments`, `/api/v1/payments/:id/collect-cash`, `/api/v1/admin/payments/*`, `/api/v1/webhooks/payments/:provider` | `CUSTOMER` (initiate/own), `DRIVER` (cash), `ADMIN` (manage/refund), Provider HMAC (webhook) | `payments:initiate`, `read_own`, `collect_cash`, `manage` | Cash collection requires `ADMIN` or assigned `DRIVER` (`assertDriverOwns`); webhook uses raw-body `HMAC-SHA256` + anti-replay |
 | **Notifications** | `/api/v1/notifications/*`, `/api/v1/admin/notifications/*` | All authenticated (`own`), `ADMIN` (`manage`) | `notifications:read_own`, `notifications:manage` | `assertCustomerOwns(user, notification.userId)` |
 
@@ -207,6 +224,10 @@ Every authorization failure in `RolesGuard`, `PermissionsGuard`, or `OwnershipSe
 - `GPS_POLL_EXECUTED`
 - `GPS_POLL_FAILED`
 - `MATCHING_WEIGHTS_UPDATED`
+- `BOOKING_CREATED`
+- `BOOKING_CANCELLED`
+- `PRICING_RULE_CREATED`
+- `PRICING_RULE_UPDATED`
 
 ---
 

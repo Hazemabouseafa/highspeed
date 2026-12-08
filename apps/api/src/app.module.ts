@@ -6,6 +6,7 @@ import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { validateEnv, type AppEnv } from './config/env';
 import { AuditModule } from './modules/audit/audit.module';
 import { AuthModule } from './modules/auth/auth.module';
+import { BookingsModule } from './modules/bookings/bookings.module';
 import { DriversModule } from './modules/drivers/drivers.module';
 import { GpsModule } from './modules/gps/gps.module';
 import { HealthModule } from './modules/health/health.module';
@@ -56,6 +57,7 @@ import { VehiclesModule } from './modules/vehicles/vehicles.module';
     GpsModule,
     MatchingModule,
     RealtimeModule,
+    BookingsModule,
     HealthModule,
   ],
   providers: [

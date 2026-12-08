@@ -5,6 +5,7 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { Prisma, type TripKind, type TripStatus } from '@prisma/client';
 import type { UserRole } from '@smart-fleet/shared/enums';
@@ -12,11 +13,14 @@ import {
   InvalidStateTransitionError,
   assertTripTransition,
 } from '@smart-fleet/shared/state-machines';
+import { cascadeCancelTripBookingsInTx } from '../../common/utils/booking-cancellation-tx';
 import { lockRowForUpdate } from '../../common/utils/prisma-locks';
 import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { OwnershipService } from '../rbac/ownership.service';
 import type { AuthenticatedUser } from '../rbac/rbac.decorators';
+import { RealtimePublisherService } from '../realtime/realtime-publisher.service';
+import type { BookingUpdatedPayload } from '../realtime/realtime.types';
 import { SAFE_VEHICLE_SELECT } from '../vehicles/vehicles.schemas';
 import {
   ADMIN_TRIP_SELECT,
@@ -85,6 +89,9 @@ export class TripsService {
     @Inject(AuditService) private readonly auditService: AuditService,
     @Inject(OwnershipService) private readonly ownershipService: OwnershipService,
     @Inject(TripsSqlRepository) private readonly tripsSql: TripsSqlRepository,
+    @Optional()
+    @Inject(RealtimePublisherService)
+    private readonly realtimePublisher?: RealtimePublisherService,
   ) {}
 
   async listAdminTrips(query: ListAdminTripsQuery): Promise<PaginatedAdminTripsResponse> {
@@ -297,6 +304,17 @@ export class TripsService {
     }
 
     const nowUtc = new Date();
+    let cascadedBookingEvents: BookingUpdatedPayload[] = [];
+    let tripStatusEvent: {
+      tripId: string;
+      driverId: string | null;
+      previousStatus: TripStatus;
+      status: TripStatus;
+      actualDepartureAt: string | null;
+      actualArrivalAt: string | null;
+      cancellationReason: string | null;
+      updatedAt: string;
+    } | null = null;
 
     const updated = await this.prisma.$transaction(async (tx) => {
       await lockRowForUpdate(tx, 'trips', tripId);
@@ -341,6 +359,18 @@ export class TripsService {
         });
       }
 
+      if (input.status === 'CANCELLED') {
+        cascadedBookingEvents = await cascadeCancelTripBookingsInTx({
+          tx,
+          auditService: this.auditService,
+          tripId,
+          driverId: existing.driverId ?? null,
+          reason: input.reason!.trim(),
+          nowUtc,
+          actor,
+        });
+      }
+
       const nextTrip = await tx.trip.update({
         where: { id: tripId },
         data: {
@@ -352,15 +382,14 @@ export class TripsService {
             ? { actualArrivalAt: existing.actualArrivalAt ?? nowUtc }
             : {}),
           ...(input.status === 'CANCELLED'
-            ? { cancellationReason: input.reason!.trim() }
+            ? {
+                bookedSeatsCount: 0,
+                cancellationReason: input.reason!.trim(),
+              }
             : {}),
         },
         select: ADMIN_TRIP_SELECT,
       });
-
-      if (input.status === 'CANCELLED') {
-        await this.cascadeBookingsOnTripCancellationTodo(tx, tripId);
-      }
 
       await this.auditService.record(
         {
@@ -373,6 +402,9 @@ export class TripsService {
           afterState: {
             status: nextTrip.status,
             ...(input.reason ? { reason: input.reason.trim() } : {}),
+            ...(input.status === 'CANCELLED'
+              ? { cascadedCancelledBookings: cascadedBookingEvents.length }
+              : {}),
           },
           ipAddress: actor.ipAddress ?? null,
           userAgent: actor.userAgent ?? null,
@@ -381,8 +413,28 @@ export class TripsService {
         tx,
       );
 
+      tripStatusEvent = {
+        tripId: nextTrip.id,
+        driverId: nextTrip.driverId ?? null,
+        previousStatus: existing.status,
+        status: nextTrip.status,
+        actualDepartureAt: nextTrip.actualDepartureAt
+          ? nextTrip.actualDepartureAt.toISOString()
+          : null,
+        actualArrivalAt: nextTrip.actualArrivalAt ? nextTrip.actualArrivalAt.toISOString() : null,
+        cancellationReason: nextTrip.cancellationReason ?? null,
+        updatedAt: nowUtc.toISOString(),
+      };
+
       return nextTrip;
     });
+
+    if (tripStatusEvent) {
+      this.realtimePublisher?.publishTripStatusUpdated(tripStatusEvent);
+    }
+    for (const evt of cascadedBookingEvents) {
+      this.realtimePublisher?.publishBookingUpdated(evt);
+    }
 
     return toAdminTripDto(updated as unknown as TripRowForDto);
   }
@@ -709,13 +761,5 @@ export class TripsService {
         message: 'لا يمكن تعيين سائق موقوف أو مؤرشف أو حسابه غير نشط',
       });
     }
-  }
-
-  private async cascadeBookingsOnTripCancellationTodo(
-    _tx: Prisma.TransactionClient,
-    _tripId: string,
-  ): Promise<void> {
-    // TODO(Phase 4 — BookingsModule): Cascade trip cancellation to active bookings,
-    // release seat/vehicle holds, initiate refunds if paid, and notify affected customers.
   }
 }
