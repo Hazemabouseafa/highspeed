@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { ForbiddenException, type INestApplication } from '@nestjs/common';
-import { ConfigModule } from '@nestjs/config';
+import { ForbiddenException, Logger, type INestApplication } from '@nestjs/common';
+import { ConfigModule, ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import { UserRole } from '@smart-fleet/shared/enums';
 import request from 'supertest';
@@ -18,6 +18,7 @@ import {
   SYSTEM_ROLE_DEFINITIONS,
 } from '../src/modules/rbac/rbac.constants';
 import type { AuthenticatedUser } from '../src/modules/rbac/rbac.decorators';
+import { RbacService } from '../src/modules/rbac/rbac.service';
 import { RedisService } from '../src/modules/redis/redis.service';
 
 interface MockUserRow {
@@ -1130,5 +1131,182 @@ describe('AuthModule, RbacModule, Admin Endpoints & Ownership (TDD)', () => {
 
     const forbiddenAudits = prismaMock.auditLogs.filter((l) => l.action === 'AUTH_FORBIDDEN');
     expect(forbiddenAudits).toHaveLength(4);
+  });
+
+  it('RbacService.getUserAuthorization fails closed when DB queries throw instead of falling back to DEFAULT_ROLE_PERMISSIONS', async () => {
+    const rbacService = app!.get(RbacService);
+    const { id } = await seedUser({
+      phone: '+201077777777',
+      email: 'failclosed@smartfleet.eg',
+      password: 'FailClosed#2026',
+      fullName: 'اختبار فشل آمن',
+      primaryRole: 'CUSTOMER',
+    });
+
+    const loginRes = await request(app!.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({ identifier: '01077777777', password: 'FailClosed#2026' })
+      .expect(200);
+
+    prismaMock.role.findUnique.mockRejectedValueOnce(new Error('DB connection lost'));
+    await expect(rbacService.getUserAuthorization(id, UserRole.CUSTOMER)).rejects.toThrow(
+      'DB connection lost',
+    );
+
+    const errorLogSpy = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    try {
+      prismaMock.role.findUnique.mockRejectedValueOnce(new Error('DB connection lost'));
+      await request(app!.getHttpServer())
+        .get('/api/v1/auth/me')
+        .set('Authorization', `Bearer ${loginRes.body.accessToken}`)
+        .expect(500);
+      expect(errorLogSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      errorLogSpy.mockRestore();
+    }
+
+    prismaMock.userRoleAssignment.findMany.mockRejectedValueOnce(
+      new Error('Assignment lookup failed'),
+    );
+    await expect(rbacService.getUserAuthorization(id, UserRole.CUSTOMER)).rejects.toThrow(
+      'Assignment lookup failed',
+    );
+  });
+
+  it('rejects extreme pagination bounds (limit > 100, page > 100000) with 400 and rejects /auth/refresh after user suspension', async () => {
+    await seedUser({
+      phone: '+201088888881',
+      email: 'admin2@smartfleet.eg',
+      password: 'AdminPass#2026',
+      fullName: 'مدير ثاني',
+      primaryRole: 'ADMIN',
+    });
+    const userToSuspend = await seedUser({
+      phone: '+201088888882',
+      email: 'refresh.suspend@smartfleet.eg',
+      password: 'UserPass#2026',
+      fullName: 'عميل للتعطيل',
+      primaryRole: 'CUSTOMER',
+    });
+
+    const adminLogin = await request(app!.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({ identifier: 'admin2@smartfleet.eg', password: 'AdminPass#2026' })
+      .expect(200);
+    const adminToken = adminLogin.body.accessToken as string;
+
+    const userLogin = await request(app!.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({ identifier: '01088888882', password: 'UserPass#2026' })
+      .expect(200);
+    const userRt = extractCookieValue(userLogin.headers['set-cookie'], 'sf_refresh_token')!;
+    const userCsrf = extractCookieValue(userLogin.headers['set-cookie'], 'sf_csrf_token')!;
+
+    await request(app!.getHttpServer())
+      .get('/api/v1/admin/users?limit=101')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(400);
+    await request(app!.getHttpServer())
+      .get('/api/v1/admin/users?page=100001')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(400);
+    await request(app!.getHttpServer())
+      .get('/api/v1/admin/audit-logs?limit=101')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(400);
+    await request(app!.getHttpServer())
+      .get('/api/v1/admin/audit-logs?page=100001')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(400);
+
+    // Suspend user -> refresh token MUST fail with 401
+    await request(app!.getHttpServer())
+      .patch(`/api/v1/admin/users/${userToSuspend.id}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'SUSPENDED', reason: 'تعليق التجربة' })
+      .expect(200);
+
+    await request(app!.getHttpServer())
+      .post('/api/v1/auth/refresh')
+      .set('Origin', 'http://localhost:3000')
+      .set('x-csrf-token', userCsrf)
+      .set('Cookie', [`sf_refresh_token=${userRt}`, `sf_csrf_token=${userCsrf}`])
+      .expect(401);
+  });
+
+  it('emits Secure cookie flags when COOKIE_SECURE=true and accepts Origin matching normalized CORS_ORIGINS with trailing slash', async () => {
+    const securePrisma = createInMemoryPrisma();
+    const securePasswordHash = await passwordService.hashPassword('SecureCookie#2026');
+    securePrisma.users.push({
+      id: randomUUID(),
+      email: 'secure@smartfleet.eg',
+      phone: '+201099001122',
+      passwordHash: securePasswordHash,
+      fullName: 'مستخدم آمن',
+      primaryRole: 'CUSTOMER',
+      status: 'ACTIVE',
+      preferredLocale: 'ar',
+      emailVerifiedAt: null,
+      phoneVerifiedAt: null,
+      lastLoginAt: null,
+      archivedAt: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+
+    const secureEnv = validateEnv({
+      NODE_ENV: 'test',
+      PORT: '4000',
+      DATABASE_URL: 'postgresql://fleet:test_pass@127.0.0.1:5432/smart_fleet',
+      REDIS_URL: 'redis://:test_pass@127.0.0.1:6379',
+      CORS_ORIGINS: 'https://fleet.example.com/',
+      GPS_PROVIDER: 'mock',
+      JWT_ACCESS_SECRET: 'test_access_secret_key_at_least_32_characters_long',
+      JWT_REFRESH_SECRET: 'test_refresh_secret_key_at_least_32_characters_long',
+      COOKIE_SECURE: 'true',
+      SKIP_DB_CONNECT_ON_BOOT: 'true',
+    });
+
+    const secureModule = await Test.createTestingModule({
+      imports: [AppModule],
+    })
+      .overrideProvider(ConfigService)
+      .useValue({
+        get: (key: keyof ReturnType<typeof validateEnv>) => secureEnv[key],
+      })
+      .overrideProvider(PrismaService)
+      .useValue(securePrisma)
+      .overrideProvider(RedisService)
+      .useValue({ ping: vi.fn().mockResolvedValue({ ok: true, latencyMs: 1 }) })
+      .compile();
+
+    const secureApp = secureModule.createNestApplication();
+    configureApp(secureApp, { corsOrigins: secureEnv.corsOrigins });
+    await secureApp.init();
+
+    try {
+      const loginRes = await request(secureApp.getHttpServer())
+        .post('/api/v1/auth/login')
+        .set('Origin', 'https://fleet.example.com')
+        .send({ identifier: '01099001122', password: 'SecureCookie#2026' })
+        .expect(200);
+
+      const refreshLine = extractRawCookieLine(loginRes.headers['set-cookie'], 'sf_refresh_token');
+      const csrfLine = extractRawCookieLine(loginRes.headers['set-cookie'], 'sf_csrf_token');
+      expect(refreshLine).toContain('; Secure');
+      expect(csrfLine).toContain('; Secure');
+
+      const rt = extractCookieValue(loginRes.headers['set-cookie'], 'sf_refresh_token')!;
+      const csrf = extractCookieValue(loginRes.headers['set-cookie'], 'sf_csrf_token')!;
+
+      await request(secureApp.getHttpServer())
+        .post('/api/v1/auth/refresh')
+        .set('Origin', 'https://fleet.example.com')
+        .set('x-csrf-token', csrf)
+        .set('Cookie', [`sf_refresh_token=${rt}`, `sf_csrf_token=${csrf}`])
+        .expect(200);
+    } finally {
+      await secureApp.close();
+    }
   });
 });

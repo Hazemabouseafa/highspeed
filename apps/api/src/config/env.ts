@@ -69,7 +69,24 @@ function isValidIanaTimezone(timeZone: string): boolean {
   }
 }
 
-function parseCorsOrigins(raw: string): string[] {
+export function normalizeCorsOriginEntry(entry: string): string {
+  const trimmed = entry.trim();
+  if (trimmed === '*') {
+    return '*';
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`Invalid CORS_ORIGINS entry: "${entry}"`);
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(`CORS_ORIGINS entry must use http or https protocol: "${entry}"`);
+  }
+  return parsed.origin;
+}
+
+export function parseCorsOrigins(raw: string): string[] {
   const entries = raw
     .split(',')
     .map((entry) => entry.trim())
@@ -79,22 +96,7 @@ function parseCorsOrigins(raw: string): string[] {
     throw new Error('CORS_ORIGINS must contain at least one origin');
   }
 
-  for (const entry of entries) {
-    if (entry === '*') {
-      continue;
-    }
-    let parsed: URL;
-    try {
-      parsed = new URL(entry);
-    } catch {
-      throw new Error(`Invalid CORS_ORIGINS entry: "${entry}"`);
-    }
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      throw new Error(`CORS_ORIGINS entry must use http or https protocol: "${entry}"`);
-    }
-  }
-
-  return entries;
+  return Array.from(new Set(entries.map(normalizeCorsOriginEntry)));
 }
 
 function parseBooleanFlag(raw: string | undefined, defaultValue: boolean): boolean {

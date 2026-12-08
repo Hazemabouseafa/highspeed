@@ -180,24 +180,20 @@ export class RbacService implements OnModuleInit {
 
     let resolvedFromSystemRole = false;
     if (typeof this.prisma.role?.findUnique === 'function') {
-      try {
-        const systemRole = (await this.prisma.role.findUnique({
-          where: { key: primaryRole },
-          include: {
-            rolePermissions: {
-              include: { permission: true },
-            },
+      const systemRole = (await this.prisma.role.findUnique({
+        where: { key: primaryRole },
+        include: {
+          rolePermissions: {
+            include: { permission: true },
           },
-        })) as RoleWithPermissionsRow | null;
+        },
+      })) as RoleWithPermissionsRow | null;
 
-        if (systemRole) {
-          resolvedFromSystemRole = true;
-          for (const rp of systemRole.rolePermissions ?? []) {
-            effectivePermissions.add(rp.permission.code);
-          }
+      if (systemRole) {
+        resolvedFromSystemRole = true;
+        for (const rp of systemRole.rolePermissions ?? []) {
+          effectivePermissions.add(rp.permission.code);
         }
-      } catch {
-        // Fallback cleanly to canonical default mapping if DB role rows are unavailable
       }
     }
 
@@ -208,29 +204,25 @@ export class RbacService implements OnModuleInit {
     }
 
     if (typeof this.prisma.userRoleAssignment?.findMany === 'function') {
-      try {
-        const assignments = (await this.prisma.userRoleAssignment.findMany({
-          where: { userId },
-          include: {
-            role: {
-              include: {
-                rolePermissions: {
-                  include: { permission: true },
-                },
+      const assignments = (await this.prisma.userRoleAssignment.findMany({
+        where: { userId },
+        include: {
+          role: {
+            include: {
+              rolePermissions: {
+                include: { permission: true },
               },
             },
           },
-        })) as Array<{ role: RoleWithPermissionsRow }>;
+        },
+      })) as Array<{ role: RoleWithPermissionsRow }>;
 
-        for (const assignment of assignments) {
-          if (!assignment.role) continue;
-          roleKeys.add(assignment.role.key);
-          for (const rp of assignment.role.rolePermissions ?? []) {
-            effectivePermissions.add(rp.permission.code);
-          }
+      for (const assignment of assignments) {
+        if (!assignment.role) continue;
+        roleKeys.add(assignment.role.key);
+        for (const rp of assignment.role.rolePermissions ?? []) {
+          effectivePermissions.add(rp.permission.code);
         }
-      } catch {
-        // Ignore optional assignment lookup errors in minimal mocks
       }
     }
 

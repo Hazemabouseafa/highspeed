@@ -2,7 +2,7 @@ import type { INestApplication } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
-import type { AppEnv } from './config/env';
+import { normalizeCorsOriginEntry, parseCorsOrigins, type AppEnv } from './config/env';
 
 export interface BootstrapOptions {
   corsOrigins?: string[];
@@ -10,23 +10,20 @@ export interface BootstrapOptions {
 
 function resolveAllowedOrigins(app: INestApplication, options?: BootstrapOptions): string[] {
   if (options?.corsOrigins) {
-    return options.corsOrigins;
+    return options.corsOrigins.map(normalizeCorsOriginEntry);
   }
   try {
     const configService = app.get<ConfigService<AppEnv>>(ConfigService, { strict: false });
     const configured = configService?.get('corsOrigins', { infer: true });
     if (Array.isArray(configured) && configured.length > 0) {
-      return configured;
+      return configured.map(normalizeCorsOriginEntry);
     }
   } catch {
     // ConfigService may be absent in isolated controller test harnesses
   }
 
   const rawEnvOrigins = process.env.CORS_ORIGINS ?? 'http://localhost:3000,http://127.0.0.1:3000';
-  return rawEnvOrigins
-    .split(',')
-    .map((entry) => entry.trim())
-    .filter(Boolean);
+  return parseCorsOrigins(rawEnvOrigins);
 }
 
 export function configureApp(app: INestApplication, options?: BootstrapOptions): INestApplication {

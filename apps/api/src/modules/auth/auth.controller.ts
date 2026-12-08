@@ -18,7 +18,7 @@ import {
   type RequestContextData,
 } from '../../common/decorators/request-context.decorator';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
-import type { AppEnv } from '../../config/env';
+import { normalizeCorsOriginEntry, parseCorsOrigins, type AppEnv } from '../../config/env';
 import {
   CurrentUser,
   Public,
@@ -75,13 +75,10 @@ export class AuthController {
   private getAllowedOrigins(): string[] {
     const configured = this.configService?.get('corsOrigins', { infer: true });
     if (Array.isArray(configured) && configured.length > 0) {
-      return configured;
+      return configured.map(normalizeCorsOriginEntry);
     }
     const raw = process.env.CORS_ORIGINS ?? 'http://localhost:3000,http://127.0.0.1:3000';
-    return raw
-      .split(',')
-      .map((item) => item.trim())
-      .filter(Boolean);
+    return parseCorsOrigins(raw);
   }
 
   private getCookieSettings(): { secure: boolean; domain?: string } {

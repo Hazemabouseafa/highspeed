@@ -14,7 +14,7 @@ const listAuditLogsQuerySchema = z.object({
   entityType: z.string().trim().min(1).max(80).optional(),
   actorUserId: z.string().uuid().optional(),
   entityId: z.string().trim().min(1).max(120).optional(),
-  page: z.coerce.number().int().min(1).default(1),
+  page: z.coerce.number().int().min(1).max(100_000).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
 });
 

@@ -111,6 +111,43 @@ describe('PasswordService (node:crypto scrypt) & JwtTokenService', () => {
         { algorithm: 'HS256', expiresIn: '15m' },
       );
       expect(() => jwtTokenService.verifyAccessToken(wrongTypeToken)).toThrow(UnauthorizedException);
+
+      const unsignedHeader = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString(
+        'base64url',
+      );
+      const unsignedBody = Buffer.from(
+        JSON.stringify({
+          sub: '11111111-1111-4111-8111-111111111111',
+          role: UserRole.ADMIN,
+          type: 'access',
+          exp: Math.floor(Date.now() / 1000) + 900,
+        }),
+      ).toString('base64url');
+      const algNoneToken = `${unsignedHeader}.${unsignedBody}.`;
+      expect(() => jwtTokenService.verifyAccessToken(algNoneToken)).toThrow(UnauthorizedException);
+    });
+
+    it('signs unitless numeric JWT_ACCESS_TTL="3600" as 3600 seconds (not 3600ms)', () => {
+      const numericSecondsConfig = {
+        get: (key: keyof AppEnv) => {
+          const values: Partial<AppEnv> = {
+            jwtAccessSecret: 'test_access_secret_at_least_32_characters_long_001',
+            jwtAccessTtl: '3600',
+          };
+          return values[key];
+        },
+      } as unknown as ConfigService<AppEnv>;
+
+      const service = new JwtTokenService(numericSecondsConfig);
+      const token = service.signAccessToken({
+        id: '11111111-1111-4111-8111-111111111111',
+        primaryRole: UserRole.CUSTOMER,
+      });
+
+      const payload = service.verifyAccessToken(token);
+      expect(typeof payload.iat).toBe('number');
+      expect(typeof payload.exp).toBe('number');
+      expect((payload.exp as number) - (payload.iat as number)).toBe(3600);
     });
 
     it('parses JWT TTL durations accurately and rejects invalid duration syntax', () => {

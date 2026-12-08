@@ -9,7 +9,7 @@ export const listUsersQuerySchema = z.object({
   search: z.string().trim().max(120).optional(),
   role: z.enum(USER_ROLES).optional(),
   status: z.enum(USER_ACCOUNT_STATUSES).optional(),
-  page: z.coerce.number().int().min(1).default(1),
+  page: z.coerce.number().int().min(1).max(100_000).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
 });
 

@@ -136,4 +136,13 @@ describe('Environment & Production Security Guards (env.ts)', () => {
     expect(devEnv.defaultCurrency).toBe('EGP');
     expect(devEnv.cookieSecure).toBe(false);
   });
+
+  it('normalizes CORS_ORIGINS entries to canonical URL origins by stripping trailing slashes', () => {
+    const parsed = validateEnv({
+      ...VALID_PROD_ENV,
+      CORS_ORIGINS: 'https://fleet.example.com/, http://localhost:3000/subpath',
+    });
+
+    expect(parsed.corsOrigins).toEqual(['https://fleet.example.com', 'http://localhost:3000']);
+  });
 });

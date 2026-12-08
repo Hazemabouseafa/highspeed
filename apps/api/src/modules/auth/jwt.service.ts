@@ -127,8 +127,7 @@ export class JwtTokenService {
   }
 
   signAccessToken(user: { id: string; primaryRole: UserRole }): string {
-    const ttl = this.getAccessTtl() as SignOptions['expiresIn'];
-    return signAccessTokenWithSecret(user, this.getAccessSecret(), ttl);
+    return signAccessTokenWithSecret(user, this.getAccessSecret(), this.getAccessTtlSeconds());
   }
 
   verifyAccessToken(token: string): AccessTokenPayload {
