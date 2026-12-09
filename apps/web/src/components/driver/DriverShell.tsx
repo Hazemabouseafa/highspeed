@@ -453,7 +453,7 @@ export function DriverShell({ children }: Readonly<{ children: ReactNode }>) {
                 <div className="truncate text-sm font-semibold text-primary">
                   {branding.companyName}
                 </div>
-                <div className="truncate text-[12px] text-secondary">
+                <div className="truncate text-[13px] text-secondary">
                   مقصورة السائق — <Bdi>{user.fullName}</Bdi>
                 </div>
               </div>

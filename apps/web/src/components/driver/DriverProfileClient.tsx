@@ -578,7 +578,7 @@ function DriverProfileContent() {
                         <div>
                           <div className="flex flex-wrap items-center gap-2">
                             <StatusBadge domain="trip" status={trip.status} />
-                            <span className="rounded-tag bg-raised px-2 py-0.5 text-[12px] text-secondary">
+                            <span className="rounded-tag bg-raised px-2 py-0.5 text-[13px] text-secondary">
                               {trip.tripKind === TripKind.FIXED_ROUTE ? 'خط ثابت' : 'رحلة مرنة'}
                             </span>
                           </div>

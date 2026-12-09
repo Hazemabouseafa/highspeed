@@ -542,7 +542,7 @@ function DriverDashboardContent() {
               </div>
 
               <div className="flex flex-col items-end gap-1 rounded-control bg-raised px-3 py-2">
-                <span className="inline-flex items-center gap-1.5 text-[12px] text-muted">
+                <span className="inline-flex items-center gap-1.5 text-[13px] text-muted">
                   <DirectionalIcon icon={Users} size={14} />
                   <span>المقاعد المحجوزة</span>
                 </span>

@@ -74,6 +74,8 @@ export interface AuthContextValue {
   branding: PublicBrandingSettings;
   brandingLoaded: boolean;
   brandingOfflineFallback: boolean;
+  applyBranding: (next: Partial<PublicBrandingSettings>) => void;
+  refreshBranding: () => Promise<PublicBrandingSettings>;
   error: string | null;
   clearError: () => void;
   hasRole: (...roles: UserRole[]) => boolean;
@@ -327,6 +329,28 @@ export function AuthProvider({ children }: Readonly<{ children: ReactNode }>) {
     [permissions],
   );
 
+  const applyBranding = useCallback((next: Partial<PublicBrandingSettings>) => {
+    setBranding(normalizeBrandingResponse(next));
+    setBrandingOfflineFallback(false);
+    setBrandingLoaded(true);
+  }, []);
+
+  const refreshBranding = useCallback(async (): Promise<PublicBrandingSettings> => {
+    try {
+      const data = await apiClient.get<Partial<PublicBrandingSettings>>('/settings/public', {
+        skipAuth: true,
+        skipAuthRefresh: true,
+      });
+      const normalized = normalizeBrandingResponse(data);
+      setBranding(normalized);
+      setBrandingOfflineFallback(false);
+      setBrandingLoaded(true);
+      return normalized;
+    } catch {
+      return branding;
+    }
+  }, [branding]);
+
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
@@ -340,6 +364,8 @@ export function AuthProvider({ children }: Readonly<{ children: ReactNode }>) {
       branding,
       brandingLoaded,
       brandingOfflineFallback,
+      applyBranding,
+      refreshBranding,
       error,
       clearError: () => setError(null),
       hasRole,
@@ -353,6 +379,7 @@ export function AuthProvider({ children }: Readonly<{ children: ReactNode }>) {
     }),
     [
       accessTokenState,
+      applyBranding,
       branding,
       brandingLoaded,
       brandingOfflineFallback,
@@ -363,6 +390,7 @@ export function AuthProvider({ children }: Readonly<{ children: ReactNode }>) {
       login,
       logout,
       permissions,
+      refreshBranding,
       refreshSession,
       register,
       user,

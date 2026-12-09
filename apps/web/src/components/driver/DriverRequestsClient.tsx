@@ -277,7 +277,7 @@ function DriverRequestsContent() {
                     <div className="text-lg font-semibold text-primary tabular-nums">
                       <Bdi mono>{formatEgpCurrency(req.quotedPrice, 'ar-EG')}</Bdi>
                     </div>
-                    <div className="text-[12px] text-status-warning tabular-nums">
+                    <div className="text-[13px] text-status-warning tabular-nums">
                       ينتهي خلال:{' '}
                       <Bdi mono ltr>
                         {formatRemainingSeconds(req.expiresAt, nowMs)}
