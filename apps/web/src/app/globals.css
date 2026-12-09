@@ -221,8 +221,81 @@
     animation: sf-shimmer 1.6s var(--ease-standard) infinite;
   }
 
+  .sf-hero-enter {
+    animation: sf-fade-rise var(--duration-sheet) var(--ease-standard) both;
+  }
+
   .admin-drawer-scroller {
     scroll-behavior: smooth;
+  }
+}
+
+@keyframes sf-fade-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Native <progress> indeterminate spinner per Modern Web Guidance */
+progress.sf-spinner:indeterminate::-webkit-progress-bar {
+  display: none;
+  background: none;
+}
+
+progress.sf-spinner:indeterminate::-webkit-progress-value {
+  display: none;
+  background: none;
+}
+
+progress.sf-spinner:indeterminate::-moz-progress-bar {
+  display: none;
+  background: none;
+}
+
+progress.sf-spinner:indeterminate::slider-fill {
+  display: none;
+  background: none;
+}
+
+progress.sf-spinner:indeterminate {
+  --spinner-duration: 1.5s;
+  width: 36px;
+  height: 36px;
+  border-radius: 9999px;
+  appearance: none;
+  border: 0;
+  background: conic-gradient(
+      from 90deg,
+      var(--accent-primary) 150deg,
+      transparent 0
+    )
+    var(--surface-raised);
+  -webkit-mask-image: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px));
+  mask-image: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px));
+  animation: sf-spinner-rotate var(--spinner-duration) linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  progress.sf-spinner:indeterminate {
+    --spinner-duration: 6s;
+  }
+}
+
+@media (forced-colors: active) {
+  progress.sf-spinner:indeterminate {
+    forced-color-adjust: none;
+    background: conic-gradient(from 90deg, CanvasText 150deg, transparent 0) Canvas;
+  }
+}
+
+@keyframes sf-spinner-rotate {
+  to {
+    rotate: 1turn;
   }
 }
 
