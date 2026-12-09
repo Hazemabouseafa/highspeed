@@ -504,6 +504,10 @@ export function formatArabicSeatCount(count: number): string {
   return `${count} مقعداً`;
 }
 
+export function isAbortError(err: unknown): boolean {
+  return err instanceof DOMException && err.name === 'AbortError';
+}
+
 export function isDriverAccountNotActiveError(err: unknown): boolean {
   return err instanceof ApiRequestError && err.errorCode === 'DRIVER_ACCOUNT_NOT_ACTIVE';
 }
@@ -513,9 +517,156 @@ export function resolveDriverErrorMessage(err: unknown, fallback: string): strin
     if (err.errorCode === 'TRIP_REQUEST_ALREADY_CLAIMED') {
       return 'تم قبول الطلب بالفعل من سائق آخر';
     }
+    if (err.errorCode === 'TRIP_REQUEST_EXPIRED') {
+      return 'انتهت صلاحية طلب الرحلة ولم يعد متاحاً';
+    }
     return err.message || fallback;
   }
   return fallback;
+}
+
+export const DRIVER_ACTIVE_TRIP_STATUSES: readonly TripStatus[] = [
+  TripStatus.IN_PROGRESS,
+  TripStatus.READY,
+  TripStatus.DRIVER_ASSIGNED,
+  TripStatus.ACCEPTING_REQUESTS,
+  TripStatus.SCHEDULED,
+];
+
+const MAX_DRIVER_TRIP_PAGES_PER_STATUS = 5;
+
+function dedupeTripsById(trips: readonly DriverTripDto[]): DriverTripDto[] {
+  const byId = new Map<string, DriverTripDto>();
+  for (const trip of trips) {
+    if (!byId.has(trip.id)) {
+      byId.set(trip.id, trip);
+    }
+  }
+  return Array.from(byId.values());
+}
+
+async function listDriverTripsForStatus(
+  status: TripStatus,
+  options: { from?: string; fromLastPage?: boolean; maxPages?: number } = {},
+  signal?: AbortSignal,
+): Promise<DriverTripDto[]> {
+  const maxPages = options.maxPages ?? MAX_DRIVER_TRIP_PAGES_PER_STATUS;
+  const firstPage = await listDriverTrips(
+    {
+      status,
+      ...(options.from ? { from: options.from } : {}),
+      page: 1,
+      limit: 100,
+    },
+    signal,
+  );
+
+  const items: DriverTripDto[] = [...firstPage.items];
+  const totalPages = Math.max(1, firstPage.totalPages);
+  if (totalPages <= 1) {
+    return items;
+  }
+
+  const pageNumbers: number[] = [];
+  if (options.fromLastPage) {
+    // Backend sorts ascending by scheduledDepartureAt; fetch trailing pages to keep newest history.
+    const startPage = Math.max(2, totalPages - maxPages + 2);
+    for (let page = totalPages; page >= startPage; page -= 1) {
+      pageNumbers.push(page);
+    }
+  } else {
+    const endPage = Math.min(totalPages, maxPages);
+    for (let page = 2; page <= endPage; page += 1) {
+      pageNumbers.push(page);
+    }
+  }
+
+  if (pageNumbers.length === 0) {
+    return items;
+  }
+
+  const remainingPages = await Promise.all(
+    pageNumbers.map((page) =>
+      listDriverTrips(
+        {
+          status,
+          ...(options.from ? { from: options.from } : {}),
+          page,
+          limit: 100,
+        },
+        signal,
+      ),
+    ),
+  );
+
+  for (const res of remainingPages) {
+    items.push(...res.items);
+  }
+  return items;
+}
+
+/**
+ * Loads all active operational trips for the driver across active TripStatus values
+ * so completed history can never push active trips off page 1.
+ */
+export async function listActiveDriverTrips(signal?: AbortSignal): Promise<DriverTripDto[]> {
+  const pages = await Promise.all(
+    DRIVER_ACTIVE_TRIP_STATUSES.map((status) => listDriverTripsForStatus(status, {}, signal)),
+  );
+  const activeOnly = dedupeTripsById(pages.flat()).filter(
+    (trip) => trip.status !== TripStatus.COMPLETED && trip.status !== TripStatus.CANCELLED,
+  );
+  return activeOnly.sort((a, b) => {
+    const prioDiff = ACTIVE_TRIP_PRIORITY[a.status] - ACTIVE_TRIP_PRIORITY[b.status];
+    if (prioDiff !== 0) return prioDiff;
+    return new Date(a.scheduledDepartureAt).getTime() - new Date(b.scheduledDepartureAt).getTime();
+  });
+}
+
+/**
+ * Loads all active trips followed by recent completed trips (last `recentDays` days)
+ * so cash collection always surfaces active trips and recent settlements first.
+ */
+export async function listActiveAndRecentDriverTrips(
+  signal?: AbortSignal,
+  recentDays = 30,
+): Promise<DriverTripDto[]> {
+  const recentFromIso = new Date(Date.now() - recentDays * 24 * 60 * 60 * 1000).toISOString();
+  const [activeTrips, recentCompletedRaw] = await Promise.all([
+    listActiveDriverTrips(signal),
+    listDriverTripsForStatus(
+      TripStatus.COMPLETED,
+      { from: recentFromIso, fromLastPage: true, maxPages: 3 },
+      signal,
+    ),
+  ]);
+
+  const activeIds = new Set(activeTrips.map((t) => t.id));
+  const recentCompleted = dedupeTripsById(recentCompletedRaw)
+    .filter((trip) => trip.status === TripStatus.COMPLETED && !activeIds.has(trip.id))
+    .sort(
+      (a, b) =>
+        new Date(b.scheduledDepartureAt).getTime() - new Date(a.scheduledDepartureAt).getTime(),
+    )
+    .slice(0, 20);
+
+  return [...activeTrips, ...recentCompleted];
+}
+
+/**
+ * Loads completed and cancelled trips for Driver Profile history, prioritizing newest trips first.
+ */
+export async function listDriverTripHistory(signal?: AbortSignal): Promise<DriverTripDto[]> {
+  const [completedRaw, cancelledRaw] = await Promise.all([
+    listDriverTripsForStatus(TripStatus.COMPLETED, { fromLastPage: true, maxPages: 2 }, signal),
+    listDriverTripsForStatus(TripStatus.CANCELLED, { fromLastPage: true, maxPages: 2 }, signal),
+  ]);
+  return dedupeTripsById([...completedRaw, ...cancelledRaw])
+    .filter((trip) => trip.status === TripStatus.COMPLETED || trip.status === TripStatus.CANCELLED)
+    .sort(
+      (a, b) =>
+        new Date(b.scheduledDepartureAt).getTime() - new Date(a.scheduledDepartureAt).getTime(),
+    );
 }
 
 export function fetchDriverProfile(signal?: AbortSignal): Promise<DriverDto> {

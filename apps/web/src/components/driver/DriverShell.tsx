@@ -30,6 +30,7 @@ import type {
   TripStatusUpdatedRealtimePayload,
 } from '@/lib/customer-api';
 import {
+  isAbortError,
   isDriverAccountNotActiveError,
   listDriverOpenTripRequests,
   listMyNotifications,
@@ -55,6 +56,7 @@ export interface DriverPortalContextValue {
   setOpenRequestsCount: (count: number) => void;
   unreadNotificationsCount: number;
   setUnreadNotificationsCount: (count: number) => void;
+  registerKnownNotificationIds: (ids: readonly string[]) => void;
   refreshOpenRequestsCount: () => Promise<void>;
   setTrackedTripIds: (tripIds: readonly string[]) => void;
   accountSuspendedMessage: string | null;
@@ -108,6 +110,15 @@ export function DriverShell({ children }: Readonly<{ children: ReactNode }>) {
   const [trackedTripIds, setTrackedTripIdsState] = useState<string[]>([]);
   const [accountSuspendedMessage, setAccountSuspendedMessage] = useState<string | null>(null);
   const listenersRef = useRef<Set<DriverRealtimeListeners>>(new Set());
+  const seenNotificationIdsRef = useRef<Set<string>>(new Set());
+
+  const registerKnownNotificationIds = useCallback((ids: readonly string[]) => {
+    for (const id of ids) {
+      if (id) {
+        seenNotificationIdsRef.current.add(id);
+      }
+    }
+  }, []);
 
   const setTrackedTripIds = useCallback((tripIds: readonly string[]) => {
     const unique = Array.from(new Set(tripIds.filter(Boolean)));
@@ -177,12 +188,19 @@ export function DriverShell({ children }: Readonly<{ children: ReactNode }>) {
         setOpenRequestsCount(
           requestsOutcome.value.eligible ? requestsOutcome.value.total : 0,
         );
-      } else if (!(requestsOutcome.reason instanceof DOMException && requestsOutcome.reason.name === 'AbortError')) {
+      } else if (!isAbortError(requestsOutcome.reason)) {
         reportDriverApiError(requestsOutcome.reason);
       }
 
       if (notificationsOutcome.status === 'fulfilled') {
+        for (const notif of notificationsOutcome.value.items) {
+          if (notif.id) {
+            seenNotificationIdsRef.current.add(notif.id);
+          }
+        }
         setUnreadNotificationsCount(notificationsOutcome.value.unreadCount);
+      } else if (!isAbortError(notificationsOutcome.reason)) {
+        reportDriverApiError(notificationsOutcome.reason);
       }
     }
 
@@ -247,7 +265,11 @@ export function DriverShell({ children }: Readonly<{ children: ReactNode }>) {
       },
       onNotificationCreated: (raw) => {
         const payload = raw as NotificationCreatedRealtimePayload | null;
-        if (!payload) return;
+        if (!payload?.notificationId) return;
+        if (seenNotificationIdsRef.current.has(payload.notificationId)) {
+          return;
+        }
+        seenNotificationIdsRef.current.add(payload.notificationId);
         setUnreadNotificationsCount((c) => c + 1);
         for (const listener of listenersRef.current) {
           listener.onNotificationCreated?.(payload);
@@ -262,6 +284,7 @@ export function DriverShell({ children }: Readonly<{ children: ReactNode }>) {
       setOpenRequestsCount,
       unreadNotificationsCount,
       setUnreadNotificationsCount,
+      registerKnownNotificationIds,
       refreshOpenRequestsCount,
       setTrackedTripIds,
       accountSuspendedMessage,
@@ -274,6 +297,7 @@ export function DriverShell({ children }: Readonly<{ children: ReactNode }>) {
       openRequestsCount,
       realtime,
       refreshOpenRequestsCount,
+      registerKnownNotificationIds,
       reportDriverApiError,
       setTrackedTripIds,
       subscribeRealtime,

@@ -8,7 +8,7 @@ import {
   TripStatus,
 } from '@smart-fleet/shared';
 import { Banknote, CheckCircle2, Phone, Receipt } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bdi,
   Button,
@@ -23,9 +23,10 @@ import { cn } from '@/lib/cn';
 import {
   collectDriverCashPayment,
   formatArabicSeatCount,
+  isAbortError,
   isCashCollectableBooking,
+  listActiveAndRecentDriverTrips,
   listDriverTripBookings,
-  listDriverTrips,
   resolveDriverErrorMessage,
   type DriverManifestBookingDto,
   type DriverTripDto,
@@ -38,6 +39,17 @@ interface CashBookingEntry {
 }
 
 type PaymentFilterTab = 'ALL' | 'UNPAID';
+
+const MANIFEST_FETCH_CHUNK_SIZE = 10;
+
+function sortCashEntries(entries: readonly CashBookingEntry[]): CashBookingEntry[] {
+  return [...entries].sort((a, b) => {
+    const aCollectable = isCashCollectableBooking(a.booking) ? 0 : 1;
+    const bCollectable = isCashCollectableBooking(b.booking) ? 0 : 1;
+    if (aCollectable !== bCollectable) return aCollectable - bCollectable;
+    return new Date(b.booking.createdAt).getTime() - new Date(a.booking.createdAt).getTime();
+  });
+}
 
 function DriverPaymentsContent() {
   const { subscribeRealtime, reportDriverApiError, accountSuspendedMessage } = useDriverPortal();
@@ -52,6 +64,69 @@ function DriverPaymentsContent() {
   const [collecting, setCollecting] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
 
+  const knownTripsRef = useRef<Map<string, DriverTripDto>>(new Map());
+  const realtimeRefreshControllersRef = useRef<Map<string, AbortController>>(new Map());
+
+  const fetchAllCashBookings = useCallback(
+    async (signal: AbortSignal) => {
+      const trips = await listActiveAndRecentDriverTrips(signal);
+      if (signal.aborted) return;
+
+      const eligibleTrips = trips.filter((trip) => trip.status !== TripStatus.CANCELLED);
+      knownTripsRef.current = new Map(eligibleTrips.map((trip) => [trip.id, trip]));
+
+      const collected: CashBookingEntry[] = [];
+      let suspended = false;
+      let failedCount = 0;
+      let firstFailureMessage: string | null = null;
+
+      for (let i = 0; i < eligibleTrips.length; i += MANIFEST_FETCH_CHUNK_SIZE) {
+        if (signal.aborted) return;
+        const batch = eligibleTrips.slice(i, i + MANIFEST_FETCH_CHUNK_SIZE);
+        const manifests = await Promise.allSettled(
+          batch.map((trip) =>
+            listDriverTripBookings(trip.id, { limit: 100 }, signal).then((res) => ({
+              trip,
+              items: res.items,
+            })),
+          ),
+        );
+
+        if (signal.aborted) return;
+
+        for (const result of manifests) {
+          if (result.status === 'fulfilled') {
+            for (const booking of result.value.items) {
+              if (booking.paymentMethod === PaymentMethod.CASH) {
+                collected.push({ trip: result.value.trip, booking });
+              }
+            }
+          } else if (!isAbortError(result.reason)) {
+            if (reportDriverApiError(result.reason)) {
+              suspended = true;
+            } else {
+              failedCount += 1;
+              firstFailureMessage ??= resolveDriverErrorMessage(
+                result.reason,
+                'تعذر تحميل قائمة التحصيل النقدي',
+              );
+            }
+          }
+        }
+      }
+
+      if (signal.aborted) return;
+
+      setEntries(sortCashEntries(collected));
+      if (!suspended && failedCount > 0) {
+        setError(firstFailureMessage ?? 'تعذر تحميل قائمة التحصيل النقدي');
+      } else {
+        setError(null);
+      }
+    },
+    [reportDriverApiError],
+  );
+
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
@@ -60,47 +135,9 @@ function DriverPaymentsContent() {
       setLoading(true);
       setError(null);
       try {
-        const tripsRes = await listDriverTrips({ limit: 50 }, controller.signal);
-        if (!active) return;
-
-        const eligibleTrips = tripsRes.items
-          .filter((trip) => trip.status !== TripStatus.CANCELLED)
-          .slice(0, 20);
-
-        const manifests = await Promise.allSettled(
-          eligibleTrips.map((trip) =>
-            listDriverTripBookings(trip.id, { limit: 100 }, controller.signal).then((res) => ({
-              trip,
-              items: res.items,
-            })),
-          ),
-        );
-
-        if (!active) return;
-
-        const collected: CashBookingEntry[] = [];
-        for (const result of manifests) {
-          if (result.status !== 'fulfilled') continue;
-          for (const booking of result.value.items) {
-            if (booking.paymentMethod === PaymentMethod.CASH) {
-              collected.push({ trip: result.value.trip, booking });
-            }
-          }
-        }
-
-        // Prioritize unpaid collectable bookings first
-        collected.sort((a, b) => {
-          const aCollectable = isCashCollectableBooking(a.booking) ? 0 : 1;
-          const bCollectable = isCashCollectableBooking(b.booking) ? 0 : 1;
-          if (aCollectable !== bCollectable) return aCollectable - bCollectable;
-          return (
-            new Date(b.booking.createdAt).getTime() - new Date(a.booking.createdAt).getTime()
-          );
-        });
-
-        setEntries(collected);
+        await fetchAllCashBookings(controller.signal);
       } catch (err) {
-        if (!active || (err instanceof DOMException && err.name === 'AbortError')) return;
+        if (!active || isAbortError(err)) return;
         if (!reportDriverApiError(err)) {
           setError(resolveDriverErrorMessage(err, 'تعذر تحميل قائمة التحصيل النقدي'));
         }
@@ -116,28 +153,87 @@ function DriverPaymentsContent() {
       active = false;
       controller.abort();
     };
-  }, [reloadNonce, reportDriverApiError]);
+  }, [fetchAllCashBookings, reloadNonce, reportDriverApiError]);
 
   useEffect(() => {
-    return subscribeRealtime({
+    const controllers = realtimeRefreshControllersRef.current;
+    const unsubscribe = subscribeRealtime({
       onBookingUpdated: (payload) => {
         setEntries((prev) =>
-          prev.map((entry) =>
-            entry.booking.bookingId === payload.bookingId
-              ? {
-                  ...entry,
-                  booking: {
-                    ...entry.booking,
-                    status: payload.status,
-                    paymentStatus: payload.paymentStatus ?? entry.booking.paymentStatus,
-                  },
-                }
-              : entry,
-          ),
+          prev.some((entry) => entry.booking.bookingId === payload.bookingId)
+            ? sortCashEntries(
+                prev.map((entry) =>
+                  entry.booking.bookingId === payload.bookingId
+                    ? {
+                        ...entry,
+                        booking: {
+                          ...entry.booking,
+                          status: payload.status,
+                          paymentStatus: payload.paymentStatus ?? entry.booking.paymentStatus,
+                        },
+                      }
+                    : entry,
+                ),
+              )
+            : prev,
         );
+
+        const knownTrip = knownTripsRef.current.get(payload.tripId);
+        const key = knownTrip ? knownTrip.id : '__all__';
+        controllers.get(key)?.abort();
+        const controller = new AbortController();
+        controllers.set(key, controller);
+
+        if (knownTrip) {
+          void listDriverTripBookings(knownTrip.id, { limit: 100 }, controller.signal)
+            .then((res) => {
+              if (controller.signal.aborted) return;
+              const freshTripEntries: CashBookingEntry[] = res.items
+                .filter((booking) => booking.paymentMethod === PaymentMethod.CASH)
+                .map((booking) => ({ trip: knownTrip, booking }));
+              setEntries((prev) =>
+                sortCashEntries([
+                  ...prev.filter((entry) => entry.trip.id !== knownTrip.id),
+                  ...freshTripEntries,
+                ]),
+              );
+            })
+            .catch((err) => {
+              if (controller.signal.aborted || isAbortError(err)) return;
+              if (!reportDriverApiError(err)) {
+                setError(resolveDriverErrorMessage(err, 'تعذر تحديث قائمة التحصيل النقدي'));
+              }
+            })
+            .finally(() => {
+              if (controllers.get(key) === controller) {
+                controllers.delete(key);
+              }
+            });
+        } else {
+          void fetchAllCashBookings(controller.signal)
+            .catch((err) => {
+              if (controller.signal.aborted || isAbortError(err)) return;
+              if (!reportDriverApiError(err)) {
+                setError(resolveDriverErrorMessage(err, 'تعذر تحديث قائمة التحصيل النقدي'));
+              }
+            })
+            .finally(() => {
+              if (controllers.get(key) === controller) {
+                controllers.delete(key);
+              }
+            });
+        }
       },
     });
-  }, [subscribeRealtime]);
+
+    return () => {
+      unsubscribe();
+      for (const controller of controllers.values()) {
+        controller.abort();
+      }
+      controllers.clear();
+    };
+  }, [fetchAllCashBookings, reportDriverApiError, subscribeRealtime]);
 
   const filteredEntries = useMemo(() => {
     if (filterTab === 'UNPAID') {
@@ -266,10 +362,12 @@ function DriverPaymentsContent() {
           <SkeletonBlock variant="card" label="جارٍ التحميل" />
         </div>
       ) : filteredEntries.length === 0 ? (
-        <EmptyState
-          title="لا توجد حجوزات نقدية في هذا التصنيف"
-          description="تظهر هنا جميع الحجوزات المحددة بالدفع النقدي على رحلاتك النشطة والسابقة."
-        />
+        error || accountSuspendedMessage ? null : (
+          <EmptyState
+            title="لا توجد حجوزات نقدية في هذا التصنيف"
+            description="تظهر هنا جميع الحجوزات المحددة بالدفع النقدي على رحلاتك النشطة والسابقة."
+          />
+        )
       ) : (
         <div className="flex flex-col gap-3">
           {filteredEntries.map((entry) => {

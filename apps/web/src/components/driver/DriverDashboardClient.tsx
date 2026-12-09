@@ -29,8 +29,9 @@ import {
   fetchPublicRouteById,
   formatArabicSeatCount,
   getDriverTripById,
+  isAbortError,
+  listActiveDriverTrips,
   listDriverTripBookings,
-  listDriverTrips,
   resolveDriverErrorMessage,
   selectCurrentDriverTrip,
   transitionDriverTripStatus,
@@ -73,6 +74,7 @@ function DriverDashboardContent() {
   const [statusFeedback, setStatusFeedback] = useState<string | null>(null);
   const [finishDialogOpen, setFinishDialogOpen] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
+  const bookingRefreshControllerRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -82,15 +84,15 @@ function DriverDashboardContent() {
       setLoading(true);
       setError(null);
       const [tripsRes, vehicleRes] = await Promise.allSettled([
-        listDriverTrips({ limit: 50 }, controller.signal),
+        listActiveDriverTrips(controller.signal),
         fetchDriverAssignedVehicle(controller.signal),
       ]);
 
       if (!active) return;
 
       if (tripsRes.status === 'fulfilled') {
-        setTrips(tripsRes.value.items);
-      } else if (!(tripsRes.reason instanceof DOMException && tripsRes.reason.name === 'AbortError')) {
+        setTrips(tripsRes.value);
+      } else if (!isAbortError(tripsRes.reason)) {
         if (!reportDriverApiError(tripsRes.reason)) {
           setError(resolveDriverErrorMessage(tripsRes.reason, 'تعذر تحميل رحلات السائق'));
         }
@@ -98,7 +100,7 @@ function DriverDashboardContent() {
 
       if (vehicleRes.status === 'fulfilled') {
         setVehicleData(vehicleRes.value);
-      } else if (!(vehicleRes.reason instanceof DOMException && vehicleRes.reason.name === 'AbortError')) {
+      } else if (!isAbortError(vehicleRes.reason)) {
         reportDriverApiError(vehicleRes.reason);
       }
 
@@ -166,9 +168,7 @@ function DriverDashboardContent() {
 
       if (manifestRes.status === 'fulfilled') {
         setManifestState({ tripId, items: manifestRes.value.items });
-      } else if (
-        !(manifestRes.reason instanceof DOMException && manifestRes.reason.name === 'AbortError')
-      ) {
+      } else if (!isAbortError(manifestRes.reason)) {
         if (!reportDriverApiError(manifestRes.reason)) {
           setManifestState({ tripId, items: [] });
         }
@@ -282,19 +282,47 @@ function DriverDashboardContent() {
       onBookingUpdated: (payload) => {
         if (!currentTripId || payload.tripId !== currentTripId) return;
         const targetTripId = currentTripId;
-        void Promise.all([
-          listDriverTripBookings(targetTripId, { limit: 100 }).then((res) => {
-            setManifestState({ tripId: targetTripId, items: res.items });
-          }),
-          getDriverTripById(targetTripId).then((updatedTrip) => {
+        bookingRefreshControllerRef.current?.abort();
+        const controller = new AbortController();
+        bookingRefreshControllerRef.current = controller;
+
+        const handleRefreshFailure = (reason: unknown, fallback: string) => {
+          if (isAbortError(reason)) return;
+          if (!reportDriverApiError(reason)) {
+            setError(resolveDriverErrorMessage(reason, fallback));
+          }
+        };
+
+        void Promise.allSettled([
+          listDriverTripBookings(targetTripId, { limit: 100 }, controller.signal),
+          getDriverTripById(targetTripId, controller.signal),
+        ]).then(([bookingsOutcome, tripOutcome]) => {
+          if (controller.signal.aborted) return;
+
+          if (bookingsOutcome.status === 'fulfilled') {
+            setManifestState({ tripId: targetTripId, items: bookingsOutcome.value.items });
+          } else {
+            handleRefreshFailure(bookingsOutcome.reason, 'تعذر تحديث كشف الركاب لهذه الرحلة');
+          }
+
+          if (tripOutcome.status === 'fulfilled') {
+            const updatedTrip = tripOutcome.value;
             setTrips((prev) =>
               prev.map((item) => (item.id === updatedTrip.id ? updatedTrip : item)),
             );
-          }),
-        ]).catch(() => undefined);
+          } else {
+            handleRefreshFailure(tripOutcome.reason, 'تعذر تحديث بيانات الرحلة');
+          }
+        });
       },
     });
-  }, [currentTripId, subscribeRealtime]);
+  }, [currentTripId, reportDriverApiError, subscribeRealtime]);
+
+  useEffect(() => {
+    return () => {
+      bookingRefreshControllerRef.current?.abort();
+    };
+  }, [currentTripId]);
 
   const handleTransitionStatus = useCallback(
     async (tripId: string, nextStatus: DriverAllowedTargetStatus) => {

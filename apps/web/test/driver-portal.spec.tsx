@@ -669,15 +669,70 @@ describe('Task 5.3 — Driver Mobile-First Portal (/driver/*)', () => {
     await waitFor(() => {
       expect(screen.getByTestId('fleet-map-canvas')).toBeInTheDocument();
       expect(container.querySelectorAll('[data-stop-order]')).toHaveLength(2);
+      expect(container.querySelector('[data-freshness="LIVE"]')).not.toBeNull();
     });
 
     // ConnectionBanner visible while socket is reconnecting, then hides on connect,
+    // sync:snapshot updates bookedSeatsCount, gps.position.updated updates FreshnessBadge,
     // and dynamic Socket.IO trip_request.updated updates DriverBottomNav badge
     expect(screen.getByText(/جارٍ إعادة المزامنة/)).toBeInTheDocument();
     const socket = mockSocketRegistry[mockSocketRegistry.length - 1];
     expect(socket).toBeDefined();
+    if (socket) {
+      socket.emit.mockImplementation((event: string, _payload: unknown, ack?: (res: unknown) => void) => {
+        if (event === 'sync:snapshot' && typeof ack === 'function') {
+          ack({
+            ok: true,
+            data: {
+              role: UserRole.DRIVER,
+              generatedAtUtc: new Date().toISOString(),
+              driverId: DRIVER_UUID,
+              driverStatus: DriverStatus.ACTIVE,
+              vehicle: null,
+              trips: [
+                {
+                  id: TRIP_ACTIVE_UUID,
+                  tripKind: TripKind.FIXED_ROUTE,
+                  status: TripStatus.DRIVER_ASSIGNED,
+                  routeId: ROUTE_UUID,
+                  originNameAr: 'المعادي',
+                  originLat: 29.9602,
+                  originLng: 31.2569,
+                  destinationNameAr: 'التجمع الخامس',
+                  destinationLat: 30.0074,
+                  destinationLng: 31.4913,
+                  scheduledDepartureAt: '2026-12-10T08:00:00.000Z',
+                  scheduledArrivalAt: '2026-12-10T08:35:00.000Z',
+                  actualDepartureAt: null,
+                  actualArrivalAt: null,
+                  totalSeatCapacity: 14,
+                  bookedSeatsCount: 6,
+                  availableSeats: 8,
+                  seatPrice: '85.00',
+                  fullVehiclePrice: '720.00',
+                },
+              ],
+            },
+          });
+        } else if (typeof ack === 'function') {
+          ack({ ok: true, data: {} });
+        }
+        return socket;
+      });
+    }
     act(() => {
       socket?.__trigger('connect');
+      socket?.__trigger('gps.position.updated', {
+        type: 'gps.position.updated',
+        vehicleId: VEHICLE_UUID,
+        latitude: 29.985,
+        longitude: 31.32,
+        speedKmh: 52,
+        headingDeg: 45,
+        locationFreshness: LocationFreshness.STALE,
+        recordedAt: new Date(Date.now() - 180_000).toISOString(),
+        receivedAt: new Date(Date.now() - 175_000).toISOString(),
+      });
       socket?.__trigger('trip_request.updated', {
         tripRequestId: 'req-new',
         customerId: 'cust-9',
@@ -687,6 +742,8 @@ describe('Task 5.3 — Driver Mobile-First Portal (/driver/*)', () => {
 
     await waitFor(() => {
       expect(screen.queryByText(/جارٍ إعادة المزامنة/)).not.toBeInTheDocument();
+      expect(screen.getByText('6 / 14')).toBeInTheDocument();
+      expect(container.querySelector('[data-freshness="STALE"]')).not.toBeNull();
       const nav = screen.getByTestId('driver-bottom-nav');
       expect(within(nav).getByText('3')).toBeInTheDocument();
     });
@@ -1137,5 +1194,614 @@ describe('Task 5.3 — Driver Mobile-First Portal (/driver/*)', () => {
       expect(logoutCalled).toBe(true);
       expect(replaceMock).toHaveBeenCalledWith('/login');
     });
+  });
+
+  it('finds active READY trip on /driver even when unfiltered page 1 has 50 COMPLETED trips (totalPages > 1)', async () => {
+    mockPathname = '/driver';
+    setAccessToken('driver-token');
+
+    const completedHistoryPage1 = Array.from({ length: 50 }, (_, idx) =>
+      makeTrip(TripStatus.COMPLETED, {
+        id: `50505050-5050-4050-8050-${String(idx + 1).padStart(12, '0')}`,
+        scheduledDepartureAt: `2026-10-${String((idx % 28) + 1).padStart(2, '0')}T08:00:00.000Z`,
+      }),
+    );
+    const activeReadyTrip = makeTrip(TripStatus.READY, {
+      id: TRIP_ACTIVE_UUID,
+      originNameAr: 'الزمالك',
+      destinationNameAr: 'الشيخ زايد',
+    });
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost:4000');
+      const path = url.pathname;
+
+      if (path.endsWith('/settings/public')) return jsonResponse(SAMPLE_BRANDING);
+      if (path.endsWith('/auth/me')) return jsonResponse({ user: SAMPLE_DRIVER_USER });
+      if (path.endsWith('/driver/me/vehicle')) return jsonResponse(SAMPLE_DRIVER_SELF_VEHICLE);
+      if (path.includes('/driver/trip-requests/open')) {
+        return jsonResponse({ eligible: true, ineligibilityReason: null, items: [], total: 0, page: 1, limit: 50, totalPages: 1 });
+      }
+      if (path.includes('/notifications/me')) {
+        return jsonResponse({ items: [], total: 0, unreadCount: 0, page: 1, limit: 20, totalPages: 1 });
+      }
+      if (path.endsWith(`/driver/trips/${TRIP_ACTIVE_UUID}/bookings`)) {
+        return jsonResponse({
+          tripId: TRIP_ACTIVE_UUID,
+          items: SAMPLE_MANIFEST_ITEMS,
+          total: 2,
+          page: 1,
+          limit: 100,
+          totalPages: 1,
+        });
+      }
+      if (path.endsWith('/driver/trips')) {
+        const status = url.searchParams.get('status');
+        const page = Number(url.searchParams.get('page') ?? '1');
+        if (!status) {
+          return jsonResponse({
+            items: page === 1 ? completedHistoryPage1 : [activeReadyTrip],
+            total: 51,
+            page,
+            limit: 50,
+            totalPages: 2,
+          });
+        }
+        if (status === TripStatus.READY) {
+          return jsonResponse({
+            items: [activeReadyTrip],
+            total: 1,
+            page: 1,
+            limit: 100,
+            totalPages: 1,
+          });
+        }
+        return jsonResponse({ items: [], total: 0, page: 1, limit: 100, totalPages: 1 });
+      }
+      if (path.endsWith(`/routes/${ROUTE_UUID}`)) return jsonResponse(SAMPLE_ROUTE);
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <AuthProvider>
+        <DriverHomePage />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'بدء الرحلة' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /الزمالك.*الشيخ زايد/ })).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/لا توجد رحلة نشطة معينة لك حالياً/)).not.toBeInTheDocument();
+  });
+
+  it('loads unpaid CASH booking on active trip #25 on /driver/payments behind 24 completed trips', async () => {
+    mockPathname = '/driver/payments';
+    setAccessToken('driver-token');
+
+    const completedTrips24 = Array.from({ length: 24 }, (_, idx) =>
+      makeTrip(TripStatus.COMPLETED, {
+        id: `50505050-5050-4050-8050-${String(idx + 1).padStart(12, '0')}`,
+        scheduledDepartureAt: `2026-12-01T${String(idx).padStart(2, '0')}:00:00.000Z`,
+      }),
+    );
+    const activeTrip25 = makeTrip(TripStatus.READY, {
+      id: '50505050-5050-4050-8050-000000000025',
+      originNameAr: 'مدينة نصر',
+      destinationNameAr: 'المطار',
+      scheduledDepartureAt: '2026-12-10T18:00:00.000Z',
+    });
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost:4000');
+      const path = url.pathname;
+
+      if (path.endsWith('/settings/public')) return jsonResponse(SAMPLE_BRANDING);
+      if (path.endsWith('/auth/me')) return jsonResponse({ user: SAMPLE_DRIVER_USER });
+      if (path.includes('/driver/trip-requests/open')) {
+        return jsonResponse({ eligible: true, ineligibilityReason: null, items: [], total: 0, page: 1, limit: 50, totalPages: 1 });
+      }
+      if (path.includes('/notifications/me')) {
+        return jsonResponse({ items: [], total: 0, unreadCount: 0, page: 1, limit: 20, totalPages: 1 });
+      }
+      if (path.endsWith('/driver/trips')) {
+        const status = url.searchParams.get('status');
+        if (!status) {
+          return jsonResponse({
+            items: [...completedTrips24, activeTrip25],
+            total: 25,
+            page: 1,
+            limit: 50,
+            totalPages: 1,
+          });
+        }
+        if (status === TripStatus.COMPLETED) {
+          return jsonResponse({
+            items: completedTrips24,
+            total: 24,
+            page: 1,
+            limit: 100,
+            totalPages: 1,
+          });
+        }
+        if (status === TripStatus.READY) {
+          return jsonResponse({
+            items: [activeTrip25],
+            total: 1,
+            page: 1,
+            limit: 100,
+            totalPages: 1,
+          });
+        }
+        return jsonResponse({ items: [], total: 0, page: 1, limit: 100, totalPages: 1 });
+      }
+      if (path.endsWith(`/driver/trips/${activeTrip25.id}/bookings`)) {
+        return jsonResponse({
+          tripId: activeTrip25.id,
+          items: [
+            {
+              ...SAMPLE_MANIFEST_ITEMS[0],
+              bookingId: 'bk-cash-25',
+              bookingCode: 'SF-CASH-25',
+              totalAmount: '310.00',
+            },
+          ],
+          total: 1,
+          page: 1,
+          limit: 100,
+          totalPages: 1,
+        });
+      }
+      if (path.includes('/driver/trips/') && path.endsWith('/bookings')) {
+        return jsonResponse({
+          tripId: 'completed',
+          items: [],
+          total: 0,
+          page: 1,
+          limit: 100,
+          totalPages: 1,
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <AuthProvider>
+        <DriverPaymentsPage />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('SF-CASH-25')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'تحصيل نقدي مؤكد' })).toBeInTheDocument();
+    });
+  });
+
+  it('shows top-level suspension alert on /driver/payments on 403 DRIVER_ACCOUNT_NOT_ACTIVE and ErrorState on 500 manifest failure', async () => {
+    mockPathname = '/driver/payments';
+    setAccessToken('driver-token');
+
+    const fetch403 = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/settings/public')) return jsonResponse(SAMPLE_BRANDING);
+      if (url.endsWith('/auth/me')) return jsonResponse({ user: SAMPLE_DRIVER_USER });
+      if (url.includes('/driver/trip-requests/open')) {
+        return jsonResponse({ eligible: true, ineligibilityReason: null, items: [], total: 0, page: 1, limit: 50, totalPages: 1 });
+      }
+      if (url.includes('/notifications/me')) {
+        return jsonResponse({ items: [], total: 0, unreadCount: 0, page: 1, limit: 20, totalPages: 1 });
+      }
+      if (url.includes(`/driver/trips/${TRIP_ACTIVE_UUID}/bookings`)) {
+        return jsonResponse(
+          {
+            statusCode: 403,
+            errorCode: 'DRIVER_ACCOUNT_NOT_ACTIVE',
+            message: 'حساب السائق موقوف ولا يمكنه الاطلاع على التحصيل النقدي',
+          },
+          403,
+        );
+      }
+      if (url.includes('/driver/trips')) {
+        return jsonResponse({
+          items: [makeTrip(TripStatus.IN_PROGRESS)],
+          total: 1,
+          page: 1,
+          limit: 100,
+          totalPages: 1,
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal('fetch', fetch403);
+
+    const { unmount } = render(
+      <AuthProvider>
+        <DriverPaymentsPage />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/موقوف/);
+    });
+    unmount();
+
+    // Now verify 500 manifest failure surfaces ErrorState cleanly instead of EmptyState
+    const fetch500 = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/settings/public')) return jsonResponse(SAMPLE_BRANDING);
+      if (url.endsWith('/auth/me')) return jsonResponse({ user: SAMPLE_DRIVER_USER });
+      if (url.includes('/driver/trip-requests/open')) {
+        return jsonResponse({ eligible: true, ineligibilityReason: null, items: [], total: 0, page: 1, limit: 50, totalPages: 1 });
+      }
+      if (url.includes('/notifications/me')) {
+        return jsonResponse({ items: [], total: 0, unreadCount: 0, page: 1, limit: 20, totalPages: 1 });
+      }
+      if (url.includes(`/driver/trips/${TRIP_ACTIVE_UUID}/bookings`)) {
+        return jsonResponse(
+          {
+            statusCode: 500,
+            errorCode: 'INTERNAL_SERVER_ERROR',
+            message: 'تعذر تحميل كشف الركاب من الخادم',
+          },
+          500,
+        );
+      }
+      if (url.includes('/driver/trips')) {
+        return jsonResponse({
+          items: [makeTrip(TripStatus.IN_PROGRESS)],
+          total: 1,
+          page: 1,
+          limit: 100,
+          totalPages: 1,
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal('fetch', fetch500);
+
+    render(
+      <AuthProvider>
+        <DriverPaymentsPage />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/تعذر تحميل كشف الركاب من الخادم/);
+    });
+    expect(screen.queryByText('لا توجد حجوزات نقدية في هذا التصنيف')).not.toBeInTheDocument();
+  });
+
+  it('refreshes cash bookings on /driver/payments when Socket.IO booking.updated arrives for a new CASH booking', async () => {
+    mockPathname = '/driver/payments';
+    setAccessToken('driver-token');
+
+    let hasNewCashBooking = false;
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/settings/public')) return jsonResponse(SAMPLE_BRANDING);
+      if (url.endsWith('/auth/me')) return jsonResponse({ user: SAMPLE_DRIVER_USER });
+      if (url.includes('/driver/trip-requests/open')) {
+        return jsonResponse({ eligible: true, ineligibilityReason: null, items: [], total: 0, page: 1, limit: 50, totalPages: 1 });
+      }
+      if (url.includes('/notifications/me')) {
+        return jsonResponse({ items: [], total: 0, unreadCount: 0, page: 1, limit: 20, totalPages: 1 });
+      }
+      if (url.includes(`/driver/trips/${TRIP_ACTIVE_UUID}/bookings`)) {
+        return jsonResponse({
+          tripId: TRIP_ACTIVE_UUID,
+          items: hasNewCashBooking
+            ? [
+                {
+                  ...SAMPLE_MANIFEST_ITEMS[0],
+                  bookingId: 'bk-new-cash',
+                  bookingCode: 'SF-CASH-NEW',
+                },
+              ]
+            : [],
+          total: hasNewCashBooking ? 1 : 0,
+          page: 1,
+          limit: 100,
+          totalPages: 1,
+        });
+      }
+      if (url.includes('/driver/trips')) {
+        return jsonResponse({
+          items: [makeTrip(TripStatus.IN_PROGRESS)],
+          total: 1,
+          page: 1,
+          limit: 100,
+          totalPages: 1,
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <AuthProvider>
+        <DriverPaymentsPage />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('لا توجد حجوزات نقدية في هذا التصنيف')).toBeInTheDocument();
+    });
+
+    hasNewCashBooking = true;
+    const socket = mockSocketRegistry[mockSocketRegistry.length - 1];
+    act(() => {
+      socket?.__trigger('booking.updated', {
+        bookingId: 'bk-new-cash',
+        bookingCode: 'SF-CASH-NEW',
+        customerId: 'cust-1',
+        tripId: TRIP_ACTIVE_UUID,
+        status: BookingStatus.CONFIRMED,
+        paymentStatus: PaymentStatus.UNPAID,
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('SF-CASH-NEW')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'تحصيل نقدي مؤكد' })).toBeInTheDocument();
+    });
+  });
+
+  it('handles 200 accept success and structured TRIP_REQUEST_EXPIRED errorCode without Arabic string matching on /driver/requests', async () => {
+    mockPathname = '/driver/requests';
+    setAccessToken('driver-token');
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+
+      if (url.endsWith('/settings/public')) return jsonResponse(SAMPLE_BRANDING);
+      if (url.endsWith('/auth/me')) return jsonResponse({ user: SAMPLE_DRIVER_USER });
+      if (url.includes('/notifications/me')) {
+        return jsonResponse({ items: [], total: 0, unreadCount: 0, page: 1, limit: 20, totalPages: 1 });
+      }
+      if (url.includes('/driver/trip-requests/open')) {
+        return jsonResponse({
+          eligible: true,
+          ineligibilityReason: null,
+          items: SAMPLE_OPEN_REQUESTS,
+          total: SAMPLE_OPEN_REQUESTS.length,
+          page: 1,
+          limit: 50,
+          totalPages: 1,
+        });
+      }
+      if (url.endsWith(`/driver/trip-requests/${REQUEST_1_UUID}/accept`) && method === 'POST') {
+        return jsonResponse({
+          tripRequest: { ...SAMPLE_OPEN_REQUESTS[0], status: TripRequestStatus.ACCEPTED },
+          trip: makeTrip(TripStatus.DRIVER_ASSIGNED, { tripKind: TripKind.FLEXIBLE_TRIP }),
+          booking: { id: 'bk-flex', bookingCode: 'SF-FLX-1', status: BookingStatus.CONFIRMED },
+        });
+      }
+      if (url.endsWith(`/driver/trip-requests/${REQUEST_2_UUID}/accept`) && method === 'POST') {
+        return jsonResponse(
+          {
+            statusCode: 409,
+            errorCode: 'TRIP_REQUEST_EXPIRED',
+            message: 'Request expired',
+          },
+          409,
+        );
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <AuthProvider>
+        <DriverRequestsPage />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('شارع 9 المعادي')).toBeInTheDocument();
+      expect(screen.getByText('الزمالك شارع 26 يوليو')).toBeInTheDocument();
+    });
+
+    // Accept request 1 -> 200 success banner + link to /driver
+    const acceptButtons = screen.getAllByRole('button', { name: 'قبول الطلب' });
+    fireEvent.click(acceptButtons[0]!);
+
+    await waitFor(() => {
+      expect(screen.getByText('تم قبول الطلب وتعيين الرحلة لك بنجاح')).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'عرض الرحلة الحالية' })).toHaveAttribute('href', '/driver');
+      expect(screen.queryByText('شارع 9 المعادي')).not.toBeInTheDocument();
+    });
+
+    // Accept request 2 -> 409 TRIP_REQUEST_EXPIRED handled via errorCode (warning status, not danger alert)
+    fireEvent.click(screen.getByRole('button', { name: 'قبول الطلب' }));
+
+    await waitFor(() => {
+      const expiredBanner = screen
+        .getByText('انتهت صلاحية طلب الرحلة ولم يعد متاحاً')
+        .closest('[role="status"]');
+      expect(expiredBanner).not.toBeNull();
+      expect(screen.queryByText('الزمالك شارع 26 يوليو')).not.toBeInTheDocument();
+    });
+  });
+
+  it('deduplicates repeated notification.created events in DriverShell and DriverProfileClient and surfaces trips/notifications errors', async () => {
+    mockPathname = '/driver/profile';
+    setAccessToken('driver-token');
+
+    const fetchDedup = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/settings/public')) return jsonResponse(SAMPLE_BRANDING);
+      if (url.endsWith('/auth/me')) return jsonResponse({ user: SAMPLE_DRIVER_USER });
+      if (url.endsWith('/driver/me')) return jsonResponse(SAMPLE_DRIVER_PROFILE);
+      if (url.endsWith('/driver/me/vehicle')) return jsonResponse(SAMPLE_DRIVER_SELF_VEHICLE);
+      if (url.includes('/driver/trip-requests/open')) {
+        return jsonResponse({ eligible: true, ineligibilityReason: null, items: [], total: 0, page: 1, limit: 50, totalPages: 1 });
+      }
+      if (url.includes('/driver/trips')) {
+        return jsonResponse({ items: [], total: 0, page: 1, limit: 100, totalPages: 1 });
+      }
+      if (url.includes('/notifications/me')) {
+        return jsonResponse({ items: [], total: 0, unreadCount: 0, page: 1, limit: 50, totalPages: 1 });
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal('fetch', fetchDedup);
+
+    const { unmount } = render(
+      <AuthProvider>
+        <DriverProfilePage />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'كريم عبد الرحمن' })).toBeInTheDocument();
+    });
+
+    const socket = mockSocketRegistry[mockSocketRegistry.length - 1];
+    act(() => {
+      const duplicateEvent = {
+        notificationId: 'notif-dup-1',
+        userId: DRIVER_USER_UUID,
+        type: NotificationType.TRIP_RESCHEDULED,
+        titleAr: 'إشعار مكرر',
+        bodyAr: 'تم إرسال هذا التنبيه مرتين',
+        createdAt: '2026-12-10T10:05:00.000Z',
+      };
+      socket?.__trigger('notification.created', duplicateEvent);
+      socket?.__trigger('notification.created', duplicateEvent);
+    });
+
+    await waitFor(() => {
+      expect(screen.getAllByText('إشعار مكرر')).toHaveLength(1);
+      expect(screen.getByText('الإشعارات (1 غير مقروءة)')).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'الإشعارات (1 غير مقروءة)' })).toBeInTheDocument();
+    });
+    unmount();
+
+    // Verify listDriverTrips and listMyNotifications 500 errors surface visible ErrorState on /driver/profile
+    const fetchErrors = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/settings/public')) return jsonResponse(SAMPLE_BRANDING);
+      if (url.endsWith('/auth/me')) return jsonResponse({ user: SAMPLE_DRIVER_USER });
+      if (url.endsWith('/driver/me')) return jsonResponse(SAMPLE_DRIVER_PROFILE);
+      if (url.endsWith('/driver/me/vehicle')) return jsonResponse(SAMPLE_DRIVER_SELF_VEHICLE);
+      if (url.includes('/driver/trip-requests/open')) {
+        return jsonResponse({ eligible: true, ineligibilityReason: null, items: [], total: 0, page: 1, limit: 50, totalPages: 1 });
+      }
+      if (url.includes('/driver/trips')) {
+        return jsonResponse(
+          { statusCode: 500, errorCode: 'INTERNAL_SERVER_ERROR', message: 'تعذر تحميل سجل الرحلات' },
+          500,
+        );
+      }
+      if (url.includes('/notifications/me')) {
+        return jsonResponse(
+          { statusCode: 500, errorCode: 'INTERNAL_SERVER_ERROR', message: 'تعذر تحميل الإشعارات' },
+          500,
+        );
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal('fetch', fetchErrors);
+
+    render(
+      <AuthProvider>
+        <DriverProfilePage />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/تعذر تحميل/);
+    });
+  });
+
+  it('surfaces 403 DRIVER_ACCOUNT_NOT_ACTIVE from onBookingUpdated refresh on /driver and aborts in-flight refresh on unmount', async () => {
+    mockPathname = '/driver';
+    setAccessToken('driver-token');
+
+    let bookingFetchCount = 0;
+    const signals: AbortSignal[] = [];
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/settings/public')) return jsonResponse(SAMPLE_BRANDING);
+      if (url.endsWith('/auth/me')) return jsonResponse({ user: SAMPLE_DRIVER_USER });
+      if (url.endsWith('/driver/me/vehicle')) return jsonResponse(SAMPLE_DRIVER_SELF_VEHICLE);
+      if (url.includes('/driver/trip-requests/open')) {
+        return jsonResponse({ eligible: true, ineligibilityReason: null, items: [], total: 0, page: 1, limit: 50, totalPages: 1 });
+      }
+      if (url.includes('/notifications/me')) {
+        return jsonResponse({ items: [], total: 0, unreadCount: 0, page: 1, limit: 20, totalPages: 1 });
+      }
+      if (url.includes(`/driver/trips/${TRIP_ACTIVE_UUID}/bookings`)) {
+        bookingFetchCount += 1;
+        if (init?.signal) signals.push(init.signal);
+        if (bookingFetchCount === 1) {
+          return jsonResponse({
+            tripId: TRIP_ACTIVE_UUID,
+            items: SAMPLE_MANIFEST_ITEMS,
+            total: 2,
+            page: 1,
+            limit: 100,
+            totalPages: 1,
+          });
+        }
+        return jsonResponse(
+          {
+            statusCode: 403,
+            errorCode: 'DRIVER_ACCOUNT_NOT_ACTIVE',
+            message: 'حساب السائق موقوف ولا يمكنه تحديث الكشف',
+          },
+          403,
+        );
+      }
+      if (url.includes('/driver/trips')) {
+        return jsonResponse({
+          items: [makeTrip(TripStatus.IN_PROGRESS)],
+          total: 1,
+          page: 1,
+          limit: 100,
+          totalPages: 1,
+        });
+      }
+      if (url.endsWith(`/routes/${ROUTE_UUID}`)) return jsonResponse(SAMPLE_ROUTE);
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { unmount } = render(
+      <AuthProvider>
+        <DriverHomePage />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('أحمد حسن')).toBeInTheDocument();
+    });
+
+    const socket = mockSocketRegistry[mockSocketRegistry.length - 1];
+    act(() => {
+      socket?.__trigger('booking.updated', {
+        bookingId: BOOKING_CASH_UUID,
+        bookingCode: 'SF-CASH-101',
+        customerId: 'cust-1',
+        tripId: TRIP_ACTIVE_UUID,
+        status: BookingStatus.CONFIRMED,
+        paymentStatus: PaymentStatus.PAID,
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/موقوف/);
+    });
+    // Ensure AbortSignal was passed to the realtime refresh call
+    expect(signals.length).toBeGreaterThanOrEqual(2);
+    const refreshSignal = signals[signals.length - 1]!;
+    expect(refreshSignal.aborted).toBe(false);
+    unmount();
+    expect(refreshSignal.aborted).toBe(true);
   });
 });

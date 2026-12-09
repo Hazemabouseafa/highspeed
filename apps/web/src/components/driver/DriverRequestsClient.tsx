@@ -13,11 +13,13 @@ import {
   SkeletonBlock,
   StatusBadge,
 } from '@/components/primitives';
+import { ApiRequestError } from '@/lib/api-client';
 import { formatRemainingSeconds } from '@/lib/customer-api';
 import {
   acceptDriverTripRequest,
   formatArabicSeatCount,
   INELIGIBILITY_REASON_LABELS,
+  isAbortError,
   listDriverOpenTripRequests,
   rejectDriverTripRequest,
   resolveDriverErrorMessage,
@@ -62,7 +64,7 @@ function DriverRequestsContent() {
         setIneligibilityReason(res.ineligibilityReason);
         setItems(res.items);
       } catch (err) {
-        if (!active || (err instanceof DOMException && err.name === 'AbortError')) return;
+        if (!active || isAbortError(err)) return;
         if (!reportDriverApiError(err)) {
           setError(resolveDriverErrorMessage(err, 'تعذر تحميل طلبات الرحلات المرنة'));
         }
@@ -119,14 +121,16 @@ function DriverRequestsContent() {
         if (reportDriverApiError(err)) {
           return;
         }
+        const isUnavailable =
+          err instanceof ApiRequestError &&
+          (err.errorCode === 'TRIP_REQUEST_ALREADY_CLAIMED' ||
+            err.errorCode === 'TRIP_REQUEST_EXPIRED');
         const message = resolveDriverErrorMessage(err, 'تعذر قبول الطلب');
-        const isClaimed =
-          message.includes('تم قبول الطلب بالفعل') || message.includes('لم يعد متاحاً');
         setFeedback({
-          tone: isClaimed ? 'warning' : 'danger',
+          tone: isUnavailable ? 'warning' : 'danger',
           message,
         });
-        if (isClaimed) {
+        if (isUnavailable) {
           setItems((prev) => prev.filter((item) => item.id !== requestId));
           setReloadNonce((n) => n + 1);
         }

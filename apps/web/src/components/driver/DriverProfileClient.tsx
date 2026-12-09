@@ -3,11 +3,10 @@
 import {
   formatCairoDateTime,
   TripKind,
-  TripStatus,
 } from '@smart-fleet/shared';
 import { Bell, Calendar, History, LogOut, ShieldCheck, Truck, User } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bdi,
   Button,
@@ -24,7 +23,8 @@ import {
   DRIVER_STATUS_META,
   fetchDriverAssignedVehicle,
   fetchDriverProfile,
-  listDriverTrips,
+  isAbortError,
+  listDriverTripHistory,
   listMyNotifications,
   markAllMyNotificationsRead,
   markMyNotificationRead,
@@ -44,6 +44,7 @@ function DriverProfileContent() {
   const { logout } = useAuth();
   const {
     setUnreadNotificationsCount,
+    registerKnownNotificationIds,
     subscribeRealtime,
     reportDriverApiError,
     accountSuspendedMessage,
@@ -57,8 +58,12 @@ function DriverProfileContent() {
   const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [tripsFailed, setTripsFailed] = useState(false);
+  const [notificationsFailed, setNotificationsFailed] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
+  const seenNotificationIdsRef = useRef<Set<string>>(new Set());
+  const hasSyncedNotificationsRef = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -67,46 +72,63 @@ function DriverProfileContent() {
     async function loadProfileWorkspace() {
       setLoading(true);
       setError(null);
+      setTripsFailed(false);
+      setNotificationsFailed(false);
+      hasSyncedNotificationsRef.current = false;
 
       const [profileRes, vehicleRes, tripsRes, notifsRes] = await Promise.allSettled([
         fetchDriverProfile(controller.signal),
         fetchDriverAssignedVehicle(controller.signal),
-        listDriverTrips({ limit: 50 }, controller.signal),
+        listDriverTripHistory(controller.signal),
         listMyNotifications({ limit: 50 }, controller.signal),
       ]);
 
       if (!active) return;
 
+      let firstError: string | null = null;
+
       if (profileRes.status === 'fulfilled') {
         setProfile(profileRes.value);
-      } else if (
-        !(profileRes.reason instanceof DOMException && profileRes.reason.name === 'AbortError')
-      ) {
+      } else if (!isAbortError(profileRes.reason)) {
         if (!reportDriverApiError(profileRes.reason)) {
-          setError(resolveDriverErrorMessage(profileRes.reason, 'تعذر تحميل ملف السائق'));
+          firstError ??= resolveDriverErrorMessage(profileRes.reason, 'تعذر تحميل ملف السائق');
         }
       }
 
       if (vehicleRes.status === 'fulfilled') {
         setVehicleData(vehicleRes.value);
-      } else if (
-        !(vehicleRes.reason instanceof DOMException && vehicleRes.reason.name === 'AbortError')
-      ) {
-        reportDriverApiError(vehicleRes.reason);
+      } else if (!isAbortError(vehicleRes.reason)) {
+        if (!reportDriverApiError(vehicleRes.reason)) {
+          firstError ??= resolveDriverErrorMessage(vehicleRes.reason, 'تعذر تحميل بيانات المركبة');
+        }
       }
 
       if (tripsRes.status === 'fulfilled') {
-        setTripHistory(
-          tripsRes.value.items.filter(
-            (t) => t.status === TripStatus.COMPLETED || t.status === TripStatus.CANCELLED,
-          ),
-        );
+        setTripHistory(tripsRes.value);
+      } else if (!isAbortError(tripsRes.reason)) {
+        setTripsFailed(true);
+        if (!reportDriverApiError(tripsRes.reason)) {
+          firstError ??= resolveDriverErrorMessage(tripsRes.reason, 'تعذر تحميل سجل الرحلات');
+        }
       }
 
       if (notifsRes.status === 'fulfilled') {
+        const ids = notifsRes.value.items.map((item) => item.id);
+        seenNotificationIdsRef.current = new Set(ids);
+        registerKnownNotificationIds(ids);
+        hasSyncedNotificationsRef.current = true;
         setNotifications(notifsRes.value.items);
         setUnreadCount(notifsRes.value.unreadCount);
         setUnreadNotificationsCount(notifsRes.value.unreadCount);
+      } else if (!isAbortError(notifsRes.reason)) {
+        setNotificationsFailed(true);
+        if (!reportDriverApiError(notifsRes.reason)) {
+          firstError ??= resolveDriverErrorMessage(notifsRes.reason, 'تعذر تحميل الإشعارات');
+        }
+      }
+
+      if (firstError) {
+        setError(firstError);
       }
 
       setLoading(false);
@@ -117,15 +139,21 @@ function DriverProfileContent() {
       active = false;
       controller.abort();
     };
-  }, [reloadNonce, reportDriverApiError, setUnreadNotificationsCount]);
+  }, [registerKnownNotificationIds, reloadNonce, reportDriverApiError, setUnreadNotificationsCount]);
 
   useEffect(() => {
-    setUnreadNotificationsCount(unreadCount);
+    if (hasSyncedNotificationsRef.current) {
+      setUnreadNotificationsCount(unreadCount);
+    }
   }, [setUnreadNotificationsCount, unreadCount]);
 
   useEffect(() => {
     return subscribeRealtime({
       onNotificationCreated: (payload) => {
+        if (!payload.notificationId || seenNotificationIdsRef.current.has(payload.notificationId)) {
+          return;
+        }
+        seenNotificationIdsRef.current.add(payload.notificationId);
         setNotifications((prev) => {
           if (prev.some((n) => n.id === payload.notificationId)) {
             return prev;
@@ -186,18 +214,23 @@ function DriverProfileContent() {
     });
   }, [subscribeRealtime]);
 
-  const handleMarkOneRead = useCallback(async (notificationId: string) => {
-    setActionBusy(true);
-    try {
-      const updated = await markMyNotificationRead(notificationId);
-      setNotifications((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
-      setUnreadCount((prev) => Math.max(0, prev - 1));
-    } catch (err) {
-      setError(resolveDriverErrorMessage(err, 'تعذر تحديث حالة الإشعار'));
-    } finally {
-      setActionBusy(false);
-    }
-  }, []);
+  const handleMarkOneRead = useCallback(
+    async (notificationId: string) => {
+      setActionBusy(true);
+      try {
+        const updated = await markMyNotificationRead(notificationId);
+        setNotifications((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
+        setUnreadCount((prev) => Math.max(0, prev - 1));
+      } catch (err) {
+        if (!reportDriverApiError(err)) {
+          setError(resolveDriverErrorMessage(err, 'تعذر تحديث حالة الإشعار'));
+        }
+      } finally {
+        setActionBusy(false);
+      }
+    },
+    [reportDriverApiError],
+  );
 
   const handleMarkAllRead = useCallback(async () => {
     setActionBusy(true);
@@ -210,11 +243,13 @@ function DriverProfileContent() {
       setUnreadCount(res.unreadCount);
       setUnreadNotificationsCount(res.unreadCount);
     } catch (err) {
-      setError(resolveDriverErrorMessage(err, 'تعذر تحديد جميع الإشعارات كمقروءة'));
+      if (!reportDriverApiError(err)) {
+        setError(resolveDriverErrorMessage(err, 'تعذر تحديد جميع الإشعارات كمقروءة'));
+      }
     } finally {
       setActionBusy(false);
     }
-  }, [setUnreadNotificationsCount]);
+  }, [reportDriverApiError, setUnreadNotificationsCount]);
 
   const handleLogout = useCallback(async () => {
     await logout();
@@ -456,10 +491,12 @@ function DriverProfileContent() {
               </div>
 
               {notifications.length === 0 ? (
-                <EmptyState
-                  title="لا توجد إشعارات حالياً"
-                  description="ستظهر هنا تنبيهات إسناد الرحلات وطلبات الركاب الجديدة."
-                />
+                notificationsFailed || accountSuspendedMessage ? null : (
+                  <EmptyState
+                    title="لا توجد إشعارات حالياً"
+                    description="ستظهر هنا تنبيهات إسناد الرحلات وطلبات الركاب الجديدة."
+                  />
+                )
               ) : (
                 <div className="flex flex-col gap-2.5">
                   {notifications.map((notif) => {
@@ -524,10 +561,12 @@ function DriverProfileContent() {
               </div>
 
               {tripHistory.length === 0 ? (
-                <EmptyState
-                  title="لا توجد رحلات مكتملة أو ملغاة بعد"
-                  description="بمجرد إتمام أول رحلة لك سيظهر سجلها هنا للمراجعة."
-                />
+                tripsFailed || accountSuspendedMessage ? null : (
+                  <EmptyState
+                    title="لا توجد رحلات مكتملة أو ملغاة بعد"
+                    description="بمجرد إتمام أول رحلة لك سيظهر سجلها هنا للمراجعة."
+                  />
+                )
               ) : (
                 <div className="flex flex-col gap-2.5">
                   {tripHistory.map((trip) => (
