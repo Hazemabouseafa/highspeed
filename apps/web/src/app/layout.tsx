@@ -6,8 +6,9 @@ import '@/styles/tokens.css';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'منصة الأسطول الذكي — إدارة وحجز الرحلات',
-  description: 'منصة إدارة وحجز أسطول نقل ذكي في مصر — رحلات خطوط ثابتة ومرنة وتتبع لحظي',
+  title: 'هاي سبيد للنقل — حجز وإدارة رحلات الركاب والأسطول',
+  description:
+    'منصة هاي سبيد للنقل (High Speed Transportation) لحجز الخطوط الثابتة وخطوط الجامعات والرحلات المرنة والتتبع اللحظي في مصر',
 };
 
 export const viewport: Viewport = {

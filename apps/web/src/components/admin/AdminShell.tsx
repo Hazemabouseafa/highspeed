@@ -1,7 +1,7 @@
 'use client';
 
 import { UserRole } from '@smart-fleet/shared';
-import { Bus, LogOut, Moon, ShieldAlert, Sun } from 'lucide-react';
+import { LogOut, Moon, ShieldAlert, Sun } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
@@ -23,6 +23,7 @@ import {
   DirectionalIcon,
   SkeletonBlock,
 } from '@/components/primitives';
+import { BrandMark } from '@/components/ui';
 import type {
   AdminGpsFreshnessPayload,
   AdminGpsPositionPayload,
@@ -223,9 +224,7 @@ export function AdminShell({ children }: Readonly<{ children: ReactNode }>) {
               href="/"
               className="inline-flex min-h-[44px] items-center gap-2 text-base font-semibold text-primary"
             >
-              <span className="inline-flex h-8 w-8 items-center justify-center rounded-control bg-accent-primary text-accent-primary-fg">
-                <DirectionalIcon icon={Bus} size={16} />
-              </span>
+              <BrandMark size="sm" />
               <span>{branding.companyName}</span>
             </Link>
             <span className="rounded-tag bg-raised px-2.5 py-1 text-[13px] font-medium text-secondary">

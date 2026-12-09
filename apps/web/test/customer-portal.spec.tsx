@@ -2485,4 +2485,106 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
       });
     }
   });
+
+  it('renders High Speed Transportation default brand mark, corridor telemetry, and safe reduced-motion scroll choreography on /', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ errorCode: 'OFFLINE' }, 503));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      value: vi.fn((query: string) => ({
+        matches: query.includes('prefers-reduced-motion: reduce'),
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+
+    try {
+      const { container, unmount } = render(
+        <AuthProvider>
+          <HomePage />
+        </AuthProvider>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getAllByText('هاي سبيد للنقل').length).toBeGreaterThanOrEqual(1);
+      });
+
+      const brandMark = container.querySelector('svg[data-brand-mark="high-speed"]');
+      expect(brandMark).not.toBeNull();
+      expect(screen.getAllByText(/خط الجامعات/).length).toBeGreaterThanOrEqual(1);
+      expect(container.querySelector('[data-motion-progress="high-speed-route"]')).not.toBeNull();
+
+      // Strictly clean unslop rules: zero exclamation marks, hype words, or emojis
+      expect(container.textContent).not.toContain('!');
+      expect(container.textContent).not.toMatch(/ثوري|سحري|بلا حدود|بضغطة زر/);
+      expect(container.innerHTML).not.toMatch(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u);
+
+      unmount();
+    } finally {
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        value: originalMatchMedia,
+      });
+    }
+  });
+
+  it('initializes and cleans up GSAP + Lenis scroll choreography on / when motion is permitted', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ errorCode: 'OFFLINE' }, 503));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const originalMatchMedia = window.matchMedia;
+    const originalIo = window.IntersectionObserver;
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      value: vi.fn((query: string) => ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+    Object.defineProperty(window, 'IntersectionObserver', {
+      configurable: true,
+      value: class MockIo {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    });
+
+    try {
+      const { container, unmount } = render(
+        <AuthProvider>
+          <HomePage />
+        </AuthProvider>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getAllByText('هاي سبيد للنقل').length).toBeGreaterThanOrEqual(1);
+      });
+
+      expect(container.querySelector('[data-motion-progress="high-speed-route"]')).not.toBeNull();
+      unmount();
+    } finally {
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        value: originalMatchMedia,
+      });
+      Object.defineProperty(window, 'IntersectionObserver', {
+        configurable: true,
+        value: originalIo,
+      });
+    }
+  });
 });

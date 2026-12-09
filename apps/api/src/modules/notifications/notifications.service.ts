@@ -346,7 +346,7 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
           ? 'أصبحت الرحلة جاهزة للانطلاق، يرجى التواجد في نقطة الصعود.'
           : params.status === 'IN_PROGRESS'
             ? 'انطلقت الرحلة، يمكنك متابعة المسار المباشر الآن.'
-            : 'وصلت الرحلة واكتملت بنجاح، نشكرك على استخدامك الأسطول الذكي.';
+            : 'وصلت الرحلة واكتملت بنجاح، نشكرك على استخدامك هاي سبيد للنقل.';
 
       for (const booking of activeBookings) {
         await this.dispatchSafe({

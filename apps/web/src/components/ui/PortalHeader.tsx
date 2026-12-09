@@ -1,9 +1,10 @@
 'use client';
 
-import { Bus, LogOut, Phone } from 'lucide-react';
+import { LogOut, Phone } from 'lucide-react';
 import Image from 'next/image';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
+import { BrandMark } from './BrandMark';
 import {
   Bdi,
   Button,
@@ -52,9 +53,7 @@ export function PortalHeader({
                   className="h-9 w-9 rounded-control border border-hairline object-cover"
                 />
               ) : (
-                <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-control bg-accent-primary text-accent-primary-fg">
-                  <DirectionalIcon icon={Bus} size={18} />
-                </span>
+                <BrandMark size="md" />
               )}
               <span className="truncate text-base font-semibold text-primary">
                 {branding.companyName}

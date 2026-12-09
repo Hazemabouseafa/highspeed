@@ -786,7 +786,7 @@ async function installAdminApiMocks(context, baseUrl) {
 }
 
 const MOCK_PUBLIC_BRANDING = {
-  companyName: 'الأسطول الذكي للنقل',
+  companyName: 'هاي سبيد للنقل',
   logoUrl: null,
   contactPhone: '+201099887766',
   contactEmail: 'care@smartfleet.eg',

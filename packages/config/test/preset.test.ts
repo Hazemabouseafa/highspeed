@@ -123,20 +123,20 @@ describe('@smart-fleet/config Tailwind preset', () => {
     });
   });
 
-  it('locks exact daylight, driver surface, and dark-theme CSS values matching docs/DESIGN_SYSTEM.md', () => {
-    expect(DESIGN_TOKEN_VALUES.light['--bg-canvas']).toBe('#F5F7FA');
-    expect(DESIGN_TOKEN_VALUES.light['--bg-sidebar']).toBe('#0F172A');
-    expect(DESIGN_TOKEN_VALUES.light['--text-primary']).toBe('#111827');
-    expect(DESIGN_TOKEN_VALUES.light['--text-muted']).toBe('#556070');
-    expect(DESIGN_TOKEN_VALUES.light['--accent-primary']).toBe('#1D4ED8');
-    expect(DESIGN_TOKEN_VALUES.light['--accent-signal']).toBe('#C2410C');
+  it('locks exact High Speed Transportation daylight, driver surface, and dark-theme CSS values matching docs/DESIGN_SYSTEM.md', () => {
+    expect(DESIGN_TOKEN_VALUES.light['--bg-canvas']).toBe('#F4F7FC');
+    expect(DESIGN_TOKEN_VALUES.light['--bg-sidebar']).toBe('#0B1E3B');
+    expect(DESIGN_TOKEN_VALUES.light['--text-primary']).toBe('#0B1B33');
+    expect(DESIGN_TOKEN_VALUES.light['--text-muted']).toBe('#51627A');
+    expect(DESIGN_TOKEN_VALUES.light['--accent-primary']).toBe('#1653A8');
+    expect(DESIGN_TOKEN_VALUES.light['--accent-signal']).toBe('#C84308');
     expect(DESIGN_TOKEN_VALUES.light['--ease-standard']).toBe('cubic-bezier(0.22, 1, 0.36, 1)');
     expect(DESIGN_TOKEN_VALUES.light['--font-sans-ar']).toContain('IBM Plex Sans Arabic');
     expect(DESIGN_TOKEN_VALUES.light['--font-sans-latin']).toContain('IBM Plex Sans');
     expect(DESIGN_TOKEN_VALUES.light['--font-mono']).toContain('IBM Plex Mono');
 
-    expect(DESIGN_TOKEN_VALUES.driverSurface['--bg-canvas']).toBe('#F3F5F8');
-    expect(DESIGN_TOKEN_VALUES.driverSurface['--border-hairline']).toBe('rgba(15, 23, 42, 0.12)');
+    expect(DESIGN_TOKEN_VALUES.driverSurface['--bg-canvas']).toBe('#EFF3FA');
+    expect(DESIGN_TOKEN_VALUES.driverSurface['--border-hairline']).toBe('rgba(11, 30, 59, 0.12)');
 
     expect(DESIGN_TOKEN_VALUES.dark['--bg-canvas']).toBe('#141415');
     expect(DESIGN_TOKEN_VALUES.dark['--accent-primary']).toBe('#60A5FA');

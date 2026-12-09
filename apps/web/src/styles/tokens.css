@@ -1,34 +1,34 @@
 :root {
   color-scheme: light;
 
-  /* === Surfaces & Borders (Daylight Transit Ramp) === */
-  --bg-canvas: #F5F7FA;
-  --bg-sidebar: #0F172A;
+  /* === Surfaces & Borders (High Speed Navy & Steel Daylight Ramp) === */
+  --bg-canvas: #F4F7FC;
+  --bg-sidebar: #0B1E3B;
   --surface-card: #FFFFFF;
-  --surface-raised: #EEF1F5;
-  --border-hairline: rgba(15, 23, 42, 0.08);
+  --surface-raised: #EAF0F8;
+  --border-hairline: rgba(11, 30, 59, 0.09);
 
   /* === Text Roles (Strictly 3 Roles) === */
-  --text-primary: #111827;
-  --text-secondary: #475569;
-  --text-muted: #556070;
+  --text-primary: #0B1B33;
+  --text-secondary: #3D4F68;
+  --text-muted: #51627A;
 
-  /* === Sidebar Dark-Ink Text Roles === */
-  --sidebar-surface-active: #1E293B;
-  --sidebar-border: rgba(241, 245, 249, 0.10);
-  --sidebar-text-primary: #F1F5F9;
-  --sidebar-text-muted: #94A3B8;
+  /* === Sidebar Deep-Navy Text Roles === */
+  --sidebar-surface-active: #152E56;
+  --sidebar-border: rgba(240, 246, 255, 0.12);
+  --sidebar-text-primary: #F1F6FC;
+  --sidebar-text-muted: #9AB0CE;
 
-  /* === Brand & Signal Accents === */
-  --accent-primary: #1D4ED8;
-  --accent-primary-hover: #1E40AF;
+  /* === High Speed Brand & Signal Accents === */
+  --accent-primary: #1653A8;
+  --accent-primary-hover: #103E82;
   --accent-primary-fg: #FFFFFF;
-  --accent-primary-subtle: #DBEAFE;
+  --accent-primary-subtle: #DCE9FC;
 
-  --accent-signal: #C2410C;
-  --accent-signal-hover: #9A3412;
+  --accent-signal: #C84308;
+  --accent-signal-hover: #A43505;
   --accent-signal-fg: #FFFFFF;
-  --accent-signal-subtle: #FFEDD5;
+  --accent-signal-subtle: #FFEBE0;
 
   /* === Semantic & GPS Freshness Tokens === */
   --status-live: #15803D;
@@ -97,8 +97,8 @@
 
 /* === Portal Surface Overrides === */
 [data-surface="driver"] {
-  --bg-canvas: #F3F5F8;
-  --border-hairline: rgba(15, 23, 42, 0.12);
+  --bg-canvas: #EFF3FA;
+  --border-hairline: rgba(11, 30, 59, 0.12);
 }
 
 /* === Cabin Night / Dark Admin Mode Tokens === */

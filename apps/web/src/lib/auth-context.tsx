@@ -37,7 +37,7 @@ export interface PublicBrandingSettings {
 }
 
 export const DEFAULT_PUBLIC_BRANDING: Readonly<PublicBrandingSettings> = {
-  companyName: 'الأسطول الذكي للنقل',
+  companyName: 'هاي سبيد للنقل',
   logoUrl: null,
   contactPhone: null,
   contactEmail: null,

@@ -26,9 +26,9 @@ All three portals share the exact token variables below so `@smart-fleet/config`
 
 | Portal | Route Scope | Physical Context | Surface Personality |
 |---|---|---|---|
-| **Customer Portal** | `/`, `/book`, `/trips`, `/bookings`, `/login` | Outdoors / mobile on the move (`320px–430px` primary) | **Airy Map-First Daylight Shell:** Full-bleed `100dvh` map canvas, crisp `#FFFFFF` draggable bottom sheet, generous touch padding (`16px–20px`), single sticky primary booking CTA, calm `#F5F7FA` list backdrop. |
-| **Driver Portal** | `/driver/*` | Vehicle cabin / direct sunlight / one-handed thumb use (`320px–430px` primary) | **High-Contrast Thumb-First Operational Shell:** High-legibility daylight contrast (`>= 7:1` primary text, crisp borders at `12%` slate ink on raised controls, optional cabin dark-mode override), oversized `48px–56px` thumb action buttons, 4-tab fixed Bottom Navigation, **zero tables**. |
-| **Admin Operations Dashboard** | `/admin/*` | Dispatch desk (`1024px–1440px`) + mobile triage (`320px–768px`) | **Data-Dense Graphite/Ink Workspace:** Committed deep ink-graphite RTL sidebar (`--bg-sidebar: #0F172A`) paired with calm daylight data canvas (`--bg-canvas: #F5F7FA`, `--surface-card: #FFFFFF`) to eliminate 8-hour shift eye fatigue; compact `32px–36px` desktop rows expanding to `@container` mobile cards below `600px`. |
+| **Customer Portal** | `/`, `/book`, `/trips`, `/bookings`, `/login` | Outdoors / mobile on the move (`320px–430px` primary) | **Airy Map-First Daylight Shell:** Full-bleed `100dvh` map canvas, crisp `#FFFFFF` draggable bottom sheet, generous touch padding (`16px–20px`), single sticky primary booking CTA, calm `#F4F7FC` High Speed steel backdrop. |
+| **Driver Portal** | `/driver/*` | Vehicle cabin / direct sunlight / one-handed thumb use (`320px–430px` primary) | **High-Contrast Thumb-First Operational Shell:** High-legibility daylight contrast (`>= 7:1` primary text, crisp borders at `12%` navy ink on raised controls, optional cabin dark-mode override), oversized `48px–56px` thumb action buttons, 4-tab fixed Bottom Navigation, **zero tables**. |
+| **Admin Operations Dashboard** | `/admin/*` | Dispatch desk (`1024px–1440px`) + mobile triage (`320px–768px`) | **Data-Dense Navy/Ink Workspace:** Committed High Speed deep navy RTL sidebar (`--bg-sidebar: #0B1E3B`) paired with calm daylight data canvas (`--bg-canvas: #F4F7FC`, `--surface-card: #FFFFFF`) to eliminate 8-hour shift eye fatigue; compact `32px–36px` desktop rows expanding to `@container` mobile cards below `600px`. |
 
 ---
 
@@ -51,34 +51,34 @@ Tasks **1.2** and **1.3** MUST implement these exact CSS custom property names a
 
 ```css
 :root {
-  /* === Surfaces & Borders (Daylight Transit Ramp) === */
-  --bg-canvas: #F5F7FA;
-  --bg-sidebar: #0F172A;
+  /* === Surfaces & Borders (High Speed Navy & Steel Daylight Ramp) === */
+  --bg-canvas: #F4F7FC;
+  --bg-sidebar: #0B1E3B;
   --surface-card: #FFFFFF;
-  --surface-raised: #EEF1F5;
-  --border-hairline: rgba(15, 23, 42, 0.08);
+  --surface-raised: #EAF0F8;
+  --border-hairline: rgba(11, 30, 59, 0.09);
 
   /* === Text Roles (Strictly 3 Roles) === */
-  --text-primary: #111827;
-  --text-secondary: #475569;
-  --text-muted: #556070;
+  --text-primary: #0B1B33;
+  --text-secondary: #3D4F68;
+  --text-muted: #51627A;
 
-  /* === Sidebar Dark-Ink Text Roles === */
-  --sidebar-surface-active: #1E293B;
-  --sidebar-border: rgba(241, 245, 249, 0.10);
-  --sidebar-text-primary: #F1F5F9;
-  --sidebar-text-muted: #94A3B8;
+  /* === Sidebar Deep-Navy Text Roles === */
+  --sidebar-surface-active: #152E56;
+  --sidebar-border: rgba(240, 246, 255, 0.12);
+  --sidebar-text-primary: #F1F6FC;
+  --sidebar-text-muted: #9AB0CE;
 
-  /* === Brand & Signal Accents === */
-  --accent-primary: #1D4ED8;
-  --accent-primary-hover: #1E40AF;
+  /* === High Speed Brand & Signal Accents === */
+  --accent-primary: #1653A8;
+  --accent-primary-hover: #103E82;
   --accent-primary-fg: #FFFFFF;
-  --accent-primary-subtle: #DBEAFE;
+  --accent-primary-subtle: #DCE9FC;
 
-  --accent-signal: #C2410C;
-  --accent-signal-hover: #9A3412;
+  --accent-signal: #C84308;
+  --accent-signal-hover: #A43505;
   --accent-signal-fg: #FFFFFF;
-  --accent-signal-subtle: #FFEDD5;
+  --accent-signal-subtle: #FFEBE0;
 
   /* === Semantic & GPS Freshness Tokens === */
   --status-live: #15803D;
@@ -201,18 +201,18 @@ Tasks **1.2** and **1.3** MUST implement these exact CSS custom property names a
 }
 ```
 
-### 4.1 Verified WCAG 2.1 Contrast Matrix (Daylight Default)
+### 4.1 Verified WCAG 2.1 Contrast Matrix (Daylight Default — High Speed Transportation)
 All primary UI color pairings were verified against WCAG AA (`>= 4.5:1` normal text, `>= 3.0:1` UI graphics):
-- `--text-primary` (`#111827`) on `--surface-card` (`#FFFFFF`): **17.74:1** | on `--bg-canvas` (`#F5F7FA`): **16.53:1** | on `--surface-raised` (`#EEF1F5`): **15.66:1**
-- `--text-secondary` (`#475569`) on `--surface-card`: **7.58:1** | on `--bg-canvas`: **7.06:1** | on `--surface-raised`: **6.69:1**
-- `--text-muted` (`#556070`) on `--surface-card`: **6.38:1** | on `--bg-canvas`: **5.94:1** | on `--surface-raised`: **5.63:1**
-- `--accent-primary-fg` (`#FFFFFF`) on `--accent-primary` (`#1D4ED8`): **6.70:1** | on `--accent-primary-hover` (`#1E40AF`): **8.72:1**
-- `--accent-signal-fg` (`#FFFFFF`) on `--accent-signal` (`#C2410C`): **5.18:1**
+- `--text-primary` (`#0B1B33`) on `--surface-card` (`#FFFFFF`): **17.23:1** | on `--bg-canvas` (`#F4F7FC`): **16.05:1** | on `--surface-raised` (`#EAF0F8`): **15.03:1**
+- `--text-secondary` (`#3D4F68`) on `--bg-canvas`: **7.77:1**
+- `--text-muted` (`#51627A`) on `--surface-card`: **6.22:1** | on `--bg-canvas`: **5.79:1** | on `--surface-raised`: **5.42:1**
+- `--accent-primary-fg` (`#FFFFFF`) on `--accent-primary` (`#1653A8`): **7.40:1** | on `--accent-primary-hover` (`#103E82`): **10.33:1**
+- `--accent-signal-fg` (`#FFFFFF`) on `--accent-signal` (`#C84308`): **4.93:1** | on `--accent-signal-hover` (`#A43505`): **6.80:1**
 - `--status-live` (`#15803D`) on `--status-live-bg` (`#DCFCE7`): **4.57:1**
 - `--status-stale` (`#B45309`) on `--status-stale-bg` (`#FEF3C7`): **4.51:1**
 - `--status-offline` (`#B91C1C`) on `--status-offline-bg` (`#FEE2E2`): **5.30:1**
 - `--status-unknown` (`#475569`) on `--status-unknown-bg` (`#F1F5F9`): **6.92:1**
-- `--sidebar-text-primary` (`#F1F5F9`) on `--bg-sidebar` (`#0F172A`): **16.30:1** | `--sidebar-text-muted` (`#94A3B8`) on `--bg-sidebar`: **6.96:1**
+- `--sidebar-text-primary` (`#F1F6FC`) on `--bg-sidebar` (`#0B1E3B`): **15.30:1** | `--sidebar-text-muted` (`#9AB0CE`) on `--bg-sidebar`: **7.50:1**
 
 ### 4.2 Verified WCAG 2.1 Contrast Matrix (Dark / Cabin Night Mode `[data-theme="dark"]`)
 Every dark-mode foreground, surface, hover, subtle selection, and status pill pair passes WCAG AA (`>= 4.5:1`):

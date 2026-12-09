@@ -583,7 +583,7 @@ describe('AuthProvider & useRealtimeConnection', () => {
     await waitFor(() => {
       expect(screen.getByTestId('auth-loading')).toHaveTextContent('ready');
     });
-    expect(screen.getByTestId('company-name')).toHaveTextContent('الأسطول الذكي للنقل');
+    expect(screen.getByTestId('company-name')).toHaveTextContent('هاي سبيد للنقل');
     expect(screen.getByTestId('user-name')).toHaveTextContent('guest');
   });
 
@@ -594,7 +594,7 @@ describe('AuthProvider & useRealtimeConnection', () => {
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
         if (url.endsWith('/settings/public')) {
-          return jsonResponse({ companyName: 'الأسطول الذكي للنقل' });
+          return jsonResponse({ companyName: 'هاي سبيد للنقل' });
         }
         if (url.endsWith('/auth/me')) {
           return jsonResponse({
@@ -1031,7 +1031,7 @@ describe('LoginPage & RegisterPage semantic forms, autofill, validation, and rol
       const url = String(input);
       if (url.endsWith('/settings/public')) {
         return jsonResponse({
-          companyName: 'الأسطول الذكي للنقل',
+          companyName: 'هاي سبيد للنقل',
           logoUrl: null,
           contactPhone: null,
           contactEmail: null,
@@ -1124,7 +1124,7 @@ describe('LoginPage & RegisterPage semantic forms, autofill, validation, and rol
       const url = String(input);
       if (url.endsWith('/settings/public')) {
         return jsonResponse({
-          companyName: 'الأسطول الذكي للنقل',
+          companyName: 'هاي سبيد للنقل',
           logoUrl: null,
           contactPhone: null,
           contactEmail: null,

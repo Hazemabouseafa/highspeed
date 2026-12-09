@@ -1,7 +1,7 @@
 'use client';
 
 import { UserRole } from '@smart-fleet/shared';
-import { Bell, Bus, ShieldAlert } from 'lucide-react';
+import { Bell, ShieldAlert } from 'lucide-react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
@@ -23,6 +23,7 @@ import {
   DriverBottomNav,
   SkeletonBlock,
 } from '@/components/primitives';
+import { BrandMark } from '@/components/ui';
 import { useAuth } from '@/lib/auth-context';
 import type {
   BookingUpdatedRealtimePayload,
@@ -336,9 +337,7 @@ export function DriverShell({ children }: Readonly<{ children: ReactNode }>) {
               href="/"
               className="inline-flex min-h-[44px] items-center gap-2 text-base font-semibold text-primary"
             >
-              <span className="inline-flex h-8 w-8 items-center justify-center rounded-control bg-accent-primary text-accent-primary-fg">
-                <DirectionalIcon icon={Bus} size={16} />
-              </span>
+              <BrandMark size="sm" />
               <span>{branding.companyName}</span>
             </Link>
             <span className="rounded-tag bg-raised px-2.5 py-1 text-[13px] font-medium text-secondary">
@@ -445,9 +444,7 @@ export function DriverShell({ children }: Readonly<{ children: ReactNode }>) {
                   className="h-8 w-8 shrink-0 rounded-control border border-hairline object-cover"
                 />
               ) : (
-                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-control bg-accent-primary text-accent-primary-fg">
-                  <DirectionalIcon icon={Bus} size={17} />
-                </span>
+                <BrandMark size="sm" />
               )}
               <div className="min-w-0">
                 <div className="truncate text-sm font-semibold text-primary">

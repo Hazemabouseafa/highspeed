@@ -98,7 +98,7 @@ export class SettingsService implements OnModuleInit {
     const defaultLocale: 'ar' | 'en' = rawLocale === 'en' ? 'en' : 'ar';
 
     return {
-      companyName: 'الأسطول الذكي للنقل',
+      companyName: 'هاي سبيد للنقل',
       logoUrl: null,
       contactPhone: null,
       contactEmail: null,

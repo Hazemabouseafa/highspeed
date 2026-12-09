@@ -9,7 +9,7 @@
 
 ## 1. Executive Summary
 
-All automated build, schema validation, static typechecking, strict zero-warning ESLint, unit/integration test suites (`400` tests across `32` test files: `31` Vitest specs + `1` Node test runner file), compiled API/Worker dry-boot checks, static TypeScript AST security & RBAC controller audits (`31` controller files / `32` `@Controller` classes / `96` routes), and the expanded **231-check 10-viewport + mobile landscape Playwright RTL E2E matrix** exited **`0`** with **0 failures, 0 skipped tests, 0 console/page errors, and 0 horizontal overflow**.
+All automated build, schema validation, static typechecking, strict zero-warning ESLint, unit/integration test suites (`402` tests across `32` test files: `31` Vitest specs + `1` Node test runner file), compiled API/Worker dry-boot checks, static TypeScript AST security & RBAC controller audits (`31` controller files / `32` `@Controller` classes / `96` routes), and the expanded **231-check 10-viewport + mobile landscape Playwright RTL E2E matrix** exited **`0`** with **0 failures, 0 skipped tests, 0 console/page errors, and 0 horizontal overflow**.
 
 > [!IMPORTANT]
 > **Honest Runtime Environment Boundary:** The local Windows verification host has **no Docker daemon, live PostgreSQL + PostGIS instance, or Redis server** running. Accordingly, database migrations, PostGIS spatial SQL execution, PostgreSQL `EXCLUDE USING gist` exclusion constraints under multi-connection concurrency, BullMQ runtime workers, Socket.IO Redis adapter scaling, real `iTrack` GPS polling, live merchant payment gateway webhooks, and Staging VPS Coolify backup/restore drills remain **Pending Staging/Docker Execution** (detailed in Section 7).
@@ -28,7 +28,7 @@ Every verification command below ran **after** the final code/test edit (`Custom
 | **Worker Dry-Run Boot Smoke** | `SKIP_WORKER_CONNECT_ON_BOOT=true node apps/worker/dist/main.js --dry-run` | `Worker health HTTP server listening on 0.0.0.0:4001`, `Worker booted with SKIP_WORKER_CONNECT_ON_BOOT=true`, `Worker shutdown complete` | `0` |
 | **Monorepo Typecheck** | `pnpm.cmd -r typecheck` (`tsc --noEmit` across all 5 TS workspaces) | 5/5 passed (`config`, `shared`, `api`, `worker`, `web`) | `0` |
 | **Monorepo Lint** | `pnpm.cmd -r lint` (`eslint . --max-warnings 0` across all 5 TS workspaces) | 5/5 passed with 0 errors and 0 warnings | `0` |
-| **Workspace Vitest Suite** | `pnpm.cmd -r test` | 31 test files passed, **386/386 tests passed** (0 failed, 0 skipped) | `0` |
+| **Workspace Vitest Suite** | `pnpm.cmd -r test` | 31 test files passed, **388/388 tests passed** (0 failed, 0 skipped) | `0` |
 | **Infrastructure Config Suite** | `node infra/tests/infra-config.test.mjs` | 2 suites passed, **14/14 tests passed** (0 failed, 0 skipped) | `0` |
 | **Playwright RTL E2E Matrix** | `pnpm.cmd --filter @smart-fleet/web test:e2e` | **231/231 checks passed** against `next start`, 0 console/page errors, 0 horizontal overflow | `0` |
 
@@ -44,9 +44,9 @@ Every verification command below ran **after** the final code/test edit (`Custom
 | `@smart-fleet/shared` | Vitest v4.1.12 | 7 | 131 | 0 | 0 |
 | `@smart-fleet/api` | Vitest v4.1.12 | 16 | 150 | 0 | 0 |
 | `@smart-fleet/worker` | Vitest v4.1.12 | 1 | 17 | 0 | 0 |
-| `@smart-fleet/web` | Vitest v4.1.12 + jsdom | 6 | 84 | 0 | 0 |
+| `@smart-fleet/web` | Vitest v4.1.12 + jsdom | 6 | 86 | 0 | 0 |
 | `infra` | `node --test` | 1 | 14 | 0 | 0 |
-| **Automated Unit / Integration Total** | — | **32** | **400** | **0** | **0** |
+| **Automated Unit / Integration Total** | — | **32** | **402** | **0** | **0** |
 | `@smart-fleet/web` (E2E) | `playwright-core` + `next start` | 1 (`responsive-design-system.mjs`) | **231 checks** | **0** | **0** |
 
 ### 3.2 Per-File Verbatim Counts
@@ -84,12 +84,12 @@ Every verification command below ran **after** the final code/test edit (`Custom
 #### `apps/worker` (17/17)
 - `apps/worker/test/worker.spec.ts`: **17 passed** (`expiry-sweep`, `gps-poll`, `gps-staleness-sweep`, `gps-retention-pruner`, `fixed-trip-scheduler`, `WorkerRuntime` dry-run)
 
-#### `apps/web` (84/84 Vitest + 231/231 Playwright Checks)
+#### `apps/web` (86/86 Vitest + 231/231 Playwright Checks)
 - `apps/web/test/tokens.test.ts`: **4 passed**
 - `apps/web/test/primitives.test.tsx`: **12 passed**
 - `apps/web/test/auth-map-client.spec.tsx`: **20 passed**
 - `apps/web/test/driver-portal.spec.tsx`: **15 passed**
-- `apps/web/test/customer-portal.spec.tsx`: **15 passed**
+- `apps/web/test/customer-portal.spec.tsx`: **17 passed**
 - `apps/web/test/admin-portal.spec.tsx`: **18 passed**
 - `apps/web/e2e/responsive-design-system.mjs`: **231 passed**
 

@@ -5,7 +5,7 @@ import { CustomerBookingPortal } from '@/components/customer/CustomerBookingPort
 import { SkeletonBlock } from '@/components/primitives';
 
 export const metadata: Metadata = {
-  title: 'حجز رحلة | منصة الأسطول الذكي',
+  title: 'حجز رحلة | هاي سبيد للنقل',
   description: 'حجز الخطوط الثابتة أو طلب رحلة مرنة عبر الخريطة التفاعلية',
 };
 
