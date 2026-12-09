@@ -229,6 +229,13 @@ export class RealtimePublisherService implements OnModuleDestroy {
     if (payload.acceptedByDriverId) {
       adminAndDriverRooms.push(driverRoom(payload.acceptedByDriverId));
     }
+    if (payload.status === 'OPEN' && Array.isArray(payload.targetDriverIds)) {
+      for (const targetDriverId of payload.targetDriverIds) {
+        if (targetDriverId) {
+          adminAndDriverRooms.push(driverRoom(targetDriverId));
+        }
+      }
+    }
     this.emitToRooms(
       adminAndDriverRooms,
       REALTIME_SERVER_EVENTS.TRIP_REQUEST_UPDATED,

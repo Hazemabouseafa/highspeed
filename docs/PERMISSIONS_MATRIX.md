@@ -172,13 +172,28 @@ Legend: `Yes` = granted by default in `DEFAULT_ROLE_PERMISSIONS`; `No` = denied 
 | `POST /api/v1/admin/pricing-rules` | JWT Required | `ADMIN` | `pricing:manage` | Creates `PricingRule` (`Decimal(12,2)` fares, positive multipliers) + logs `PRICING_RULE_CREATED` |
 | `PATCH /api/v1/admin/pricing-rules/:id` | JWT Required | `ADMIN` | `pricing:manage` | Updates `PricingRule` inside `$transaction` + logs `PRICING_RULE_UPDATED` |
 
-### 4.4 Planned Phase 3–4 Domain Endpoints (Locked Authorization Contract)
+### 4.4 Implemented in Phase 4 (Task 4.2 — Flexible Trip Requests & Atomic Dispatch)
+
+| Method & Path | Auth / Public | `@Roles` | `@RequirePermissions` | Ownership / Extra Security Controls |
+|---|---|---|---|---|
+| `POST /api/v1/trip-requests` | JWT Required | `CUSTOMER`, `ADMIN` | `trip_requests:create` | Validates `createTripRequestSchema` (Null Island `(0,0)` & `SEAT`/`FULL_VEHICLE` checks), rejects past pickup time (`< now - 60s`), server-computes distance/ETA via `GoogleMapsService` and `quotedPrice` via `PricingService.quoteFlexibleTrip` (`Decimal(12,2)`), inserts PostGIS `pickup_point`/`destination_point`, omits `acceptedByDriverId` in customer payload, logs `TRIP_REQUEST_CREATED`, emits post-commit `trip_request.updated` |
+| `GET /api/v1/trip-requests/me` | JWT Required | `CUSTOMER`, `ADMIN` | `trip_requests:read_own` | Paginated own requests (`customerId = user.id`), optional `status`/`bookingType` filters, omits `acceptedByDriverId` & driver PII |
+| `GET /api/v1/trip-requests/:id` | JWT Required | `CUSTOMER`, `ADMIN` | `trip_requests:read_own` | Enforced via `OwnershipService.assertCustomerOwns(user, req.customerId)`; omits `acceptedByDriverId` & driver PII |
+| `POST /api/v1/trip-requests/:id/cancel` | JWT Required | `CUSTOMER`, `ADMIN` | `trip_requests:create` | Enforced via `OwnershipService.assertCustomerOwns` + `trip_requests` row lock + `assertTripRequestTransition(..., 'CANCELLED')` (`OPEN -> CANCELLED` only, rejects expired/claimed with `409`), logs `TRIP_REQUEST_CANCELLED`, emits post-commit `trip_request.updated` |
+| `GET /api/v1/driver/trip-requests/open` | JWT Required | `DRIVER` | `trip_requests:read_open` | Live `Driver` + `User` status check (`403 DRIVER_ACCOUNT_NOT_ACTIVE` when `SUSPENDED`/`ARCHIVED`/inactive user); returns `eligible: false` empty list for `OFF_DUTY`, `!isAvailableForFlexible`, or missing/inactive vehicle; filters `OPEN` unexpired requests matching active vehicle capacity without customer phone/email PII |
+| `POST /api/v1/driver/trip-requests/:id/accept` | JWT Required | `DRIVER` | `trip_requests:accept` | Live `Driver` check (`403 DRIVER_ACCOUNT_NOT_ACTIVE` when `SUSPENDED`/`ARCHIVED`), deterministic lock order `vehicles -> drivers -> trip_requests`, validates `ACTIVE` driver/vehicle + `isAvailableForFlexible` + capacity + zero overlapping `BookingVehicle`/active `Trip` in `[pickup - 30m, pickup + 2h]`, creates `Trip` (`FLEXIBLE_TRIP`, `DRIVER_ASSIGNED`) + conditional atomic `trip_requests` claim (`WHERE status = 'OPEN' AND version = ... AND expires_at > NOW()`) + `Booking` + `BookingStatusHistory` + `BookingSeat`s/`BookingVehicle` + `AuditLog` (`TRIP_REQUEST_ACCEPTED`), emits post-commit events |
+| `POST /api/v1/driver/trip-requests/:id/reject` | JWT Required | `DRIVER` | `trip_requests:accept` | Live `Driver` check (`403 DRIVER_ACCOUNT_NOT_ACTIVE` when `SUSPENDED`/`ARCHIVED`); records `TRIP_REQUEST_DRIVER_DECLINED` in `AuditLog` without closing `OPEN` request for other drivers |
+| `GET /api/v1/admin/trip-requests` | JWT Required | `ADMIN` | `trip_requests:manage` | Paginated & filterable (`status`, `bookingType`, `customerId`, `acceptedByDriverId`, `search`, `from`/`to`) operational dispatch view |
+| `GET /api/v1/admin/trip-requests/:id` | JWT Required | `ADMIN` | `trip_requests:manage` | Single flexible trip request detail with customer, driver, trip, and booking summaries |
+| `POST /api/v1/admin/trip-requests/:id/assign` | JWT Required | `ADMIN` | `trip_requests:manage` | Admin supplies `{ driverId, vehicleId }`, locks `vehicles -> drivers -> trip_requests`, validates active driver (`isAvailableForFlexible = true`), active vehicle, capacity & schedule window, executes atomic claim + `Trip` + `Booking` creation, logs `TRIP_REQUEST_ADMIN_ASSIGNED`, emits post-commit events |
+| `POST /api/v1/admin/trip-requests/:id/reject` | JWT Required | `ADMIN` | `trip_requests:manage` | Requires non-empty `reason`, row-locked `OPEN -> REJECTED` transition (`409` on expired/non-`OPEN`), logs `TRIP_REQUEST_REJECTED`, emits post-commit `trip_request.updated` |
+
+### 4.5 Planned Phase 3–4 Domain Endpoints (Locked Authorization Contract)
 
 | Domain Module | Planned Endpoints | Required Roles | Required Permissions | Ownership Enforcement |
 |---|---|---|---|---|
 | **GPS Telemetry (Webhooks)** | `/api/v1/webhooks/gps/:provider` | HMAC/token-verified provider | — | Provider webhooks verify shared secret/signature before ingestion (gated on `docs/ITRACK_INTEGRATION_CONTRACT.md` §5) |
 | **Fixed Routes & Trips (Worker & Extensions)** | Phase 3 rolling trip-generator worker job (`TripGeneratorService`) | Background Worker (internal) | — | Reuses `TripGeneratorService.generateTripsForRoute` idempotently (`@@unique([routeId, scheduledDepartureAt])`) |
-| **Flexible Trip Requests** | `/api/v1/trip-requests` (create/own), `/api/v1/driver/trip-requests/*` (open/accept), `/api/v1/admin/trip-requests/*` | `CUSTOMER`, `DRIVER`, `ADMIN` | `trip_requests:create`, `read_own`, `read_open`, `accept`, `manage` | Customer sees only own (`assertCustomerOwns`); driver accept is atomic `WHERE status = 'OPEN'` |
 | **Payments & Webhooks** | `/api/v1/bookings/:id/payments`, `/api/v1/payments/:id/collect-cash`, `/api/v1/admin/payments/*`, `/api/v1/webhooks/payments/:provider` | `CUSTOMER` (initiate/own), `DRIVER` (cash), `ADMIN` (manage/refund), Provider HMAC (webhook) | `payments:initiate`, `read_own`, `collect_cash`, `manage` | Cash collection requires `ADMIN` or assigned `DRIVER` (`assertDriverOwns`); webhook uses raw-body `HMAC-SHA256` + anti-replay |
 | **Notifications** | `/api/v1/notifications/*`, `/api/v1/admin/notifications/*` | All authenticated (`own`), `ADMIN` (`manage`) | `notifications:read_own`, `notifications:manage` | `assertCustomerOwns(user, notification.userId)` |
 
@@ -228,6 +243,12 @@ Every authorization failure in `RolesGuard`, `PermissionsGuard`, or `OwnershipSe
 - `BOOKING_CANCELLED`
 - `PRICING_RULE_CREATED`
 - `PRICING_RULE_UPDATED`
+- `TRIP_REQUEST_CREATED`
+- `TRIP_REQUEST_CANCELLED`
+- `TRIP_REQUEST_ACCEPTED`
+- `TRIP_REQUEST_DRIVER_DECLINED`
+- `TRIP_REQUEST_ADMIN_ASSIGNED`
+- `TRIP_REQUEST_REJECTED`
 
 ---
 

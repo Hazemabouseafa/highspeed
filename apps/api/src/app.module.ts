@@ -20,6 +20,7 @@ import { RealtimeModule } from './modules/realtime/realtime.module';
 import { RedisModule } from './modules/redis/redis.module';
 import { RoutesModule } from './modules/routes/routes.module';
 import { SettingsModule } from './modules/settings/settings.module';
+import { TripRequestsModule } from './modules/trip-requests/trip-requests.module';
 import { TripsModule } from './modules/trips/trips.module';
 import { UsersModule } from './modules/users/users.module';
 import { VehiclesModule } from './modules/vehicles/vehicles.module';
@@ -58,6 +59,7 @@ import { VehiclesModule } from './modules/vehicles/vehicles.module';
     MatchingModule,
     RealtimeModule,
     BookingsModule,
+    TripRequestsModule,
     HealthModule,
   ],
   providers: [

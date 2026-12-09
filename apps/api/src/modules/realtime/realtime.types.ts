@@ -179,6 +179,7 @@ export interface TripRequestUpdatedPayload {
   previousStatus?: TripRequestStatus;
   status: TripRequestStatus;
   acceptedByDriverId?: string | null;
+  targetDriverIds?: string[];
   tripId?: string | null;
   expiredAt?: string;
   updatedAt?: string;

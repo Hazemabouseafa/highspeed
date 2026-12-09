@@ -5,6 +5,7 @@ export type LockableFleetTable =
   | 'drivers'
   | 'routes'
   | 'trips'
+  | 'trip_requests'
   | 'gps_devices'
   | 'bookings';
 
@@ -38,6 +39,9 @@ export async function lockRowForUpdate(
       return;
     case 'trips':
       await rawTx.$queryRaw`SELECT id FROM trips WHERE id = ${id}::uuid FOR UPDATE`;
+      return;
+    case 'trip_requests':
+      await rawTx.$queryRaw`SELECT id FROM trip_requests WHERE id = ${id}::uuid FOR UPDATE`;
       return;
     case 'gps_devices':
       await rawTx.$queryRaw`SELECT id FROM gps_devices WHERE id = ${id}::uuid FOR UPDATE`;
