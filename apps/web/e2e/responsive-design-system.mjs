@@ -23,6 +23,13 @@ const VIEWPORTS = [
 
 const ROUTES = ['/', '/design-system', '/book', '/trips', '/bookings', '/login', '/register'];
 
+const DRIVER_ROUTES = ['/driver', '/driver/requests', '/driver/payments', '/driver/profile'];
+const DRIVER_VIEWPORTS = [
+  { width: 320, height: 640 },
+  { width: 375, height: 812 },
+  { width: 1280, height: 800 },
+];
+
 const MOCK_PUBLIC_BRANDING = {
   companyName: 'الأسطول الذكي للنقل',
   logoUrl: null,
@@ -182,6 +189,318 @@ async function installPublicApiMocks(context) {
         availableSeats: 14,
         distanceKm: null,
       });
+      return;
+    }
+    await json({}, 200);
+  });
+}
+
+const MOCK_DRIVER_USER = {
+  id: '10101010-1010-4010-8010-101010101010',
+  email: 'karim.driver@smartfleet.eg',
+  phone: '+201022334455',
+  fullName: 'كريم عبد الرحمن',
+  primaryRole: 'DRIVER',
+  status: 'ACTIVE',
+  preferredLocale: 'ar',
+  driverId: '20202020-2020-4020-8020-202020202020',
+  permissions: [
+    'profile:read',
+    'driver:self:read',
+    'driver:self:vehicle:read',
+    'trips:read',
+    'trips:execute',
+    'bookings:read_assigned',
+    'trip_requests:read_open',
+    'trip_requests:accept',
+    'payments:collect_cash',
+    'notifications:read_own',
+  ],
+};
+
+const MOCK_DRIVER_VEHICLE = {
+  id: '30303030-3030-4030-8030-303030303030',
+  plateNumber: 'س م أ 4821',
+  fleetCode: 'BUS-CAIRO-07',
+  make: 'Toyota',
+  model: 'HiAce',
+  modelYear: 2024,
+  color: 'أبيض',
+  vehicleType: 'MICROBUS',
+  seatCapacity: 14,
+  status: 'ACTIVE',
+  lastLatitude: 29.972,
+  lastLongitude: 31.281,
+  lastSpeedKmh: 45,
+  lastHeadingDeg: 90,
+  lastGpsRecordedAt: new Date(Date.now() - 20_000).toISOString(),
+  lastGpsReceivedAt: new Date(Date.now() - 18_000).toISOString(),
+  locationFreshness: 'LIVE',
+  archivedAt: null,
+  createdAt: '2026-12-01T10:00:00.000Z',
+  updatedAt: '2026-12-08T10:00:00.000Z',
+};
+
+const MOCK_DRIVER_TRIP = {
+  id: '50505050-5050-4050-8050-505050505051',
+  tripKind: 'FIXED_ROUTE',
+  status: 'READY',
+  routeId: MOCK_PUBLIC_ROUTE.id,
+  vehicleId: MOCK_DRIVER_VEHICLE.id,
+  driverId: MOCK_DRIVER_USER.driverId,
+  originNameAr: 'المعادي',
+  originLat: 29.9602,
+  originLng: 31.2569,
+  destinationNameAr: 'التجمع الخامس',
+  destinationLat: 30.0074,
+  destinationLng: 31.4913,
+  scheduledDepartureAt: '2026-12-10T08:00:00.000Z',
+  scheduledArrivalAt: '2026-12-10T08:35:00.000Z',
+  actualDepartureAt: null,
+  actualArrivalAt: null,
+  totalSeatCapacity: 14,
+  bookedSeatsCount: 2,
+  availableSeats: 12,
+  seatPrice: '85.00',
+  fullVehiclePrice: '720.00',
+  allowSeatBooking: true,
+  allowFullVehicleBooking: true,
+  cancellationReason: null,
+  route: MOCK_PUBLIC_TRIP.route,
+  vehicle: MOCK_DRIVER_VEHICLE,
+};
+
+const MOCK_DRIVER_MANIFEST_BOOKING = {
+  bookingId: '60606060-6060-4060-8060-606060606061',
+  bookingCode: 'SF-CASH-101',
+  bookingType: 'SEAT',
+  status: 'CONFIRMED',
+  paymentMethod: 'CASH',
+  paymentStatus: 'UNPAID',
+  seatCount: 2,
+  seatNumbers: [1, 2],
+  totalAmount: '170.00',
+  currency: 'EGP',
+  notes: null,
+  pickupAddress: 'محطة المعادي',
+  dropoffAddress: 'محطة التسعين التجمع الخامس',
+  pickupStop: MOCK_PUBLIC_ROUTE.stops[0],
+  dropoffStop: MOCK_PUBLIC_ROUTE.stops[1],
+  confirmedAt: '2026-12-09T09:00:00.000Z',
+  createdAt: '2026-12-09T09:00:00.000Z',
+  passenger: {
+    fullName: 'أحمد حسن',
+    phone: '+201055544433',
+  },
+};
+
+async function installDriverApiMocks(context, baseUrl) {
+  await context.addCookies([
+    {
+      name: 'sf_csrf_token',
+      value: 'e2e-driver-csrf',
+      url: baseUrl,
+    },
+  ]);
+
+  await context.route('**/api/v1/**', async (route) => {
+    const url = route.request().url();
+    const method = route.request().method().toUpperCase();
+    const json = (body, status = 200) =>
+      route.fulfill({
+        status,
+        contentType: 'application/json',
+        body: JSON.stringify(body),
+      });
+
+    if (url.endsWith('/settings/public')) {
+      await json(MOCK_PUBLIC_BRANDING);
+      return;
+    }
+    if (url.endsWith('/auth/me')) {
+      await json({ user: MOCK_DRIVER_USER });
+      return;
+    }
+    if (url.endsWith('/driver/me')) {
+      await json({
+        id: MOCK_DRIVER_USER.driverId,
+        userId: MOCK_DRIVER_USER.id,
+        licenseNumber: 'DL-EG-998811',
+        licenseExpiryAt: '2028-06-30T00:00:00.000Z',
+        nationalIdLast4: '4321',
+        status: 'ACTIVE',
+        isAvailableForFlexible: true,
+        notes: null,
+        archivedAt: null,
+        createdAt: '2026-12-01T10:00:00.000Z',
+        updatedAt: '2026-12-08T10:00:00.000Z',
+        user: {
+          id: MOCK_DRIVER_USER.id,
+          fullName: MOCK_DRIVER_USER.fullName,
+          phone: MOCK_DRIVER_USER.phone,
+          email: MOCK_DRIVER_USER.email,
+          primaryRole: 'DRIVER',
+          status: 'ACTIVE',
+          preferredLocale: 'ar',
+          archivedAt: null,
+        },
+        currentAssignment: {
+          id: 'assign-1',
+          vehicleId: MOCK_DRIVER_VEHICLE.id,
+          assignedAt: '2026-12-05T08:00:00.000Z',
+          isCurrent: true,
+          notes: null,
+          vehicle: MOCK_DRIVER_VEHICLE,
+        },
+      });
+      return;
+    }
+    if (url.endsWith('/driver/me/vehicle')) {
+      await json({
+        driverId: MOCK_DRIVER_USER.driverId,
+        assigned: true,
+        assignment: {
+          id: 'assign-1',
+          vehicleId: MOCK_DRIVER_VEHICLE.id,
+          assignedAt: '2026-12-05T08:00:00.000Z',
+          isCurrent: true,
+          notes: null,
+        },
+        vehicle: MOCK_DRIVER_VEHICLE,
+      });
+      return;
+    }
+    if (url.includes('/driver/trip-requests/open')) {
+      await json({
+        eligible: true,
+        ineligibilityReason: null,
+        items: [
+          {
+            id: '70707070-7070-4070-8070-707070707071',
+            bookingType: 'SEAT',
+            seatCount: 2,
+            status: 'OPEN',
+            pickupAddress: 'شارع 9 المعادي',
+            pickupLat: 29.9602,
+            pickupLng: 31.2569,
+            destinationAddress: 'مطار القاهرة صالة 3',
+            destinationLat: 30.1219,
+            destinationLng: 31.4056,
+            requestedPickupAt: '2026-12-10T11:30:00.000Z',
+            preferredPaymentMethod: 'CASH',
+            quotedPrice: '240.00',
+            currency: 'EGP',
+            notes: 'حقيبتا سفر',
+            expiresAt: new Date(Date.now() + 8 * 60_000).toISOString(),
+            version: 1,
+            createdAt: '2026-12-10T11:00:00.000Z',
+            customerName: 'طارق فؤاد',
+            distanceToPickupKm: '1.80',
+          },
+        ],
+        total: 1,
+        page: 1,
+        limit: 50,
+        totalPages: 1,
+      });
+      return;
+    }
+    if (url.includes('/driver/trips/') && url.includes('/bookings')) {
+      const isPrimaryTrip = url.includes(MOCK_DRIVER_TRIP.id);
+      await json({
+        tripId: isPrimaryTrip
+          ? MOCK_DRIVER_TRIP.id
+          : '50505050-5050-4050-8050-505050505052',
+        items: isPrimaryTrip ? [MOCK_DRIVER_MANIFEST_BOOKING] : [],
+        total: isPrimaryTrip ? 1 : 0,
+        page: 1,
+        limit: 100,
+        totalPages: 1,
+      });
+      return;
+    }
+    if (url.includes('/driver/trips/') && url.endsWith('/status') && method === 'POST') {
+      await json({ ...MOCK_DRIVER_TRIP, status: 'IN_PROGRESS' });
+      return;
+    }
+    if (url.includes('/driver/trips')) {
+      await json({
+        items: [
+          MOCK_DRIVER_TRIP,
+          {
+            ...MOCK_DRIVER_TRIP,
+            id: '50505050-5050-4050-8050-505050505052',
+            status: 'COMPLETED',
+          },
+        ],
+        total: 2,
+        page: 1,
+        limit: 50,
+        totalPages: 1,
+      });
+      return;
+    }
+    if (url.includes('/driver/payments/') && url.endsWith('/collect-cash') && method === 'POST') {
+      await json({
+        payment: {
+          id: 'pay-cash-1',
+          bookingId: MOCK_DRIVER_MANIFEST_BOOKING.bookingId,
+          merchantOrderId: 'ORD-1',
+          method: 'CASH',
+          providerKey: 'cash',
+          providerReference: null,
+          status: 'PAID',
+          amount: '170.00',
+          refundedAmount: '0.00',
+          currency: 'EGP',
+          collectedByUserId: MOCK_DRIVER_USER.id,
+          collectedAt: new Date().toISOString(),
+          receiptReference: 'REC-E2E-1',
+          expiresAt: null,
+          paidAt: new Date().toISOString(),
+          metadata: null,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        },
+        bookingId: MOCK_DRIVER_MANIFEST_BOOKING.bookingId,
+        bookingCode: MOCK_DRIVER_MANIFEST_BOOKING.bookingCode,
+        bookingStatus: 'CONFIRMED',
+        bookingPaymentStatus: 'PAID',
+      });
+      return;
+    }
+    if (url.includes('/notifications/me')) {
+      await json({
+        items: [
+          {
+            id: '80808080-8080-4080-8080-808080808081',
+            userId: MOCK_DRIVER_USER.id,
+            type: 'DRIVER_ACCEPTED',
+            channel: 'IN_APP',
+            deliveryStatus: 'SENT',
+            titleAr: 'تم تعيين رحلة جديدة لك',
+            bodyAr: 'رحلة المعادي — التجمع الخامس مجدولة للانطلاق',
+            entityType: 'Trip',
+            entityId: MOCK_DRIVER_TRIP.id,
+            payload: null,
+            readAt: null,
+            sentAt: '2026-12-09T08:00:00.000Z',
+            failureReason: null,
+            retryCount: 0,
+            createdAt: '2026-12-09T08:00:00.000Z',
+            updatedAt: '2026-12-09T08:00:00.000Z',
+          },
+        ],
+        total: 1,
+        unreadCount: 1,
+        page: 1,
+        limit: 50,
+        totalPages: 1,
+      });
+      return;
+    }
+    if (url.includes('/routes/')) {
+      await json(MOCK_PUBLIC_ROUTE);
       return;
     }
     await json({}, 200);
@@ -412,8 +731,147 @@ async function run() {
       }
     }
 
+    // Authenticated Driver Mobile-First Portal checks across 320x640, 375x812, 1280x800
+    for (const route of DRIVER_ROUTES) {
+      for (const viewport of DRIVER_VIEWPORTS) {
+        const context = await browser.newContext({
+          viewport,
+          locale: 'ar-EG',
+        });
+        await installDriverApiMocks(context, baseUrl);
+        const page = await context.newPage();
+        const consoleErrors = [];
+        const pageErrors = [];
+
+        page.on('console', (msg) => {
+          if (msg.type() === 'error') {
+            consoleErrors.push(msg.text());
+          }
+        });
+        page.on('pageerror', (err) => {
+          pageErrors.push(err.message);
+        });
+
+        await page.goto(`${baseUrl}${route}`, { waitUntil: 'load' });
+        await page.evaluate(() => document.fonts.ready);
+        await page.locator('[data-surface="driver"]').waitFor({ state: 'visible', timeout: 5000 });
+        await page.getByTestId('driver-bottom-nav').waitFor({ state: 'visible', timeout: 5000 });
+        await page.locator('h1').first().waitFor({ state: 'visible', timeout: 5000 });
+
+        if (route === '/driver') {
+          const startTripBtn = page.getByRole('button', { name: 'بدء الرحلة' });
+          await startTripBtn.waitFor({ state: 'visible', timeout: 5000 });
+          const box = await startTripBtn.boundingBox();
+          if (!box || box.height < 48) {
+            throw new Error(`/driver primary CTA height ${box?.height}px < 48px at ${viewport.width}px`);
+          }
+        } else if (route === '/driver/requests') {
+          const acceptBtn = page.getByRole('button', { name: 'قبول الطلب' });
+          await acceptBtn.waitFor({ state: 'visible', timeout: 5000 });
+          const box = await acceptBtn.boundingBox();
+          if (!box || box.height < 48) {
+            throw new Error(`/driver/requests primary CTA height ${box?.height}px < 48px at ${viewport.width}px`);
+          }
+        } else if (route === '/driver/payments') {
+          const collectBtn = page.getByRole('button', { name: 'تحصيل نقدي مؤكد' });
+          await collectBtn.waitFor({ state: 'visible', timeout: 5000 });
+          const box = await collectBtn.boundingBox();
+          if (!box || box.height < 48) {
+            throw new Error(`/driver/payments primary CTA height ${box?.height}px < 48px at ${viewport.width}px`);
+          }
+        } else if (route === '/driver/profile') {
+          await page.getByText('س م أ 4821').waitFor({ state: 'visible', timeout: 5000 });
+        }
+
+        const metrics = await page.evaluate(() => {
+          const doc = document.documentElement;
+          const lang = doc.getAttribute('lang');
+          const dir = doc.getAttribute('dir');
+          const scrollWidth = doc.scrollWidth;
+          const clientWidth = doc.clientWidth;
+          const tableCount = document.querySelectorAll('table').length;
+
+          const touchTargets = Array.from(
+            document.querySelectorAll(
+              'button, header a[href], main a[href], [data-testid="driver-bottom-nav"] a',
+            ),
+          ).filter((el) => {
+            if (el.classList.contains('visually-hidden')) return false;
+            const style = getComputedStyle(el);
+            if (style.display === 'none' || style.visibility === 'hidden') return false;
+            const rect = el.getBoundingClientRect();
+            return rect.width > 0 && rect.height > 0;
+          });
+          const minTargetHeight = touchTargets.reduce((min, el) => {
+            const h = el.getBoundingClientRect().height;
+            return h > 0 ? Math.min(min, h) : min;
+          }, Infinity);
+
+          return {
+            lang,
+            dir,
+            scrollWidth,
+            clientWidth,
+            tableCount,
+            minTargetHeight: Number.isFinite(minTargetHeight) ? Math.round(minTargetHeight * 10) / 10 : null,
+          };
+        });
+
+        if (metrics.lang !== 'ar' || metrics.dir !== 'rtl') {
+          throw new Error(
+            `${route} @ ${viewport.width}x${viewport.height}: expected lang="ar" dir="rtl"`,
+          );
+        }
+        if (metrics.tableCount !== 0) {
+          throw new Error(
+            `${route} @ ${viewport.width}x${viewport.height}: expected 0 <table> elements in Driver portal, found ${metrics.tableCount}`,
+          );
+        }
+        if (metrics.scrollWidth > metrics.clientWidth) {
+          throw new Error(
+            `${route} @ ${viewport.width}x${viewport.height}: horizontal overflow ${metrics.scrollWidth} > ${metrics.clientWidth}`,
+          );
+        }
+        if (metrics.minTargetHeight === null || metrics.minTargetHeight < 44) {
+          throw new Error(
+            `${route} @ ${viewport.width}x${viewport.height}: minimum interactive target height ${metrics.minTargetHeight}px < 44px`,
+          );
+        }
+
+        // Verify cash collection ConfirmDialog + .sf-input-shell at mobile width
+        if (route === '/driver/payments' && viewport.width === 320) {
+          await page.getByRole('button', { name: 'تحصيل نقدي مؤكد' }).click();
+          const dialog = page.locator('dialog[open]');
+          await dialog.waitFor({ state: 'visible', timeout: 3000 });
+          const receiptInput = page.locator('#cash-receipt-ref');
+          await receiptInput.fill('REC-QA-320');
+          await page.getByRole('button', { name: 'تأكيد التحصيل النقدي' }).click();
+          await page.getByText('مدفوع').waitFor({ state: 'visible', timeout: 3000 });
+        }
+
+        if (consoleErrors.length > 0 || pageErrors.length > 0) {
+          throw new Error(
+            `${route} @ ${viewport.width}x${viewport.height}: console/page errors: ${[...consoleErrors, ...pageErrors].join('; ')}`,
+          );
+        }
+
+        results.push({
+          route,
+          viewport: `${viewport.width}x${viewport.height}`,
+          lang: metrics.lang,
+          dir: metrics.dir,
+          scrollWidth: metrics.scrollWidth,
+          clientWidth: metrics.clientWidth,
+          minTargetHeight: metrics.minTargetHeight ?? 'n/a',
+          errors: 0,
+        });
+
+        await context.close();
+      }
+    }
+
     console.table(results);
-    console.log(`Playwright 10-viewport RTL verification PASSED (${results.length} checks, 0 errors, 0 overflow).`);
+    console.log(`Playwright RTL & Driver Portal verification PASSED (${results.length} checks, 0 errors, 0 overflow).`);
   } catch (err) {
     console.error('Playwright verification failed:', err);
     if (serverLogs) {

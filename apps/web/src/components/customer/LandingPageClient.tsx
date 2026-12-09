@@ -356,7 +356,7 @@ export function LandingPageClient() {
               <Link
                 key={item.href}
                 href={item.href}
-                prefetch={item.href === '/driver' || item.href === '/admin' ? false : undefined}
+                prefetch={item.href === '/admin' ? false : undefined}
                 className="flex min-h-[56px] items-center justify-between gap-3 rounded-card border border-hairline bg-card px-4 py-3 shadow-control transition-colors duration-fast ease-standard hover:bg-raised"
               >
                 <div className="flex min-w-0 items-center gap-3">
