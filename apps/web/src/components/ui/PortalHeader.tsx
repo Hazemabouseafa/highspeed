@@ -48,12 +48,12 @@ export function PortalHeader({
                 <Image
                   src={branding.logoUrl}
                   alt={branding.companyName}
-                  width={36}
-                  height={36}
-                  className="h-9 w-9 rounded-control border border-hairline object-cover"
+                  width={44}
+                  height={44}
+                  className="h-11 w-11 rounded-full border border-hairline bg-white object-cover"
                 />
               ) : (
-                <BrandMark size="md" />
+                <BrandMark size="md" priority />
               )}
               <span className="truncate text-base font-semibold text-primary">
                 {branding.companyName}

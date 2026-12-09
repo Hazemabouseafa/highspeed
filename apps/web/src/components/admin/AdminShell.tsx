@@ -326,7 +326,8 @@ export function AdminShell({ children }: Readonly<{ children: ReactNode }>) {
           pageTitle={pageTitle}
           headerActions={
             <div className="flex flex-wrap items-center gap-2">
-              <span className="hidden rounded-tag bg-raised px-2.5 py-1 text-[13px] font-medium text-secondary sm:inline-flex">
+              <span className="hidden items-center gap-2 rounded-tag bg-raised px-2.5 py-1 text-[13px] font-medium text-secondary sm:inline-flex">
+                <BrandMark size="sm" />
                 <Bdi>{branding.companyName}</Bdi>
               </span>
               <span className="rounded-tag border border-hairline bg-canvas px-2.5 py-1 text-[13px] font-medium text-primary">

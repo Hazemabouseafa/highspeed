@@ -2516,8 +2516,9 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
         expect(screen.getAllByText('هاي سبيد للنقل').length).toBeGreaterThanOrEqual(1);
       });
 
-      const brandMark = container.querySelector('svg[data-brand-mark="high-speed"]');
+      const brandMark = container.querySelector('img[data-brand-mark="high-speed"]');
       expect(brandMark).not.toBeNull();
+      expect(brandMark?.getAttribute('src')).toContain('high-speed-logo');
       expect(screen.getAllByText(/خط الجامعات/).length).toBeGreaterThanOrEqual(1);
       expect(container.querySelector('[data-motion-progress="high-speed-route"]')).not.toBeNull();
 
