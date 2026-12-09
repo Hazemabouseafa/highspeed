@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -639,6 +640,266 @@ describe('Task 2.1 — Infrastructure Configuration & Safety Invariants', () => 
         { encoding: 'utf8' },
       ).trim();
       assert.equal(actual, expected, `strip_prisma_query_params(${input})`);
+    }
+  });
+});
+
+const PHASE7_RUNBOOKS = [
+  'docs/DEPLOYMENT_GUIDE.md',
+  'docs/PRODUCTION_CHECKLIST.md',
+  'docs/VPS_DEPLOYMENT_GUIDE.md',
+  'docs/COOLIFY_SETUP.md',
+  'docs/DOCKER_ARCHITECTURE.md',
+  'docs/ENVIRONMENT_VARIABLES.md',
+  'docs/DATABASE_BACKUP_RESTORE.md',
+  'docs/PRODUCTION_OPERATIONS.md',
+  'docs/DEPLOYMENT_ROLLBACK.md',
+];
+
+function findOptionalBashExecutable() {
+  try {
+    return resolveBashExecutable();
+  } catch {
+    return null;
+  }
+}
+
+function buildValidProdEnvLines(overrides = {}) {
+  const base = {
+    NODE_ENV: 'production',
+    APP_TIMEZONE: 'Africa/Cairo',
+    DEFAULT_CURRENCY: 'EGP',
+    DEFAULT_LOCALE: 'ar',
+    POSTGRES_USER: 'fleet_prod',
+    POSTGRES_PASSWORD: 'StrongProdPostgresPassword_987654321!',
+    POSTGRES_DB: 'smart_fleet_prod',
+    DATABASE_URL:
+      'postgresql://fleet_prod:StrongProdPostgresPassword_987654321!@postgres:5432/smart_fleet_prod?schema=public',
+    REDIS_PASSWORD: 'StrongProdRedisPassword_987654321!',
+    REDIS_URL: 'redis://:StrongProdRedisPassword_987654321!@redis:6379',
+    API_PORT: '4000',
+    WEB_PORT: '3000',
+    NEXT_PUBLIC_API_URL: 'https://fleet.example.com/api/v1',
+    NEXT_PUBLIC_SOCKET_URL: 'https://fleet.example.com',
+    CORS_ORIGINS: 'https://fleet.example.com',
+    JWT_ACCESS_SECRET: '9a7c4b1e2d3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f',
+    JWT_REFRESH_SECRET: '1f0e9d8c7b6a5f4e3d2c1b0a9f8e7d6c5b4a3f2e1d0c9b8a',
+    JWT_ACCESS_TTL: '15m',
+    JWT_REFRESH_TTL: '30d',
+    COOKIE_DOMAIN: 'fleet.example.com',
+    COOKIE_SECURE: 'true',
+    RUN_MIGRATIONS_ON_BOOT: 'true',
+    GPS_PROVIDER: 'itrack',
+    ITRACK_BASE_URL: 'https://api.itrack.example.com',
+    ITRACK_AUTH_MODE: 'bearer_token',
+    ITRACK_API_KEY: 'itrack_sandbox_placeholder_token_value_for_tests',
+    ITRACK_USERNAME: '',
+    ITRACK_PASSWORD: '',
+    ITRACK_WEBHOOK_SECRET: '',
+    GPS_HISTORY_RETENTION_DAYS: '90',
+    NEXT_PUBLIC_GOOGLE_MAPS_API_KEY: '',
+    GOOGLE_MAPS_SERVER_API_KEY: '',
+    ONLINE_PAYMENT_PROVIDER: 'none',
+    PAYMENT_WEBHOOK_SECRET: '',
+    PAYMENT_SUCCESS_URL: 'https://fleet.example.com/bookings/payment-return?status=success',
+    PAYMENT_FAIL_URL: 'https://fleet.example.com/bookings/payment-return?status=failed',
+    BACKUP_DIR: '/var/backups/smart-fleet',
+    BACKUP_RETENTION_DAYS: '30',
+    OFFSITE_RCLONE_REMOTE: '',
+    UPLOADS_DIR: '/data/uploads',
+    ...overrides,
+  };
+  return Object.entries(base)
+    .map(([k, v]) => `${k}=${v}`)
+    .join('\n')
+    .concat('\n');
+}
+
+describe('Phase 7 — Production Runbooks & Pre-Deploy Env Fixture Verification', () => {
+  it('contains all 9 substantial Phase 7 runbooks with zero legacy branding or leaked tokens', () => {
+    const missing = PHASE7_RUNBOOKS.filter((relPath) => !fileExists(relPath));
+    assert.deepEqual(missing, [], `Missing Phase 7 runbooks: ${missing.join(', ')}`);
+
+    const forbiddenTokenPatterns = [
+      /\bSha7nawy\b/i,
+      /\bsk_live_[A-Za-z0-9]{10,}\b/,
+      /\bAKIA[0-9A-Z]{16}\b/,
+      /\bghp_[A-Za-z0-9]{20,}\b/,
+      /\bAIza[0-9A-Za-z_-]{35}\b/,
+    ];
+
+    const destructiveCommandPattern = /\b(?:docker\s+compose\s+down\s+-v|prisma\s+migrate\s+reset|DROP\s+DATABASE)\b/i;
+    const explicitBanContextPattern = /\b(?:NEVER|DO\s+NOT|DON'T|FORBIDDEN|STRICTLY\s+FORBIDDEN|PROHIBITED|BANNED|NEVER\s+RUN)\b/i;
+
+    for (const relPath of PHASE7_RUNBOOKS) {
+      const content = readRepoFile(relPath);
+      const lines = content.split(/\r?\n/);
+
+      assert.ok(content.trim().length >= 1500, `${relPath} must be substantial (>= 1500 chars)`);
+      assert.match(content, /^#\s+\S+/m, `${relPath} must start with a Markdown H1 title`);
+
+      for (const pattern of forbiddenTokenPatterns) {
+        assert.doesNotMatch(
+          content,
+          pattern,
+          `${relPath} contains forbidden branding or credential pattern (${pattern})`,
+        );
+      }
+
+      lines.forEach((line, idx) => {
+        if (destructiveCommandPattern.test(line)) {
+          assert.match(
+            line,
+            explicitBanContextPattern,
+            `${relPath}:${idx + 1} mentions destructive command without explicit NEVER/DO NOT/FORBIDDEN warning on the same line: ${line}`,
+          );
+        }
+      });
+    }
+  });
+
+  it('cross-references real infrastructure paths, volumes, healthchecks, queues, and honest staging pending disclosures', () => {
+    const allDocs = PHASE7_RUNBOOKS.map((relPath) => ({
+      relPath,
+      content: readRepoFile(relPath),
+    }));
+    const combined = allDocs.map((d) => d.content).join('\n');
+
+    for (const expectedRef of [
+      'postgres_data',
+      'redis_data',
+      'uploads_data',
+      'fleet_internal',
+      'prisma migrate deploy',
+      'infra/scripts/predeploy-check.sh',
+      'infra/scripts/backup.sh',
+      'infra/scripts/restore.sh',
+      '--confirm-restore',
+      '--file',
+      '--uploads-archive',
+      'infra/docker/api-entrypoint.sh',
+      'infra/docker/init-postgis.sql',
+      'infra/nginx/default.conf',
+      'docker-compose.prod.yml',
+      '/api/v1/health',
+      '/api/v1/ready',
+      '/nginx-health',
+      ':4001/health',
+      '/tmp/worker-heartbeat',
+      'gps-poll',
+      'gps-staleness-sweep',
+      'fixed-trip-scheduler',
+      'gps-retention-pruner',
+      'expiry-sweep',
+      'Africa/Cairo',
+      'EGP',
+    ]) {
+      assert.ok(
+        combined.includes(expectedRef),
+        `Phase 7 runbook set must cross-reference real identifier/path: ${expectedRef}`,
+      );
+    }
+
+    for (const disclosureDoc of [
+      'docs/DEPLOYMENT_GUIDE.md',
+      'docs/PRODUCTION_CHECKLIST.md',
+      'docs/DATABASE_BACKUP_RESTORE.md',
+    ]) {
+      const content = readRepoFile(disclosureDoc);
+      assert.match(
+        content,
+        /Pending Staging\/VPS Execution/i,
+        `${disclosureDoc} must explicitly disclose Pending Staging/VPS Execution`,
+      );
+      assert.match(
+        content,
+        /\[ \]/,
+        `${disclosureDoc} must preserve unchecked [ ] items for unexecuted Staging/VPS tasks`,
+      );
+    }
+  });
+
+  it('validates predeploy-check.sh --env-file against temporary synthetic .env fixtures in os.tmpdir()', (t) => {
+    const bashBin = findOptionalBashExecutable();
+    if (!bashBin) {
+      t.skip('Neither bash nor Git Bash is installed on this host');
+      return;
+    }
+
+    const predeployPath = path.join(ROOT_DIR, 'infra/scripts/predeploy-check.sh');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-predeploy-fixtures-'));
+
+    const cleanHostEnv = {
+      PATH: process.env.PATH ?? '',
+      ...(process.env.SYSTEMROOT ? { SYSTEMROOT: process.env.SYSTEMROOT } : {}),
+      ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+      ...(process.env.COMSPEC ? { COMSPEC: process.env.COMSPEC } : {}),
+      ...(process.env.TMP ? { TMP: process.env.TMP } : {}),
+      ...(process.env.TEMP ? { TEMP: process.env.TEMP } : {}),
+    };
+
+    try {
+      // 1. Valid synthetic production .env fixture -> exits 0
+      const validEnvFile = path.join(tmpDir, '.env.valid');
+      fs.writeFileSync(validEnvFile, buildValidProdEnvLines(), 'utf8');
+      const okOutput = execFileSync(bashBin, [predeployPath, '--env-file', validEnvFile], {
+        encoding: 'utf8',
+        env: cleanHostEnv,
+      });
+      assert.match(okOutput, /All production readiness checks passed/);
+
+      // 2. Invalid synthetic fixtures -> exit non-zero with expected error messages
+      const invalidCases = [
+        {
+          name: 'mock-gps',
+          overrides: { GPS_PROVIDER: 'mock' },
+          expectedErr: /GPS_PROVIDER=mock is strictly forbidden/,
+        },
+        {
+          name: 'change-me-secret',
+          overrides: { POSTGRES_PASSWORD: 'CHANGE_ME_PROD_PASSWORD' },
+          expectedErr: /POSTGRES_PASSWORD still contains a default\/placeholder value/,
+        },
+        {
+          name: 'short-jwt-secret',
+          overrides: { JWT_ACCESS_SECRET: 'too_short_secret' },
+          expectedErr: /JWT_ACCESS_SECRET must be at least 32 characters/,
+        },
+        {
+          name: 'wrong-timezone',
+          overrides: { APP_TIMEZONE: 'UTC' },
+          expectedErr: /APP_TIMEZONE must be 'Africa\/Cairo'/,
+        },
+        {
+          name: 'wrong-currency',
+          overrides: { DEFAULT_CURRENCY: 'USD' },
+          expectedErr: /DEFAULT_CURRENCY must be 'EGP'/,
+        },
+        {
+          name: 'insecure-cookie',
+          overrides: { COOKIE_SECURE: 'false' },
+          expectedErr: /COOKIE_SECURE must be 'true'/,
+        },
+      ];
+
+      for (const testCase of invalidCases) {
+        const invalidEnvFile = path.join(tmpDir, `.env.${testCase.name}`);
+        fs.writeFileSync(invalidEnvFile, buildValidProdEnvLines(testCase.overrides), 'utf8');
+        let caughtStderr = '';
+        try {
+          execFileSync(bashBin, [predeployPath, '--env-file', invalidEnvFile], {
+            encoding: 'utf8',
+            stdio: 'pipe',
+            env: cleanHostEnv,
+          });
+          assert.fail(`Expected predeploy-check.sh to fail for fixture: ${testCase.name}`);
+        } catch (err) {
+          caughtStderr = String(err.stderr ?? '');
+        }
+        assert.match(caughtStderr, testCase.expectedErr, `Fixture ${testCase.name}`);
+      }
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 });
