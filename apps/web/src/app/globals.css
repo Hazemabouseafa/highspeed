@@ -92,6 +92,54 @@
     overscroll-behavior: contain;
     background-color: rgba(15, 23, 42, 0.48);
   }
+
+  :where(
+    button,
+    select,
+    textarea,
+    input:not([type="checkbox"], [type="radio"]),
+    [role="button"],
+    nav a,
+    label:has(input[type="checkbox"], input[type="radio"])
+  ) {
+    min-block-size: var(--target-size);
+    min-inline-size: var(--target-size);
+  }
+
+  :where([role="button"], nav a, label:has(input[type="checkbox"], input[type="radio"])) {
+    display: inline-flex;
+    align-items: center;
+  }
+}
+
+.sf-input {
+  min-block-size: 44px;
+  border-radius: var(--radius-input);
+  border: 1px solid var(--border-hairline);
+  background-color: var(--surface-card);
+  color: var(--text-primary);
+  transition:
+    border-color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
+}
+
+.sf-input:is(:user-invalid, .user-invalid-fallback),
+.sf-input[aria-invalid="true"] {
+  border-color: var(--status-danger);
+  background-color: var(--status-danger-bg);
+}
+
+.sf-input:is(:user-valid, .user-valid-fallback):not([aria-invalid="true"]) {
+  border-color: var(--status-positive);
+}
+
+.sf-field:has(.sf-input:is(:user-invalid, .user-invalid-fallback, [aria-invalid="true"])) .sf-rules-list {
+  color: var(--status-danger);
+  font-weight: 500;
+}
+
+.sf-field:has(.sf-input:is(:user-valid, .user-valid-fallback):not([aria-invalid="true"])) .sf-rules-list {
+  visibility: hidden;
 }
 
 /* Scoped LTR input alignment inside RTL forms */

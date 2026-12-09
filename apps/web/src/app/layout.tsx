@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import type { ReactNode } from 'react';
+import { AuthProvider } from '@/lib/auth-context';
 import { ibmPlexMono, ibmPlexSans, ibmPlexSansArabic } from '@/lib/fonts';
 import '@/styles/tokens.css';
 import './globals.css';
@@ -30,7 +31,7 @@ export default function RootLayout({ children }: Readonly<{ children: ReactNode 
         >
           تخطي إلى المحتوى الرئيسي
         </a>
-        {children}
+        <AuthProvider>{children}</AuthProvider>
       </body>
     </html>
   );

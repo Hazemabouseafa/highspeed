@@ -1,10 +1,11 @@
-import type { ButtonHTMLAttributes, ReactNode } from 'react';
+import type { ButtonHTMLAttributes, ReactNode, Ref } from 'react';
 import { cn } from '@/lib/cn';
 
 export type ButtonVariant = 'primary' | 'signal' | 'secondary' | 'outline' | 'ghost' | 'danger';
 export type ButtonSize = 'sm' | 'md' | 'lg' | 'driver';
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  ref?: Ref<HTMLButtonElement>;
   variant?: ButtonVariant;
   size?: ButtonSize;
   fullWidth?: boolean;
@@ -37,6 +38,7 @@ const SIZE_CLASSES: Record<ButtonSize, string> = {
  * Accessible touch-safe button aligned to Daylight Transit & Driver Cabin tokens.
  */
 export function Button({
+  ref,
   variant = 'primary',
   size = 'md',
   fullWidth = false,
@@ -47,6 +49,7 @@ export function Button({
 }: ButtonProps) {
   return (
     <button
+      ref={ref}
       type={type}
       className={cn(
         'inline-flex items-center justify-center rounded-control font-medium transition-colors duration-fast ease-standard',
