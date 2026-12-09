@@ -183,8 +183,8 @@ export default function RegisterPage() {
               <label htmlFor="register-fullname" className="text-sm font-medium text-primary">
                 الاسم الكامل <span aria-hidden="true">*</span>
               </label>
-              <div className="relative flex items-center">
-                <span className="pointer-events-none absolute start-3 text-muted">
+              <div className="sf-input-shell flex items-center gap-2.5 px-3 focus-within:border-accent-primary">
+                <span aria-hidden="true" className="shrink-0 text-muted">
                   <DirectionalIcon icon={User} size={18} />
                 </span>
                 <input
@@ -207,7 +207,7 @@ export default function RegisterPage() {
                   }}
                   onBlur={handleFieldBlur('fullName')}
                   onInvalid={handleFieldInvalid('fullName')}
-                  className="sf-input w-full pe-3 ps-10 text-base"
+                  className="sf-input-control text-base"
                 />
               </div>
               {fullNameAria.isInvalid ? (
@@ -230,8 +230,8 @@ export default function RegisterPage() {
                 11 رقماً يبدأ بـ <Bdi ltr mono>010</Bdi> أو <Bdi ltr mono>011</Bdi> أو{' '}
                 <Bdi ltr mono>012</Bdi> أو <Bdi ltr mono>015</Bdi>
               </span>
-              <div className="relative flex items-center">
-                <span className="pointer-events-none absolute start-3 text-muted">
+              <div className="sf-input-shell flex items-center gap-2.5 px-3 focus-within:border-accent-primary">
+                <span aria-hidden="true" className="shrink-0 text-muted">
                   <DirectionalIcon icon={Phone} size={18} />
                 </span>
                 <input
@@ -256,7 +256,7 @@ export default function RegisterPage() {
                   }}
                   onBlur={handleFieldBlur('phone')}
                   onInvalid={handleFieldInvalid('phone')}
-                  className="sf-input w-full pe-3 ps-10 font-mono text-base tabular-nums"
+                  className="sf-input-control font-mono text-base tabular-nums"
                 />
               </div>
               {phoneAria.isInvalid ? (
@@ -278,8 +278,8 @@ export default function RegisterPage() {
               <span id="register-email-hint" className="text-[13px] text-muted">
                 لاستلام تفاصيل الحجوزات مثل <Bdi ltr>name@example.com</Bdi>
               </span>
-              <div className="relative flex items-center">
-                <span className="pointer-events-none absolute start-3 text-muted">
+              <div className="sf-input-shell flex items-center gap-2.5 px-3 focus-within:border-accent-primary">
+                <span aria-hidden="true" className="shrink-0 text-muted">
                   <DirectionalIcon icon={Mail} size={18} />
                 </span>
                 <input
@@ -289,7 +289,7 @@ export default function RegisterPage() {
                   type="email"
                   inputMode="email"
                   dir="ltr"
-                  autoComplete="username"
+                  autoComplete="email"
                   spellCheck={false}
                   autoCapitalize="none"
                   enterKeyHint="next"
@@ -303,7 +303,7 @@ export default function RegisterPage() {
                   }}
                   onBlur={handleFieldBlur('email')}
                   onInvalid={handleFieldInvalid('email')}
-                  className="sf-input w-full pe-3 ps-10 text-base"
+                  className="sf-input-control text-base"
                 />
               </div>
               {emailAria.isInvalid ? (
@@ -329,8 +329,8 @@ export default function RegisterPage() {
                 <li>8 أحرف على الأقل وبحد أقصى 128 حرفاً</li>
                 <li>يفضّل الجمع بين الحروف والأرقام لحماية حسابك</li>
               </ul>
-              <div className="relative flex items-center">
-                <span className="pointer-events-none absolute start-3 text-muted">
+              <div className="sf-input-shell flex items-center gap-2 ps-3 pe-1 focus-within:border-accent-primary">
+                <span aria-hidden="true" className="shrink-0 text-muted">
                   <DirectionalIcon icon={Lock} size={18} />
                 </span>
                 <input
@@ -353,14 +353,14 @@ export default function RegisterPage() {
                   }}
                   onBlur={handleFieldBlur('password')}
                   onInvalid={handleFieldInvalid('password')}
-                  className="sf-input w-full pe-12 ps-10 text-base"
+                  className="sf-input-control text-base"
                 />
                 <button
                   type="button"
                   aria-pressed={showPassword}
                   aria-label={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
                   onClick={() => setShowPassword((prev) => !prev)}
-                  className="absolute end-1 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-control text-muted hover:bg-raised hover:text-primary"
+                  className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-control text-muted hover:bg-raised hover:text-primary"
                 >
                   <DirectionalIcon icon={showPassword ? EyeOff : Eye} size={18} />
                 </button>

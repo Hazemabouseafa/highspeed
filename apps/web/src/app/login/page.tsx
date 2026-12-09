@@ -39,7 +39,15 @@ function validateLoginPassword(raw: string): string | null {
 function resolveSafeRedirect(rawRedirect: string | null, fallback: string): string {
   if (!rawRedirect) return fallback;
   const trimmed = rawRedirect.trim();
-  if (!trimmed.startsWith('/') || trimmed.startsWith('//')) {
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.startsWith('/\\')) {
+    return fallback;
+  }
+  try {
+    const parsed = new URL(trimmed, 'https://app.local');
+    if (parsed.origin !== 'https://app.local') {
+      return fallback;
+    }
+  } catch {
     return fallback;
   }
   return trimmed;
@@ -159,8 +167,8 @@ function LoginFormContent() {
             <span id="login-identifier-hint" className="text-[13px] text-muted">
               مثال: <Bdi ltr mono>01012345678</Bdi> أو <Bdi ltr>name@example.com</Bdi>
             </span>
-            <div className="relative flex items-center">
-              <span className="pointer-events-none absolute start-3 text-muted">
+            <div className="sf-input-shell flex items-center gap-2.5 px-3 focus-within:border-accent-primary">
+              <span aria-hidden="true" className="shrink-0 text-muted">
                 <DirectionalIcon icon={UserCheck} size={18} />
               </span>
               <input
@@ -186,7 +194,7 @@ function LoginFormContent() {
                 }}
                 onBlur={handleFieldBlur('identifier')}
                 onInvalid={handleFieldInvalid('identifier')}
-                className="sf-input w-full pe-3 ps-10 text-base tabular-nums"
+                className="sf-input-control text-base tabular-nums"
               />
             </div>
             {identifierAria.isInvalid ? (
@@ -205,8 +213,8 @@ function LoginFormContent() {
             <label htmlFor="login-password" className="text-sm font-medium text-primary">
               كلمة المرور <span aria-hidden="true">*</span>
             </label>
-            <div className="relative flex items-center">
-              <span className="pointer-events-none absolute start-3 text-muted">
+            <div className="sf-input-shell flex items-center gap-2 ps-3 pe-1 focus-within:border-accent-primary">
+              <span aria-hidden="true" className="shrink-0 text-muted">
                 <DirectionalIcon icon={Lock} size={18} />
               </span>
               <input
@@ -227,14 +235,14 @@ function LoginFormContent() {
                 }}
                 onBlur={handleFieldBlur('password')}
                 onInvalid={handleFieldInvalid('password')}
-                className="sf-input w-full pe-12 ps-10 text-base"
+                className="sf-input-control text-base"
               />
               <button
                 type="button"
                 aria-pressed={showPassword}
                 aria-label={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
                 onClick={() => setShowPassword((prev) => !prev)}
-                className="absolute end-1 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-control text-muted hover:bg-raised hover:text-primary"
+                className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-control text-muted hover:bg-raised hover:text-primary"
               >
                 <DirectionalIcon icon={showPassword ? EyeOff : Eye} size={18} />
               </button>

@@ -61,6 +61,7 @@ function readDraftFromSessionStorage<T>(
       !parsed ||
       typeof parsed !== 'object' ||
       typeof parsed.savedAt !== 'number' ||
+      !Number.isFinite(parsed.savedAt) ||
       Date.now() - parsed.savedAt > ttlMs
     ) {
       window.sessionStorage.removeItem(storageKey);
@@ -121,8 +122,13 @@ export function usePersistentDraft<T extends Record<string, unknown>>(
   }, [options.sanitize]);
 
   const [draft, setDraftState] = useState<T>(initialValue);
+  const draftRef = useRef<T>(initialValue);
   const [hasDraft, setHasDraft] = useState(false);
   const [restoredFromDraft, setRestoredFromDraft] = useState(false);
+
+  useEffect(() => {
+    draftRef.current = draft;
+  }, [draft]);
 
   useEffect(() => {
     const restored = readDraftFromSessionStorage<T>(
@@ -132,6 +138,7 @@ export function usePersistentDraft<T extends Record<string, unknown>>(
       sanitizeRef.current,
     );
     if (restored !== null) {
+      draftRef.current = restored;
       setDraftState(restored);
       setHasDraft(true);
       setRestoredFromDraft(true);
@@ -140,15 +147,14 @@ export function usePersistentDraft<T extends Record<string, unknown>>(
 
   const setDraft = useCallback(
     (next: T | ((prev: T) => T)) => {
-      setDraftState((prev) => {
-        const resolved = typeof next === 'function' ? next(prev) : next;
-        const sanitized = stripForbiddenKeys(
-          sanitizeRef.current ? sanitizeRef.current(resolved) : resolved,
-        ) as T;
-        writeDraftToSessionStorage(storageKey, sanitized);
-        setHasDraft(true);
-        return sanitized;
-      });
+      const resolved = typeof next === 'function' ? next(draftRef.current) : next;
+      const sanitized = stripForbiddenKeys(
+        sanitizeRef.current ? sanitizeRef.current(resolved) : resolved,
+      ) as T;
+      draftRef.current = sanitized;
+      setDraftState(sanitized);
+      writeDraftToSessionStorage(storageKey, sanitized);
+      setHasDraft(true);
     },
     [storageKey],
   );
@@ -171,6 +177,7 @@ export function usePersistentDraft<T extends Record<string, unknown>>(
         // Ignore storage errors
       }
     }
+    draftRef.current = initialRef.current;
     setDraftState(initialRef.current);
     setHasDraft(false);
     setRestoredFromDraft(false);

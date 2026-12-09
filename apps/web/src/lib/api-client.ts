@@ -239,6 +239,7 @@ export async function refreshAccessSession(): Promise<AuthSessionResponse | null
   const csrfToken = getCsrfTokenFromCookie();
   if (!csrfToken) {
     clearAccessToken();
+    notifySessionRefresh(null);
     return null;
   }
 
@@ -331,7 +332,14 @@ async function executeRequest<T>(
       ...(serializedBody !== undefined ? { body: serializedBody } : {}),
       ...(options.signal ? { signal: options.signal } : {}),
     });
-  } catch {
+  } catch (err) {
+    if (options.signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        throw err;
+      }
+      const msg = err instanceof Error && err.message ? err.message : 'The operation was aborted.';
+      throw new DOMException(msg, 'AbortError');
+    }
     throw new ApiRequestError({
       statusCode: 0,
       errorCode: 'NETWORK_ERROR',

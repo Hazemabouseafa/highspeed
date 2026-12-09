@@ -187,6 +187,8 @@ export function useRealtimeConnection(
     socketRef.current = socket;
 
     const handleConnect = () => {
+      activeTripRoomsRef.current.clear();
+      activeBookingRoomsRef.current.clear();
       setIsConnected(true);
       setConnectionState('online');
       setLastError(null);
@@ -195,6 +197,8 @@ export function useRealtimeConnection(
     };
 
     const handleDisconnect = () => {
+      activeTripRoomsRef.current.clear();
+      activeBookingRoomsRef.current.clear();
       setIsConnected(false);
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         setConnectionState('offline');

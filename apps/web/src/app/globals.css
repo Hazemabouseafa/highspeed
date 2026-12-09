@@ -112,7 +112,8 @@
   }
 }
 
-.sf-input {
+.sf-input,
+.sf-input-shell {
   min-block-size: 44px;
   border-radius: var(--radius-input);
   border: 1px solid var(--border-hairline);
@@ -123,22 +124,47 @@
     background-color var(--duration-fast) var(--ease-standard);
 }
 
+.sf-input-shell:focus-within {
+  border-color: var(--accent-primary);
+}
+
+.sf-input-shell:has(> input:focus-visible) {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
 .sf-input:is(:user-invalid, .user-invalid-fallback),
-.sf-input[aria-invalid="true"] {
+.sf-input[aria-invalid="true"],
+.sf-input-shell:has(> input:is(:user-invalid, .user-invalid-fallback, [aria-invalid="true"])) {
   border-color: var(--status-danger);
   background-color: var(--status-danger-bg);
 }
 
-.sf-input:is(:user-valid, .user-valid-fallback):not([aria-invalid="true"]) {
+.sf-input:is(:user-valid, .user-valid-fallback):not([aria-invalid="true"]),
+.sf-input-shell:has(> input:is(:user-valid, .user-valid-fallback):not([aria-invalid="true"])) {
   border-color: var(--status-positive);
 }
 
-.sf-field:has(.sf-input:is(:user-invalid, .user-invalid-fallback, [aria-invalid="true"])) .sf-rules-list {
+.sf-input-control {
+  min-block-size: 44px;
+  min-inline-size: 0;
+  width: 100%;
+  flex: 1 1 0%;
+  border: 0;
+  background-color: transparent;
+  color: inherit;
+}
+
+.sf-input-control:focus {
+  outline: none;
+}
+
+.sf-field:has(:is(.sf-input, .sf-input-control):is(:user-invalid, .user-invalid-fallback, [aria-invalid="true"])) .sf-rules-list {
   color: var(--status-danger);
   font-weight: 500;
 }
 
-.sf-field:has(.sf-input:is(:user-valid, .user-valid-fallback):not([aria-invalid="true"])) .sf-rules-list {
+.sf-field:has(:is(.sf-input, .sf-input-control):is(:user-valid, .user-valid-fallback):not([aria-invalid="true"])) .sf-rules-list {
   visibility: hidden;
 }
 

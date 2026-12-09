@@ -62,7 +62,8 @@ export interface MapRouteStopPin {
 export interface FleetMapProps {
   vehicles?: readonly MapVehicleMarker[];
   selectedVehicleId?: string | null;
-  onVehicleSelect?: (vehicle: MapVehicleMarker) => void;
+  onVehicleSelect?: (vehicle: MapVehicleMarker | null) => void;
+  onSelectVehicle?: (vehicle: MapVehicleMarker | null) => void;
   stops?: readonly MapRouteStopPin[];
   pickup?: (MapCoordinate & { label?: string }) | null;
   destination?: (MapCoordinate & { label?: string }) | null;
@@ -112,6 +113,9 @@ interface GoogleMapsNamespace {
     Map: new (el: HTMLElement, opts: Record<string, unknown>) => GoogleMapInstance;
     Marker: new (opts: Record<string, unknown>) => GoogleMarkerInstance;
     Polyline: new (opts: Record<string, unknown>) => GooglePolylineInstance;
+    event?: {
+      trigger: (instance: unknown, eventName: string) => void;
+    };
     SymbolPath: {
       FORWARD_CLOSED_ARROW: number;
       CIRCLE: number;
@@ -195,6 +199,7 @@ export function FleetMap({
   vehicles = [],
   selectedVehicleId,
   onVehicleSelect,
+  onSelectVehicle,
   stops = [],
   pickup,
   destination,
@@ -291,6 +296,7 @@ export function FleetMap({
         fullscreenControl: false,
       });
       googleMapRef.current = map;
+      gMaps.event?.trigger(map, 'resize');
       setGoogleReady(true);
     });
 
@@ -298,6 +304,17 @@ export function FleetMap({
       cancelled = true;
     };
   }, [hasGoogleKey, resolvedApiKey]);
+
+  const updateVehicleSelection = useCallback(
+    (vehicle: MapVehicleMarker | null) => {
+      if (selectedVehicleId === undefined) {
+        setInternalSelectedVehicleId(vehicle ? vehicle.id : null);
+      }
+      onVehicleSelect?.(vehicle);
+      onSelectVehicle?.(vehicle);
+    },
+    [onSelectVehicle, onVehicleSelect, selectedVehicleId],
+  );
 
   // Synchronize Google Maps overlays when active
   useEffect(() => {
@@ -362,10 +379,7 @@ export function FleetMap({
         },
       });
       marker.addListener('click', () => {
-        if (selectedVehicleId === undefined) {
-          setInternalSelectedVehicleId(vehicle.id);
-        }
-        onVehicleSelect?.(vehicle);
+        updateVehicleSelection(vehicle);
       });
       googleOverlaysRef.current.push(marker);
     }
@@ -401,23 +415,12 @@ export function FleetMap({
     destination,
     mapMode,
     onCoordinatePick,
-    onVehicleSelect,
     pickup,
     resolvedPolylinePoints,
-    selectedVehicleId,
     stops,
+    updateVehicleSelection,
     vehicles,
   ]);
-
-  const selectVehicle = useCallback(
-    (vehicle: MapVehicleMarker) => {
-      if (selectedVehicleId === undefined) {
-        setInternalSelectedVehicleId(vehicle.id);
-      }
-      onVehicleSelect?.(vehicle);
-    },
-    [onVehicleSelect, selectedVehicleId],
-  );
 
   const handleSvgPointerDown = (e: PointerEvent<SVGSVGElement>) => {
     if (e.button !== 0) return;
@@ -640,7 +643,12 @@ export function FleetMap({
         {hasGoogleKey ? (
           <div
             ref={googleContainerRef}
-            className={cn('h-full w-full', mapMode === 'google' ? 'block' : 'hidden')}
+            data-testid="fleet-map-google-container"
+            aria-hidden={mapMode !== 'google'}
+            className={cn(
+              'absolute inset-0 h-full w-full',
+              mapMode === 'google' ? 'opacity-100' : 'pointer-events-none opacity-0',
+            )}
           />
         ) : null}
 
@@ -817,7 +825,7 @@ export function FleetMap({
                     data-freshness={vehicle.freshness}
                     aria-label={`${vehicle.label} — ${LOCATION_FRESHNESS_META[vehicle.freshness].labelAr}`}
                     aria-pressed={isSelected}
-                    onClick={() => selectVehicle(vehicle)}
+                    onClick={() => updateVehicleSelection(vehicle)}
                     style={{
                       left: `${pos.xPercent.toFixed(2)}%`,
                       top: `${pos.yPercent.toFixed(2)}%`,
@@ -904,7 +912,7 @@ export function FleetMap({
               <button
                 type="button"
                 aria-label="إغلاق تفاصيل المركبة"
-                onClick={() => setInternalSelectedVehicleId(null)}
+                onClick={() => updateVehicleSelection(null)}
                 className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-control text-muted hover:bg-raised hover:text-primary"
               >
                 <DirectionalIcon icon={X} size={16} />
@@ -944,6 +952,12 @@ export function FleetMap({
                   centerLat: preset.latitude,
                   centerLng: preset.longitude,
                 }));
+                if (mapMode === 'google' && googleMapRef.current) {
+                  googleMapRef.current.setCenter({
+                    lat: preset.latitude,
+                    lng: preset.longitude,
+                  });
+                }
                 onCoordinatePick?.(
                   { latitude: preset.latitude, longitude: preset.longitude },
                   'preset',

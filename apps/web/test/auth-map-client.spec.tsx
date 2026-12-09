@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { LocationFreshness, UserRole } from '@smart-fleet/shared';
+import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import LoginPage from '../src/app/login/page';
 import RegisterPage from '../src/app/register/page';
@@ -10,7 +11,9 @@ import {
   apiClient,
   clearAccessToken,
   getAccessToken,
+  refreshAccessSession,
   setAccessToken,
+  subscribeSessionRefresh,
 } from '../src/lib/api-client';
 import { AuthProvider, useAuth } from '../src/lib/auth-context';
 import { usePersistentDraft } from '../src/lib/draft-storage';
@@ -253,6 +256,41 @@ describe('apiClient CSRF, credentials, and single 401 refresh', () => {
     });
     expect(ApiRequestError).toBeDefined();
   });
+
+  it('notifies session refresh listeners with null when refreshAccessSession runs without a CSRF cookie', async () => {
+    setAccessToken('stale_token_without_csrf');
+    const listener = vi.fn();
+    const unsubscribe = subscribeSessionRefresh(listener);
+
+    try {
+      const result = await refreshAccessSession();
+      expect(result).toBeNull();
+      expect(getAccessToken()).toBeNull();
+      expect(listener).toHaveBeenCalledTimes(1);
+      expect(listener).toHaveBeenCalledWith(null);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('preserves and rethrows DOMException AbortError when request signal is aborted', async () => {
+    const controller = new AbortController();
+    const fetchMock = vi.fn(
+      (_input: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(new DOMException('Aborted by caller', 'AbortError'));
+          });
+        }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const pending = apiClient.get('/bookings/me', { signal: controller.signal });
+    controller.abort();
+
+    await expect(pending).rejects.toBeInstanceOf(DOMException);
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  });
 });
 
 describe('usePersistentDraft sessionStorage safety', () => {
@@ -314,6 +352,118 @@ describe('usePersistentDraft sessionStorage safety', () => {
     fireEvent.click(screen.getByRole('button', { name: 'مسح المسودة' }));
     expect(sessionStorage.getItem('sf_draft:booking-search')).toBeNull();
   });
+
+  it('handles corrupted JSON and throwing sessionStorage gracefully without crashing', async () => {
+    sessionStorage.setItem('sf_draft:booking-search', '{corrupted-json');
+    const { unmount } = render(<DraftHarness />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('restored')).toHaveTextContent('no');
+    });
+    expect(screen.getByTestId('pickup-val')).toHaveTextContent('');
+    unmount();
+
+    const getItemSpy = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new DOMException('Storage blocked', 'SecurityError');
+    });
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('Quota exceeded', 'QuotaExceededError');
+    });
+    const removeItemSpy = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+      throw new DOMException('Storage blocked', 'SecurityError');
+    });
+
+    try {
+      render(<DraftHarness />);
+      expect(screen.getByTestId('restored')).toHaveTextContent('no');
+      fireEvent.click(screen.getByRole('button', { name: 'حفظ المسودة' }));
+      expect(screen.getByTestId('pickup-val')).toHaveTextContent('المعادي');
+      fireEvent.click(screen.getByRole('button', { name: 'مسح المسودة' }));
+      expect(screen.getByTestId('pickup-val')).toHaveTextContent('');
+    } finally {
+      getItemSpy.mockRestore();
+      setItemSpy.mockRestore();
+      removeItemSpy.mockRestore();
+    }
+  });
+
+  it('discards expired drafts beyond ttlMs and removes them from sessionStorage', async () => {
+    sessionStorage.setItem(
+      'sf_draft:booking-ttl',
+      JSON.stringify({
+        savedAt: Date.now() - 10_000,
+        data: { pickupLabel: 'مسودة منتهية', destinationLabel: 'الهرم', seatCount: 2 },
+      }),
+    );
+
+    function TtlDraftHarness() {
+      const { draft, restoredFromDraft } = usePersistentDraft(
+        'booking-ttl',
+        { pickupLabel: '', destinationLabel: '', seatCount: 1 },
+        { ttlMs: 1_000 },
+      );
+      return (
+        <div>
+          <span data-testid="ttl-restored">{restoredFromDraft ? 'yes' : 'no'}</span>
+          <span data-testid="ttl-pickup">{draft.pickupLabel}</span>
+        </div>
+      );
+    }
+
+    render(<TtlDraftHarness />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('ttl-restored')).toHaveTextContent('no');
+    });
+    expect(screen.getByTestId('ttl-pickup')).toHaveTextContent('');
+    expect(sessionStorage.getItem('sf_draft:booking-ttl')).toBeNull();
+  });
+
+  it('keeps setDraft pure under React StrictMode and preserves sequential updateDraft patches', () => {
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem');
+
+    function StrictDraftHarness() {
+      const { draft, updateDraft } = usePersistentDraft('booking-strict', {
+        pickupLabel: '',
+        destinationLabel: '',
+        seatCount: 1,
+      });
+
+      return (
+        <div>
+          <span data-testid="strict-pickup">{draft.pickupLabel}</span>
+          <span data-testid="strict-dest">{draft.destinationLabel}</span>
+          <button
+            type="button"
+            onClick={() => {
+              updateDraft({ pickupLabel: 'التحرير' });
+              updateDraft({ destinationLabel: 'المعادي' });
+            }}
+          >
+            تحديث متتالي
+          </button>
+        </div>
+      );
+    }
+
+    try {
+      render(
+        <StrictMode>
+          <StrictDraftHarness />
+        </StrictMode>,
+      );
+
+      setItemSpy.mockClear();
+      fireEvent.click(screen.getByRole('button', { name: 'تحديث متتالي' }));
+
+      expect(screen.getByTestId('strict-pickup')).toHaveTextContent('التحرير');
+      expect(screen.getByTestId('strict-dest')).toHaveTextContent('المعادي');
+      // 2 sequential updateDraft calls must write sessionStorage exactly 2 times (not 4x under StrictMode)
+      expect(setItemSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      setItemSpy.mockRestore();
+    }
+  });
 });
 
 describe('AuthProvider & useRealtimeConnection', () => {
@@ -328,6 +478,7 @@ describe('AuthProvider & useRealtimeConnection', () => {
     const { user, branding, isAdmin, isLoading } = useAuth();
     const realtime = useRealtimeConnection({
       tripIds: ['11111111-1111-4111-8111-111111111111'],
+      bookingIds: ['22222222-2222-4222-8222-222222222222'],
     });
 
     return (
@@ -337,6 +488,7 @@ describe('AuthProvider & useRealtimeConnection', () => {
         <span data-testid="user-name">{user?.fullName ?? 'guest'}</span>
         <span data-testid="is-admin">{isAdmin ? 'yes' : 'no'}</span>
         <span data-testid="rt-state">{realtime.connectionState}</span>
+        <span data-testid="rt-error">{realtime.lastError ?? ''}</span>
       </div>
     );
   }
@@ -433,6 +585,163 @@ describe('AuthProvider & useRealtimeConnection', () => {
     });
     expect(screen.getByTestId('company-name')).toHaveTextContent('الأسطول الذكي للنقل');
     expect(screen.getByTestId('user-name')).toHaveTextContent('guest');
+  });
+
+  it('re-emits subscribe:trip and subscribe:booking after disconnect -> connect', async () => {
+    setAccessToken('valid_reconnect_token');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/settings/public')) {
+          return jsonResponse({ companyName: 'الأسطول الذكي للنقل' });
+        }
+        if (url.endsWith('/auth/me')) {
+          return jsonResponse({
+            user: {
+              id: 'cust-1',
+              email: null,
+              phone: '+201012345678',
+              fullName: 'عميل مباشر',
+              primaryRole: UserRole.CUSTOMER,
+              status: 'ACTIVE',
+              preferredLocale: 'ar',
+              driverId: null,
+            },
+          });
+        }
+        return jsonResponse({}, 404);
+      }),
+    );
+
+    render(
+      <AuthProvider>
+        <AuthAndRealtimeProbe />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-loading')).toHaveTextContent('ready');
+    });
+
+    const socket = mockSocketRegistry.at(-1)!;
+    expect(socket).toBeDefined();
+
+    act(() => {
+      socket.__trigger('connect');
+    });
+
+    await waitFor(() => {
+      expect(socket.emit.mock.calls.filter(([ev]) => ev === 'subscribe:trip')).toHaveLength(1);
+      expect(socket.emit.mock.calls.filter(([ev]) => ev === 'subscribe:booking')).toHaveLength(1);
+    });
+
+    act(() => {
+      socket.__trigger('disconnect', 'transport close');
+    });
+    expect(screen.getByTestId('rt-state')).toHaveTextContent('reconnecting');
+
+    act(() => {
+      socket.__trigger('connect');
+    });
+
+    await waitFor(() => {
+      expect(socket.emit.mock.calls.filter(([ev]) => ev === 'subscribe:trip')).toHaveLength(2);
+    });
+    const reconnectTripSubs = socket.emit.mock.calls.filter(([ev]) => ev === 'subscribe:trip');
+    const reconnectBookingSubs = socket.emit.mock.calls.filter(([ev]) => ev === 'subscribe:booking');
+    expect(reconnectTripSubs).toHaveLength(2);
+    expect(reconnectBookingSubs).toHaveLength(2);
+    expect(reconnectTripSubs[1]?.[1]).toEqual({ tripId: '11111111-1111-4111-8111-111111111111' });
+    expect(reconnectBookingSubs[1]?.[1]).toEqual({ bookingId: '22222222-2222-4222-8222-222222222222' });
+  });
+
+  it('recovers from AUTH_TOKEN_INVALID realtime:error via session refresh and socket reconnect, or goes offline on refresh failure', async () => {
+    document.cookie = 'sf_csrf_token=csrf_rt_sync; path=/';
+    setAccessToken('expired_socket_jwt');
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/settings/public')) {
+        return jsonResponse({ companyName: 'الأسطول الذكي للنقل' });
+      }
+      if (url.endsWith('/auth/me')) {
+        return jsonResponse({
+          user: {
+            id: 'cust-1',
+            email: null,
+            phone: '+201012345678',
+            fullName: 'عميل مباشر',
+            primaryRole: UserRole.CUSTOMER,
+            status: 'ACTIVE',
+            preferredLocale: 'ar',
+            driverId: null,
+          },
+        });
+      }
+      if (url.endsWith('/auth/refresh')) {
+        return jsonResponse({
+          user: {
+            id: 'cust-1',
+            email: null,
+            phone: '+201012345678',
+            fullName: 'عميل مباشر',
+            primaryRole: UserRole.CUSTOMER,
+            status: 'ACTIVE',
+            preferredLocale: 'ar',
+            driverId: null,
+          },
+          accessToken: 'refreshed_socket_jwt',
+          expiresInSeconds: 900,
+          permissions: ['bookings:read_own'],
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <AuthProvider>
+        <AuthAndRealtimeProbe />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-loading')).toHaveTextContent('ready');
+    });
+
+    const socket = mockSocketRegistry.at(-1)!;
+    act(() => {
+      socket.__trigger('connect');
+    });
+    socket.connect.mockClear();
+
+    act(() => {
+      socket.__trigger('realtime:error', {
+        errorCode: 'AUTH_TOKEN_INVALID',
+        message: 'رمز الدخول غير صالح',
+      });
+    });
+
+    await waitFor(() => {
+      expect(getAccessToken()).toBe('refreshed_socket_jwt');
+    });
+    expect(screen.getByTestId('rt-error')).toHaveTextContent('رمز الدخول غير صالح');
+    expect(socket.connect).toHaveBeenCalledTimes(1);
+
+    // When CSRF cookie is missing and refresh fails, connectionState switches to offline
+    clearCookies();
+    const latestSocket = mockSocketRegistry.at(-1)!;
+    act(() => {
+      latestSocket.__trigger('realtime:error', {
+        errorCode: 'AUTH_TOKEN_INVALID',
+        message: 'انتهت الجلسة',
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('rt-state')).toHaveTextContent('offline');
+    });
   });
 });
 
@@ -592,6 +901,111 @@ describe('FleetMap interactive markers, coordinate picking, and opt-in geolocati
       'موقعي الحالي',
     );
   });
+
+  it('calls onVehicleSelect(null) and onSelectVehicle(null) when closing a controlled vehicle popup', () => {
+    const onVehicleSelect = vi.fn();
+    const onSelectVehicle = vi.fn();
+
+    render(
+      <FleetMap
+        selectedVehicleId="v-live"
+        onVehicleSelect={onVehicleSelect}
+        onSelectVehicle={onSelectVehicle}
+        vehicles={[
+          {
+            id: 'v-live',
+            label: 'أ ب ج 4821',
+            latitude: 30.05,
+            longitude: 31.24,
+            freshness: LocationFreshness.LIVE,
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.getByText('مباشر')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'إغلاق تفاصيل المركبة' }));
+    expect(onVehicleSelect).toHaveBeenCalledWith(null);
+    expect(onSelectVehicle).toHaveBeenCalledWith(null);
+  });
+
+  it('preserves Google Maps container geometry with pointer-events-none opacity-0, triggers resize on ready, and recenters on Cairo preset click', async () => {
+    const setCenterMock = vi.fn();
+    const triggerMock = vi.fn();
+    const mapInstance = {
+      setCenter: setCenterMock,
+      setZoom: vi.fn(),
+      getZoom: vi.fn(() => 11),
+      addListener: vi.fn(() => ({ remove: vi.fn() })),
+    };
+
+    class MockGoogleMap {
+      constructor() {
+        return mapInstance;
+      }
+    }
+    class MockGoogleMarker {
+      setMap = vi.fn();
+      addListener = vi.fn();
+    }
+    class MockGooglePolyline {
+      setMap = vi.fn();
+    }
+
+    (window as unknown as { google?: unknown }).google = {
+      maps: {
+        Map: MockGoogleMap,
+        Marker: MockGoogleMarker,
+        Polyline: MockGooglePolyline,
+        event: {
+          trigger: triggerMock,
+        },
+        SymbolPath: {
+          FORWARD_CLOSED_ARROW: 1,
+          CIRCLE: 0,
+        },
+      },
+    };
+
+    const onCoordinatePick = vi.fn();
+
+    try {
+      const { container } = render(
+        <FleetMap
+          googleMapsApiKey="AIzaRealTestKey123"
+          showCairoPresets
+          onCoordinatePick={onCoordinatePick}
+        />,
+      );
+
+      const region = container.querySelector('section[data-map-mode]')!;
+      const googleDiv = container.querySelector('[data-testid="fleet-map-google-container"]')!;
+      expect(googleDiv).not.toBeNull();
+      expect(googleDiv.className).not.toContain('hidden');
+      expect(googleDiv.className).toContain('pointer-events-none');
+      expect(googleDiv.className).toContain('opacity-0');
+
+      await waitFor(() => {
+        expect(region).toHaveAttribute('data-map-mode', 'google');
+      });
+
+      expect(triggerMock).toHaveBeenCalledWith(mapInstance, 'resize');
+      expect(googleDiv.className).not.toContain('opacity-0');
+
+      fireEvent.click(screen.getByRole('button', { name: 'المعادي' }));
+      expect(setCenterMock).toHaveBeenCalledWith({
+        lat: expect.any(Number),
+        lng: expect.any(Number),
+      });
+      expect(onCoordinatePick).toHaveBeenCalledWith(
+        expect.objectContaining({ latitude: expect.any(Number), longitude: expect.any(Number) }),
+        'preset',
+        'المعادي',
+      );
+    } finally {
+      delete (window as unknown as { google?: unknown }).google;
+    }
+  });
 });
 
 describe('LoginPage & RegisterPage semantic forms, autofill, validation, and role redirects', () => {
@@ -600,7 +1014,12 @@ describe('LoginPage & RegisterPage semantic forms, autofill, validation, and rol
     clearCookies();
     pushMock.mockReset();
     replaceMock.mockReset();
+    window.history.replaceState({}, '', '/');
     vi.restoreAllMocks();
+  });
+
+  afterEach(() => {
+    window.history.replaceState({}, '', '/');
   });
 
   function renderWithAuth(ui: React.ReactElement) {
@@ -659,6 +1078,13 @@ describe('LoginPage & RegisterPage semantic forms, autofill, validation, and rol
     expect(identifierInput).toHaveAttribute('enterkeyhint', 'next');
     expect(identifierInput).toBeRequired();
     expect(identifierInput).toHaveAttribute('aria-invalid', 'false');
+    expect(identifierInput.className).not.toContain('ps-10');
+    expect(identifierInput.className).not.toContain('pe-3');
+    const identifierShell = identifierInput.closest('.sf-input-shell');
+    expect(identifierShell).not.toBeNull();
+    expect(identifierShell?.className).toContain('flex');
+    expect(identifierShell?.className).toContain('items-center');
+    expect(identifierShell?.querySelector('.absolute')).toBeNull();
 
     expect(passwordInput).toHaveAttribute('type', 'password');
     expect(passwordInput).toHaveAttribute('autocomplete', 'current-password');
@@ -744,8 +1170,18 @@ describe('LoginPage & RegisterPage semantic forms, autofill, validation, and rol
     expect(fullNameInput).toHaveAttribute('autocomplete', 'name');
     expect(phoneInput).toHaveAttribute('type', 'tel');
     expect(phoneInput).toHaveAttribute('dir', 'ltr');
+    expect(phoneInput).toHaveAttribute('autocomplete', 'tel');
+    expect(phoneInput.className).not.toContain('ps-10');
+    expect(phoneInput.className).not.toContain('pe-3');
+    expect(phoneInput.closest('.sf-input-shell')?.querySelector('.absolute')).toBeNull();
+
     expect(emailInput).toHaveAttribute('type', 'email');
     expect(emailInput).toHaveAttribute('dir', 'ltr');
+    expect(emailInput).toHaveAttribute('autocomplete', 'email');
+    expect(emailInput.className).not.toContain('ps-10');
+    expect(emailInput.className).not.toContain('pe-3');
+    expect(emailInput.closest('.sf-input-shell')?.querySelector('.absolute')).toBeNull();
+
     expect(passwordInput).toHaveAttribute('autocomplete', 'new-password');
     expect(passwordInput).toHaveAttribute('minlength', '8');
 
@@ -766,6 +1202,49 @@ describe('LoginPage & RegisterPage semantic forms, autofill, validation, and rol
 
     await waitFor(() => {
       expect(replaceMock).toHaveBeenCalledWith('/book');
+    });
+  });
+
+  it('rejects backslash open redirects (?redirect=/\\evil.com) after login and falls back to role path', async () => {
+    window.history.replaceState({}, '', '/login?redirect=%2F%5Cevil.com');
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/settings/public')) {
+        return jsonResponse({ companyName: 'الأسطول الذكي للنقل' });
+      }
+      if (url.endsWith('/auth/login')) {
+        return jsonResponse({
+          user: {
+            id: 'driver-1',
+            email: null,
+            phone: '+201012345678',
+            fullName: 'محمود السائق',
+            primaryRole: UserRole.DRIVER,
+            status: 'ACTIVE',
+            preferredLocale: 'ar',
+            driverId: 'drv-1',
+          },
+          accessToken: 'driver_jwt',
+          expiresInSeconds: 900,
+          permissions: ['trips:read'],
+        });
+      }
+      return jsonResponse({ errorCode: 'UNAUTHORIZED' }, 401);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderWithAuth(<LoginPage />);
+
+    fireEvent.change(screen.getByLabelText(/رقم الهاتف أو البريد الإلكتروني/), {
+      target: { value: '01012345678' },
+    });
+    fireEvent.change(screen.getByLabelText(/^كلمة المرور/), {
+      target: { value: 'DriverPass123' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'تسجيل الدخول' }));
+
+    await waitFor(() => {
+      expect(replaceMock).toHaveBeenCalledWith('/driver');
     });
   });
 });
