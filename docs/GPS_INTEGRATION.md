@@ -188,3 +188,11 @@ Canonical types live in `packages/shared/src/contracts/gps.ts`:
 | `WORKER_HEALTH_PORT`, `WORKER_HEARTBEAT_FILE` | Worker | Optional (`4001`, `/tmp/worker-heartbeat`) | Worker `GET /health` endpoint and container `HEALTHCHECK` heartbeat file |
 | `GOOGLE_MAPS_SERVER_API_KEY` | API & Worker | Optional in dev & prod | Enables live Google Routes `computeRouteMatrix`; degrades cleanly to `ESTIMATED_FALLBACK` (`1.35x` Haversine @ `35 km/h`) when omitted or failing |
 | `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` | Web | Optional in dev | Browser Maps JS key (referrer-restricted in GCP; fallback map surface renders when empty) |
+
+---
+
+## 7. Verification Status & Local Runtime Boundary
+
+- **Local Windows Dev Host Constraint:** Docker, PostgreSQL 16 + PostGIS 3.4, and Redis server runtimes are not installed on the local Windows development host.
+- **What Ran Locally:** All Phase 3 & Phase 4 automated Vitest suites (`apps/api`, `apps/worker`, `packages/shared`) verified parameterized raw PostGIS SQL repositories (`gps.sql.ts`, `matching.sql.ts`, `trips.sql.ts`, `trip-requests.sql.ts`), BullMQ worker job processors (`gps-poll`, `gps-staleness-sweep`, `fixed-trip-scheduler`, `gps-retention-pruner`, `expiry-sweep`), and Redis Pub/Sub realtime bridging against deterministic in-memory/mock harnesses with row-lock and SQL boundary validation.
+- **Pending Staging / Docker Verification:** Live execution against PostgreSQL 16 + PostGIS 3.4 (`ST_DWithin`, `ST_LineLocatePoint`, GIST exclusion constraints, `FOR UPDATE SKIP LOCKED`) and a live Redis instance awaits Docker Desktop or staging VPS provisioning.

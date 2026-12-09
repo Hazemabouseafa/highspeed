@@ -2045,6 +2045,121 @@ export class PaymentsService {
           };
         }
 
+        if (params.targetStatus === SharedPaymentStatus.PENDING) {
+          if (
+            SETTLED_PAYMENT_STATUSES.has(payment.status) ||
+            payment.status === SharedPaymentStatus.FAILED
+          ) {
+            return { retry: false as const, result: { kind: 'duplicate_ignored' as const } };
+          }
+
+          if (payment.status !== SharedPaymentStatus.PENDING) {
+            this.assertPaymentTransitionOrConflict(payment.status, SharedPaymentStatus.PENDING);
+          }
+
+          const nextProviderReference =
+            normalizedProviderReference ?? normalizeOptionalText(payment.providerReference);
+          if (
+            payment.status !== SharedPaymentStatus.PENDING ||
+            nextProviderReference !== normalizeOptionalText(payment.providerReference)
+          ) {
+            await tx.payment.update({
+              where: { id: payment.id },
+              data: {
+                status: SharedPaymentStatus.PENDING,
+                providerReference: nextProviderReference,
+              },
+            });
+          }
+
+          await tx.paymentTransaction.create({
+            data: {
+              paymentId: payment.id,
+              providerKey: params.providerKey,
+              eventType: params.eventType,
+              providerTransactionId: normalizedProviderTransactionId,
+              deliveryId: normalizedDeliveryId,
+              status: SharedPaymentStatus.PENDING,
+              rawProviderStatus: params.rawProviderStatus,
+              amount: new Prisma.Decimal(expectedAmountStr),
+              currency: 'EGP',
+              signatureVerified: params.signatureVerified,
+              eventTimestamp: params.eventTimestamp,
+              rawPayload: redactSensitiveData(params.rawPayload) as Prisma.InputJsonValue,
+            },
+          });
+
+          let nextBookingPaymentStatus = booking.paymentStatus;
+          if (
+            !RECONCILIATION_BOOKING_STATUSES.has(booking.status) &&
+            booking.paymentStatus === SharedPaymentStatus.UNPAID
+          ) {
+            this.assertPaymentTransitionOrConflict(
+              booking.paymentStatus,
+              SharedPaymentStatus.PENDING,
+            );
+            nextBookingPaymentStatus = SharedPaymentStatus.PENDING;
+            await tx.booking.update({
+              where: { id: booking.id },
+              data: { paymentStatus: SharedPaymentStatus.PENDING },
+            });
+          }
+
+          await this.auditService.record(
+            {
+              actorUserId: params.actor.userId ?? null,
+              actorRole: params.actor.actorRole ?? null,
+              action: 'PAYMENT_CONFIRMATION_PENDING',
+              entityType: 'Payment',
+              entityId: payment.id,
+              beforeState: {
+                paymentStatus: payment.status,
+                bookingStatus: booking.status,
+              },
+              afterState: {
+                paymentStatus: SharedPaymentStatus.PENDING,
+                bookingStatus: booking.status,
+                merchantOrderId: payment.merchantOrderId,
+                providerReference: nextProviderReference,
+                rawProviderStatus: params.rawProviderStatus,
+              },
+              ipAddress: params.actor.ipAddress ?? null,
+              userAgent: params.actor.userAgent ?? null,
+              traceId: params.actor.traceId ?? null,
+            },
+            tx,
+          );
+
+          return {
+            retry: false as const,
+            result: {
+              kind: 'processed' as const,
+              hooks: {
+                bookingEvent:
+                  nextBookingPaymentStatus !== booking.paymentStatus
+                    ? {
+                        bookingId: booking.id,
+                        bookingCode: booking.bookingCode,
+                        customerId: booking.customerId,
+                        tripId: booking.tripId,
+                        driverId: booking.trip?.driverId ?? null,
+                        status: booking.status,
+                        paymentStatus: nextBookingPaymentStatus,
+                        updatedAt: params.nowUtc.toISOString(),
+                      }
+                    : null,
+                notification: null,
+              },
+            },
+          };
+        }
+
+        if (params.targetStatus !== SharedPaymentStatus.FAILED) {
+          throw new Error(
+            `Unsupported authoritative payment resolution target status: ${params.targetStatus}`,
+          );
+        }
+
         // Failure / cancellation path
         if (SETTLED_PAYMENT_STATUSES.has(payment.status)) {
           return { retry: false as const, result: { kind: 'duplicate_ignored' as const } };
