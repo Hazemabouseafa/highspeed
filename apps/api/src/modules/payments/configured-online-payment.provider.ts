@@ -143,15 +143,22 @@ export class ConfiguredOnlinePaymentProvider implements OnlinePaymentProvider {
       ? (rawEventType as VerifiedWebhookResult['eventType'])
       : 'IGNORED';
 
+    const providerReference =
+      typeof parsed.providerReference === 'string'
+        ? parsed.providerReference.trim() || null
+        : null;
+    const providerTransactionId =
+      typeof parsed.providerTransactionId === 'string'
+        ? parsed.providerTransactionId.trim() || null
+        : null;
+
     return {
       deliveryId,
       eventType,
       eventTimestampUtc,
       merchantOrderId,
-      providerReference:
-        typeof parsed.providerReference === 'string' ? parsed.providerReference : null,
-      providerTransactionId:
-        typeof parsed.providerTransactionId === 'string' ? parsed.providerTransactionId : null,
+      providerReference,
+      providerTransactionId,
       amount,
       currency,
       rawStatus: typeof parsed.rawStatus === 'string' ? parsed.rawStatus : rawEventType,

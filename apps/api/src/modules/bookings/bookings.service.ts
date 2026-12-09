@@ -615,7 +615,7 @@ export class BookingsService {
 
     if (!result.replayed && postCommitEvent) {
       this.realtimePublisher?.publishBookingUpdated(postCommitEvent);
-      void this.notificationsService?.notifyBookingCreated({
+      await this.notificationsService?.notifyBookingCreated({
         bookingId: result.body.id,
         bookingCode: result.body.bookingCode,
         customerId: result.body.customerId,
@@ -1174,7 +1174,7 @@ export class BookingsService {
 
       if (!txResult.retry) {
         this.realtimePublisher?.publishBookingUpdated(txResult.event);
-        void this.notificationsService?.notifyBookingCancelled({
+        await this.notificationsService?.notifyBookingCancelled({
           bookingId: txResult.event.bookingId,
           bookingCode: txResult.event.bookingCode,
           customerId: txResult.event.customerId,

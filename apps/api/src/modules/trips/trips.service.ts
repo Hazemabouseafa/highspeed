@@ -428,7 +428,7 @@ export class TripsService {
     });
 
     this.realtimePublisher?.publishTripStatusUpdated(tripStatusEvent);
-    void this.notificationsService?.notifyTripStatusChanged({
+    await this.notificationsService?.notifyTripStatusChanged({
       tripId: tripStatusEvent.tripId,
       status: tripStatusEvent.status,
       previousStatus: tripStatusEvent.previousStatus,
@@ -436,7 +436,7 @@ export class TripsService {
     });
     for (const evt of cascadedBookingEvents) {
       this.realtimePublisher?.publishBookingUpdated(evt);
-      void this.notificationsService?.notifyBookingCancelled({
+      await this.notificationsService?.notifyBookingCancelled({
         bookingId: evt.bookingId,
         bookingCode: evt.bookingCode,
         customerId: evt.customerId,
@@ -624,7 +624,7 @@ export class TripsService {
       return nextTrip;
     });
 
-    void this.notificationsService?.notifyTripStatusChanged({
+    await this.notificationsService?.notifyTripStatusChanged({
       tripId: updated.id,
       status: updated.status,
     });

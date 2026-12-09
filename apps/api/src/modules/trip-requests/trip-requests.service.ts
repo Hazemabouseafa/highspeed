@@ -299,7 +299,7 @@ export class TripRequestsService {
         persistedSeatCount,
       ),
     });
-    void this.notificationsService?.notifyTripRequestCreated({
+    await this.notificationsService?.notifyTripRequestCreated({
       tripRequestId: dto.id,
       customerId: dto.customerId,
       quotedPrice: dto.quotedPrice,
@@ -499,7 +499,7 @@ export class TripRequestsService {
     });
 
     this.realtimePublisher?.publishTripRequestUpdated(event);
-    void this.notificationsService?.notifyTripRequestCancelled({
+    await this.notificationsService?.notifyTripRequestCancelled({
       tripRequestId: dto.id,
       customerId: dto.customerId,
     });
@@ -742,7 +742,7 @@ export class TripRequestsService {
         continue;
       }
 
-      this.emitPostCommitClaimEvents(txResult.events);
+      await this.emitPostCommitClaimEvents(txResult.events);
       return txResult.outcome;
     }
 
@@ -965,7 +965,7 @@ export class TripRequestsService {
       };
     });
 
-    this.emitPostCommitClaimEvents(events);
+    await this.emitPostCommitClaimEvents(events);
     return outcome;
   }
 
@@ -1080,7 +1080,7 @@ export class TripRequestsService {
     });
 
     this.realtimePublisher?.publishTripRequestUpdated(event);
-    void this.notificationsService?.notifyTripRequestRejected({
+    await this.notificationsService?.notifyTripRequestRejected({
       tripRequestId: dto.id,
       customerId: dto.customerId,
       reason: trimmedReason,
@@ -1500,11 +1500,11 @@ export class TripRequestsService {
     };
   }
 
-  private emitPostCommitClaimEvents(events: ClaimRealtimeEvents): void {
+  private async emitPostCommitClaimEvents(events: ClaimRealtimeEvents): Promise<void> {
     this.realtimePublisher?.publishTripRequestUpdated(events.tripRequestEvent);
     this.realtimePublisher?.publishTripStatusUpdated(events.tripEvent);
     this.realtimePublisher?.publishBookingUpdated(events.bookingEvent);
-    void this.notificationsService?.notifyTripRequestClaimed({
+    await this.notificationsService?.notifyTripRequestClaimed({
       tripRequestId: events.tripRequestEvent.tripRequestId,
       customerId: events.tripRequestEvent.customerId,
       tripId: events.tripEvent.tripId,

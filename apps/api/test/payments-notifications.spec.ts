@@ -3268,4 +3268,856 @@ describe('Task 4.3 — PaymentsModule & NotificationsModule (TDD)', () => {
       ),
     ).toBe(true);
   });
+
+  it('confirmOnlinePayment fails fast (409, 0 confirmIntent calls) on CANCELLED, EXPIRED, already-PAID, and hold-expired bookings, and returns 409 PAYMENT_RECONCILIATION_REQUIRED if booking cancels/expires during confirmIntent', async () => {
+    registry.setActiveProviderKey('sandbox_gw');
+
+    const customer = await seedUserAndLogin({
+      phone: '01010007001',
+      email: 'cust.confirm.guard@pay.test',
+      fullName: 'عميل تأكيد الدفع',
+      primaryRole: 'CUSTOMER',
+    });
+    const admin = await seedUserAndLogin({
+      phone: '01010007002',
+      email: 'admin.confirm.guard@pay.test',
+      fullName: 'مشرف تأكيد الدفع',
+      primaryRole: 'ADMIN',
+    });
+
+    // 1. CANCELLED booking -> 409 BOOKING_NOT_PAYABLE, 0 confirmIntent calls
+    const { bookingId: cancelledBookingId } = seedFixedTripAndBooking({
+      customerId: customer.userId,
+      driverId: null,
+      vehicleId: null,
+      paymentMethod: 'ONLINE',
+      totalAmount: '150.00',
+    });
+    const cancelledInit = await request(app!.getHttpServer())
+      .post(`/api/v1/bookings/${cancelledBookingId}/payments`)
+      .set('Authorization', `Bearer ${customer.token}`)
+      .set('Idempotency-Key', 'confirm-guard-cancel-1')
+      .send({ method: 'ONLINE', preferredMethod: 'wallet', walletPhone: '01012345678' });
+    expect(cancelledInit.status).toBe(201);
+
+    const cancelRes = await request(app!.getHttpServer())
+      .post(`/api/v1/bookings/${cancelledBookingId}/cancel`)
+      .set('Authorization', `Bearer ${customer.token}`)
+      .send({ reason: 'إلغاء قبل التأكيد' });
+    expect(cancelRes.status).toBe(200);
+
+    sandboxAdapter.spies.confirmIntent.mockClear();
+    const confirmCancelledRes = await request(app!.getHttpServer())
+      .post(`/api/v1/payments/${cancelledInit.body.paymentId}/confirm`)
+      .set('Authorization', `Bearer ${customer.token}`)
+      .send({});
+    expect(confirmCancelledRes.status).toBe(409);
+    expect(confirmCancelledRes.body.errorCode).toBe('BOOKING_NOT_PAYABLE');
+    expect(sandboxAdapter.spies.confirmIntent).toHaveBeenCalledTimes(0);
+
+    // 2. Hold-expired PENDING booking -> 409 BOOKING_HOLD_EXPIRED, 0 confirmIntent calls
+    const { bookingId: holdExpiredBookingId } = seedFixedTripAndBooking({
+      customerId: customer.userId,
+      driverId: null,
+      vehicleId: null,
+      paymentMethod: 'ONLINE',
+      totalAmount: '150.00',
+      holdExpiresAt: new Date(Date.now() + 600_000),
+    });
+    const holdExpiredInit = await request(app!.getHttpServer())
+      .post(`/api/v1/bookings/${holdExpiredBookingId}/payments`)
+      .set('Authorization', `Bearer ${customer.token}`)
+      .set('Idempotency-Key', 'confirm-guard-hold-1')
+      .send({ method: 'ONLINE', preferredMethod: 'wallet', walletPhone: '01012345678' });
+    expect(holdExpiredInit.status).toBe(201);
+
+    const holdBookingRow = prismaMock._state.bookings.find((b) => b.id === holdExpiredBookingId)!;
+    holdBookingRow.holdExpiresAt = new Date(Date.now() - 10_000);
+
+    sandboxAdapter.spies.confirmIntent.mockClear();
+    const confirmHoldExpiredRes = await request(app!.getHttpServer())
+      .post(`/api/v1/payments/${holdExpiredInit.body.paymentId}/confirm`)
+      .set('Authorization', `Bearer ${customer.token}`)
+      .send({});
+    expect(confirmHoldExpiredRes.status).toBe(409);
+    expect(confirmHoldExpiredRes.body.errorCode).toBe('BOOKING_HOLD_EXPIRED');
+    expect(sandboxAdapter.spies.confirmIntent).toHaveBeenCalledTimes(0);
+
+    // 3. EXPIRED booking status -> 409 BOOKING_NOT_PAYABLE, 0 confirmIntent calls
+    holdBookingRow.status = 'EXPIRED';
+    const confirmExpiredStatusRes = await request(app!.getHttpServer())
+      .post(`/api/v1/payments/${holdExpiredInit.body.paymentId}/confirm`)
+      .set('Authorization', `Bearer ${customer.token}`)
+      .send({});
+    expect(confirmExpiredStatusRes.status).toBe(409);
+    expect(confirmExpiredStatusRes.body.errorCode).toBe('BOOKING_NOT_PAYABLE');
+    expect(sandboxAdapter.spies.confirmIntent).toHaveBeenCalledTimes(0);
+
+    // 4. Already-PAID booking -> 409 PAYMENT_ALREADY_SETTLED, 0 confirmIntent calls
+    const { bookingId: alreadyPaidBookingId } = seedFixedTripAndBooking({
+      customerId: customer.userId,
+      driverId: null,
+      vehicleId: null,
+      paymentMethod: 'ONLINE',
+      totalAmount: '150.00',
+    });
+    const alreadyPaidInit = await request(app!.getHttpServer())
+      .post(`/api/v1/bookings/${alreadyPaidBookingId}/payments`)
+      .set('Authorization', `Bearer ${customer.token}`)
+      .set('Idempotency-Key', 'confirm-guard-paid-1')
+      .send({ method: 'ONLINE', preferredMethod: 'wallet', walletPhone: '01012345678' });
+    expect(alreadyPaidInit.status).toBe(201);
+    prismaMock._state.bookings.find((b) => b.id === alreadyPaidBookingId)!.paymentStatus = 'PAID';
+
+    const confirmAlreadyPaidRes = await request(app!.getHttpServer())
+      .post(`/api/v1/payments/${alreadyPaidInit.body.paymentId}/confirm`)
+      .set('Authorization', `Bearer ${customer.token}`)
+      .send({});
+    expect(confirmAlreadyPaidRes.status).toBe(409);
+    expect(confirmAlreadyPaidRes.body.errorCode).toBe('PAYMENT_ALREADY_SETTLED');
+    expect(sandboxAdapter.spies.confirmIntent).toHaveBeenCalledTimes(0);
+
+    // 5. Booking cancels DURING confirmIntent -> 409 PAYMENT_RECONCILIATION_REQUIRED + AuditLog + tx + admin alert
+    const { bookingId: raceCancelBookingId } = seedFixedTripAndBooking({
+      customerId: customer.userId,
+      driverId: null,
+      vehicleId: null,
+      paymentMethod: 'ONLINE',
+      totalAmount: '200.00',
+    });
+    const raceCancelInit = await request(app!.getHttpServer())
+      .post(`/api/v1/bookings/${raceCancelBookingId}/payments`)
+      .set('Authorization', `Bearer ${customer.token}`)
+      .set('Idempotency-Key', 'confirm-race-cancel-1')
+      .send({ method: 'ONLINE', preferredMethod: 'wallet', walletPhone: '01012345678' });
+    expect(raceCancelInit.status).toBe(201);
+    const raceCancelPaymentId = raceCancelInit.body.paymentId as string;
+
+    const origConfirmImpl = sandboxAdapter.spies.confirmIntent.getMockImplementation()!;
+    sandboxAdapter.spies.confirmIntent.mockImplementationOnce(async (args) => {
+      prismaMock._state.bookings.find((b) => b.id === raceCancelBookingId)!.status = 'CANCELLED';
+      return origConfirmImpl(args);
+    });
+
+    const raceCancelConfirmRes = await request(app!.getHttpServer())
+      .post(`/api/v1/payments/${raceCancelPaymentId}/confirm`)
+      .set('Authorization', `Bearer ${customer.token}`)
+      .send({});
+    expect(raceCancelConfirmRes.status).toBe(409);
+    expect(raceCancelConfirmRes.body.errorCode).toBe('PAYMENT_RECONCILIATION_REQUIRED');
+    expect(sandboxAdapter.spies.confirmIntent).toHaveBeenCalledTimes(1);
+    expect(
+      prismaMock._state.paymentTransactions.some(
+        (t) => t.paymentId === raceCancelPaymentId && t.eventType === 'LATE_PAYMENT_NEEDS_RECONCILIATION',
+      ),
+    ).toBe(true);
+    expect(
+      prismaMock._state.auditLogs.some(
+        (a) => a.entityId === raceCancelPaymentId && a.action === 'LATE_PAYMENT_NEEDS_RECONCILIATION',
+      ),
+    ).toBe(true);
+    expect(
+      prismaMock._state.notifications.some(
+        (n) =>
+          n.userId === admin.userId &&
+          n.entityId === raceCancelPaymentId &&
+          (n.payload as Record<string, unknown> | null)?.eventKind ===
+            'LATE_PAYMENT_NEEDS_RECONCILIATION',
+      ),
+    ).toBe(true);
+    expect(prismaMock._state.payments.find((p) => p.id === raceCancelPaymentId)?.status).toBe(
+      'PENDING',
+    );
+    expect(prismaMock._state.bookings.find((b) => b.id === raceCancelBookingId)?.status).toBe(
+      'CANCELLED',
+    );
+
+    // 6. Booking expires DURING confirmIntent -> 409 PAYMENT_RECONCILIATION_REQUIRED
+    const { bookingId: raceExpireBookingId } = seedFixedTripAndBooking({
+      customerId: customer.userId,
+      driverId: null,
+      vehicleId: null,
+      paymentMethod: 'ONLINE',
+      totalAmount: '200.00',
+    });
+    const raceExpireInit = await request(app!.getHttpServer())
+      .post(`/api/v1/bookings/${raceExpireBookingId}/payments`)
+      .set('Authorization', `Bearer ${customer.token}`)
+      .set('Idempotency-Key', 'confirm-race-expire-1')
+      .send({ method: 'ONLINE', preferredMethod: 'wallet', walletPhone: '01012345678' });
+    expect(raceExpireInit.status).toBe(201);
+    const raceExpirePaymentId = raceExpireInit.body.paymentId as string;
+
+    sandboxAdapter.spies.confirmIntent.mockImplementationOnce(async (args) => {
+      prismaMock._state.bookings.find((b) => b.id === raceExpireBookingId)!.status = 'EXPIRED';
+      return origConfirmImpl(args);
+    });
+
+    const raceExpireConfirmRes = await request(app!.getHttpServer())
+      .post(`/api/v1/payments/${raceExpirePaymentId}/confirm`)
+      .set('Authorization', `Bearer ${customer.token}`)
+      .send({});
+    expect(raceExpireConfirmRes.status).toBe(409);
+    expect(raceExpireConfirmRes.body.errorCode).toBe('PAYMENT_RECONCILIATION_REQUIRED');
+    expect(
+      prismaMock._state.auditLogs.some(
+        (a) => a.entityId === raceExpirePaymentId && a.action === 'LATE_PAYMENT_NEEDS_RECONCILIATION',
+      ),
+    ).toBe(true);
+  });
+
+  it('routes late PAYMENT_SUCCEEDED webhooks after FAILED payment or already-settled booking to LATE_PAYMENT_NEEDS_RECONCILIATION without InvalidStateTransitionError or double-marking PAID', async () => {
+    registry.setActiveProviderKey('sandbox_gw');
+
+    const customer = await seedUserAndLogin({
+      phone: '01010008001',
+      email: 'cust.reconcile@pay.test',
+      fullName: 'عميل التسوية',
+      primaryRole: 'CUSTOMER',
+    });
+    const admin = await seedUserAndLogin({
+      phone: '01010008002',
+      email: 'admin.reconcile@pay.test',
+      fullName: 'مشرف التسوية',
+      primaryRole: 'ADMIN',
+    });
+
+    // (a) Late PAYMENT_SUCCEEDED webhook after payment.status === 'FAILED'
+    const { bookingId: failedBookingId, bookingCode: failedBookingCode } = seedFixedTripAndBooking({
+      customerId: customer.userId,
+      driverId: null,
+      vehicleId: null,
+      paymentMethod: 'ONLINE',
+      totalAmount: '300.00',
+    });
+    const failedInit = await request(app!.getHttpServer())
+      .post(`/api/v1/bookings/${failedBookingId}/payments`)
+      .set('Authorization', `Bearer ${customer.token}`)
+      .set('Idempotency-Key', 'reconcile-fail-init-1')
+      .send({ method: 'ONLINE', preferredMethod: 'hosted' });
+    expect(failedInit.status).toBe(201);
+    const failedPaymentId = failedInit.body.paymentId as string;
+
+    const failWebhook = signWebhookPayload({
+      deliveryId: 'reconcile-fail-deliv-1',
+      eventType: 'PAYMENT_FAILED',
+      timestamp: new Date().toISOString(),
+      merchantOrderId: `SFP-${failedBookingCode}-1`,
+      providerTransactionId: 'GW-TX-REC-FAIL-1',
+      amount: '300.00',
+      currency: 'EGP',
+      rawStatus: 'DECLINED',
+    });
+    const failRes = await request(app!.getHttpServer())
+      .post('/api/v1/webhooks/payments/sandbox_gw')
+      .set('Content-Type', 'application/json')
+      .set('x-payment-signature', failWebhook.sig)
+      .send(failWebhook.rawText);
+    expect(failRes.status).toBe(200);
+    expect(prismaMock._state.payments.find((p) => p.id === failedPaymentId)?.status).toBe('FAILED');
+
+    const lateSuccessAfterFail = signWebhookPayload({
+      deliveryId: 'reconcile-late-success-after-fail-1',
+      eventType: 'PAYMENT_SUCCEEDED',
+      timestamp: new Date().toISOString(),
+      merchantOrderId: `SFP-${failedBookingCode}-1`,
+      providerTransactionId: 'GW-TX-REC-LATE-1',
+      amount: '300.00',
+      currency: 'EGP',
+    });
+    const lateAfterFailRes = await request(app!.getHttpServer())
+      .post('/api/v1/webhooks/payments/sandbox_gw')
+      .set('Content-Type', 'application/json')
+      .set('x-payment-signature', lateSuccessAfterFail.sig)
+      .send(lateSuccessAfterFail.rawText);
+    expect(lateAfterFailRes.status).toBe(200);
+    expect(lateAfterFailRes.body.status).toBe('reconciliation_required');
+    expect(prismaMock._state.payments.find((p) => p.id === failedPaymentId)?.status).toBe('FAILED');
+    expect(prismaMock._state.bookings.find((b) => b.id === failedBookingId)?.status).toBe('PENDING');
+    expect(prismaMock._state.bookings.find((b) => b.id === failedBookingId)?.paymentStatus).toBe(
+      'FAILED',
+    );
+    expect(
+      prismaMock._state.paymentTransactions.some(
+        (t) =>
+          t.paymentId === failedPaymentId &&
+          t.eventType === 'LATE_PAYMENT_NEEDS_RECONCILIATION' &&
+          t.providerTransactionId === 'GW-TX-REC-LATE-1',
+      ),
+    ).toBe(true);
+    expect(
+      prismaMock._state.auditLogs.some(
+        (a) => a.entityId === failedPaymentId && a.action === 'LATE_PAYMENT_NEEDS_RECONCILIATION',
+      ),
+    ).toBe(true);
+    expect(
+      prismaMock._state.notifications.some(
+        (n) =>
+          n.userId === admin.userId &&
+          n.entityId === failedPaymentId &&
+          (n.payload as Record<string, unknown> | null)?.eventKind ===
+            'LATE_PAYMENT_NEEDS_RECONCILIATION',
+      ),
+    ).toBe(true);
+    expect(
+      prismaMock._state.notifications.some(
+        (n) =>
+          n.userId === customer.userId &&
+          n.entityId === failedPaymentId &&
+          n.type === NotificationType.PAYMENT_SUCCEEDED,
+      ),
+    ).toBe(false);
+
+    // (b) Two PENDING attempts on same booking: attempt1 PAID, then attempt2 PAYMENT_SUCCEEDED -> reconciliation_required
+    const { bookingId: multiBookingId, bookingCode: multiBookingCode } = seedFixedTripAndBooking({
+      customerId: customer.userId,
+      driverId: null,
+      vehicleId: null,
+      paymentMethod: 'ONLINE',
+      totalAmount: '250.00',
+    });
+    const att1Init = await request(app!.getHttpServer())
+      .post(`/api/v1/bookings/${multiBookingId}/payments`)
+      .set('Authorization', `Bearer ${customer.token}`)
+      .set('Idempotency-Key', 'multi-attempt-1')
+      .send({ method: 'ONLINE', preferredMethod: 'hosted' });
+    expect(att1Init.status).toBe(201);
+    const att1Id = att1Init.body.paymentId as string;
+
+    const att2Init = await request(app!.getHttpServer())
+      .post(`/api/v1/bookings/${multiBookingId}/payments`)
+      .set('Authorization', `Bearer ${customer.token}`)
+      .set('Idempotency-Key', 'multi-attempt-2')
+      .send({ method: 'ONLINE', preferredMethod: 'hosted' });
+    expect(att2Init.status).toBe(201);
+    const att2Id = att2Init.body.paymentId as string;
+
+    const att1Success = signWebhookPayload({
+      deliveryId: 'multi-att1-deliv-1',
+      eventType: 'PAYMENT_SUCCEEDED',
+      timestamp: new Date().toISOString(),
+      merchantOrderId: `SFP-${multiBookingCode}-1`,
+      providerTransactionId: 'GW-TX-MULTI-1',
+      amount: '250.00',
+      currency: 'EGP',
+    });
+    const att1Res = await request(app!.getHttpServer())
+      .post('/api/v1/webhooks/payments/sandbox_gw')
+      .set('Content-Type', 'application/json')
+      .set('x-payment-signature', att1Success.sig)
+      .send(att1Success.rawText);
+    expect(att1Res.status).toBe(200);
+    expect(att1Res.body.status).toBe('processed');
+    expect(prismaMock._state.payments.find((p) => p.id === att1Id)?.status).toBe('PAID');
+    expect(prismaMock._state.bookings.find((b) => b.id === multiBookingId)?.paymentStatus).toBe(
+      'PAID',
+    );
+
+    const custSuccessCountBeforeAtt2 = prismaMock._state.notifications.filter(
+      (n) =>
+        n.userId === customer.userId &&
+        n.type === NotificationType.PAYMENT_SUCCEEDED &&
+        (n.payload as Record<string, unknown> | null)?.bookingId === multiBookingId,
+    ).length;
+    expect(custSuccessCountBeforeAtt2).toBe(1);
+
+    const att2Success = signWebhookPayload({
+      deliveryId: 'multi-att2-deliv-1',
+      eventType: 'PAYMENT_SUCCEEDED',
+      timestamp: new Date().toISOString(),
+      merchantOrderId: `SFP-${multiBookingCode}-2`,
+      providerTransactionId: 'GW-TX-MULTI-2',
+      amount: '250.00',
+      currency: 'EGP',
+    });
+    const att2Res = await request(app!.getHttpServer())
+      .post('/api/v1/webhooks/payments/sandbox_gw')
+      .set('Content-Type', 'application/json')
+      .set('x-payment-signature', att2Success.sig)
+      .send(att2Success.rawText);
+    expect(att2Res.status).toBe(200);
+    expect(att2Res.body.status).toBe('reconciliation_required');
+    expect(prismaMock._state.payments.find((p) => p.id === att2Id)?.status).toBe('PENDING');
+    expect(
+      prismaMock._state.notifications.filter(
+        (n) =>
+          n.userId === customer.userId &&
+          n.type === NotificationType.PAYMENT_SUCCEEDED &&
+          (n.payload as Record<string, unknown> | null)?.bookingId === multiBookingId,
+      ).length,
+    ).toBe(1);
+    expect(
+      prismaMock._state.auditLogs.some(
+        (a) => a.entityId === att2Id && a.action === 'LATE_PAYMENT_NEEDS_RECONCILIATION',
+      ),
+    ).toBe(true);
+    expect(
+      prismaMock._state.notifications.some(
+        (n) =>
+          n.userId === admin.userId &&
+          n.entityId === att2Id &&
+          (n.payload as Record<string, unknown> | null)?.eventKind ===
+            'LATE_PAYMENT_NEEDS_RECONCILIATION',
+      ),
+    ).toBe(true);
+  });
+
+  it('maps PaymentDomainError from provider.refundPayment cleanly (503/502/422) and normalizes empty/whitespace providerTransactionId and providerReference to null', async () => {
+    registry.setActiveProviderKey('sandbox_gw');
+
+    const customer = await seedUserAndLogin({
+      phone: '01010009001',
+      email: 'cust.minor@pay.test',
+      fullName: 'عميل تنظيفات',
+      primaryRole: 'CUSTOMER',
+    });
+    const admin = await seedUserAndLogin({
+      phone: '01010009002',
+      email: 'admin.minor@pay.test',
+      fullName: 'مشرف تنظيفات',
+      primaryRole: 'ADMIN',
+    });
+
+    // 1. refundPayment error mapping (503 / 502 / 422)
+    const { bookingId: refBookingId, bookingCode: refBookingCode } = seedFixedTripAndBooking({
+      customerId: customer.userId,
+      driverId: null,
+      vehicleId: null,
+      paymentMethod: 'ONLINE',
+      totalAmount: '200.00',
+    });
+    const refInit = await request(app!.getHttpServer())
+      .post(`/api/v1/bookings/${refBookingId}/payments`)
+      .set('Authorization', `Bearer ${customer.token}`)
+      .set('Idempotency-Key', 'refund-err-init-1')
+      .send({ method: 'ONLINE', preferredMethod: 'hosted' });
+    expect(refInit.status).toBe(201);
+    const refPaymentId = refInit.body.paymentId as string;
+
+    const refSuccess = signWebhookPayload({
+      deliveryId: 'refund-err-deliv-1',
+      eventType: 'PAYMENT_SUCCEEDED',
+      timestamp: new Date().toISOString(),
+      merchantOrderId: `SFP-${refBookingCode}-1`,
+      providerTransactionId: 'GW-TX-REFERR-1',
+      amount: '200.00',
+      currency: 'EGP',
+    });
+    const refSettleRes = await request(app!.getHttpServer())
+      .post('/api/v1/webhooks/payments/sandbox_gw')
+      .set('Content-Type', 'application/json')
+      .set('x-payment-signature', refSuccess.sig)
+      .send(refSuccess.rawText);
+    expect(refSettleRes.status).toBe(200);
+
+    for (const errCase of [
+      { code: 'PAYMENT_PROVIDER_UNAVAILABLE' as const, httpStatus: 503 },
+      { code: 'PAYMENT_AUTH_FAILED' as const, httpStatus: 502 },
+      { code: 'PAYMENT_DECLINED' as const, httpStatus: 422 },
+    ]) {
+      sandboxAdapter.spies.refundPayment.mockRejectedValueOnce(
+        new PaymentDomainError(errCase.code, errCase.httpStatus, `Gateway error: ${errCase.code}`),
+      );
+      const res = await request(app!.getHttpServer())
+        .post(`/api/v1/admin/payments/${refPaymentId}/refund`)
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send({ amount: '50.00', reason: 'فشل الاسترداد لدى المزود' });
+      expect(res.status).toBe(errCase.httpStatus);
+      expect(res.body.errorCode).toBe(errCase.code);
+      expect(prismaMock._state.refunds).toHaveLength(0);
+      expect(prismaMock._state.payments.find((p) => p.id === refPaymentId)?.status).toBe('PAID');
+    }
+
+    sandboxAdapter.spies.refundPayment.mockRejectedValueOnce(new Error('ECONNRESET socket hangup'));
+    const unexpectedErrRefundRes = await request(app!.getHttpServer())
+      .post(`/api/v1/admin/payments/${refPaymentId}/refund`)
+      .set('Authorization', `Bearer ${admin.token}`)
+      .send({ amount: '50.00', reason: 'فشل شبكة أثناء الاسترداد' });
+    expect(unexpectedErrRefundRes.status).toBe(503);
+    expect(unexpectedErrRefundRes.body.errorCode).toBe('PAYMENT_PROVIDER_UNAVAILABLE');
+    expect(prismaMock._state.refunds).toHaveLength(0);
+
+    // 2. Empty/whitespace providerTransactionId & providerReference normalized to null
+    const configuredShell = new ConfiguredOnlinePaymentProvider(verifier, {
+      get: (key: string) =>
+        key === 'onlinePaymentProvider'
+          ? 'generic_gateway'
+          : key === 'paymentWebhookSecret'
+            ? webhookSecret
+            : undefined,
+    } as never);
+    const blankShellPayload = signWebhookPayload({
+      deliveryId: 'shell-blank-1',
+      eventType: 'PAYMENT_SUCCEEDED',
+      timestamp: new Date().toISOString(),
+      merchantOrderId: 'SFP-BLANK-1',
+      providerTransactionId: '   ',
+      providerReference: '',
+      amount: '100.00',
+      currency: 'EGP',
+    });
+    const parsedBlankShell = await configuredShell.verifyAndParseWebhook({
+      headers: { 'x-payment-signature': blankShellPayload.sig },
+      rawBody: blankShellPayload.raw,
+    });
+    expect(parsedBlankShell.providerTransactionId).toBeNull();
+    expect(parsedBlankShell.providerReference).toBeNull();
+
+    // Two distinct bookings receiving webhooks with empty/whitespace providerTransactionId must NOT collide on unique index
+    const { bookingId: bkA, bookingCode: codeA } = seedFixedTripAndBooking({
+      customerId: customer.userId,
+      driverId: null,
+      vehicleId: null,
+      paymentMethod: 'ONLINE',
+      totalAmount: '120.00',
+    });
+    const { bookingId: bkB, bookingCode: codeB } = seedFixedTripAndBooking({
+      customerId: customer.userId,
+      driverId: null,
+      vehicleId: null,
+      paymentMethod: 'ONLINE',
+      totalAmount: '120.00',
+    });
+    const initA = await request(app!.getHttpServer())
+      .post(`/api/v1/bookings/${bkA}/payments`)
+      .set('Authorization', `Bearer ${customer.token}`)
+      .set('Idempotency-Key', 'blank-tx-a')
+      .send({ method: 'ONLINE', preferredMethod: 'hosted' });
+    const initB = await request(app!.getHttpServer())
+      .post(`/api/v1/bookings/${bkB}/payments`)
+      .set('Authorization', `Bearer ${customer.token}`)
+      .set('Idempotency-Key', 'blank-tx-b')
+      .send({ method: 'ONLINE', preferredMethod: 'hosted' });
+    expect(initA.status).toBe(201);
+    expect(initB.status).toBe(201);
+
+    const hookA = signWebhookPayload({
+      deliveryId: 'blank-deliv-a',
+      eventType: 'PAYMENT_SUCCEEDED',
+      timestamp: new Date().toISOString(),
+      merchantOrderId: `SFP-${codeA}-1`,
+      providerTransactionId: '',
+      providerReference: '   ',
+      amount: '120.00',
+      currency: 'EGP',
+    });
+    const hookB = signWebhookPayload({
+      deliveryId: 'blank-deliv-b',
+      eventType: 'PAYMENT_SUCCEEDED',
+      timestamp: new Date().toISOString(),
+      merchantOrderId: `SFP-${codeB}-1`,
+      providerTransactionId: '   ',
+      providerReference: '',
+      amount: '120.00',
+      currency: 'EGP',
+    });
+
+    const hookARes = await request(app!.getHttpServer())
+      .post('/api/v1/webhooks/payments/sandbox_gw')
+      .set('Content-Type', 'application/json')
+      .set('x-payment-signature', hookA.sig)
+      .send(hookA.rawText);
+    const hookBRes = await request(app!.getHttpServer())
+      .post('/api/v1/webhooks/payments/sandbox_gw')
+      .set('Content-Type', 'application/json')
+      .set('x-payment-signature', hookB.sig)
+      .send(hookB.rawText);
+
+    expect(hookARes.status).toBe(200);
+    expect(hookARes.body.status).toBe('processed');
+    expect(hookBRes.status).toBe(200);
+    expect(hookBRes.body.status).toBe('processed');
+    expect(
+      prismaMock._state.paymentTransactions.find((t) => t.deliveryId === 'blank-deliv-a')
+        ?.providerTransactionId,
+    ).toBeNull();
+    expect(
+      prismaMock._state.paymentTransactions.find((t) => t.deliveryId === 'blank-deliv-b')
+        ?.providerTransactionId,
+    ).toBeNull();
+  });
+
+  it('awaits post-commit notifications deterministically before returning across BookingsService, TripsService, and TripRequestsService while keeping failures non-fatal', async () => {
+    const customer = await seedUserAndLogin({
+      phone: '01010010001',
+      email: 'cust.await.notif@pay.test',
+      fullName: 'عميل الإشعارات المتزامنة',
+      primaryRole: 'CUSTOMER',
+    });
+    const admin = await seedUserAndLogin({
+      phone: '01010010003',
+      email: 'admin.await.notif@pay.test',
+      fullName: 'مشرف الإشعارات المتزامنة',
+      primaryRole: 'ADMIN',
+    });
+    const driver = await seedDriverWithVehicle({
+      phone: '01010010002',
+      email: 'drv.await.notif@pay.test',
+      fullName: 'سائق الإشعارات المتزامنة',
+    });
+
+    const routeId = randomUUID();
+    const tripId = randomUUID();
+    const now = new Date();
+    const departure = new Date(now.getTime() + 5 * 3_600_000);
+    prismaMock._state.routes.push({
+      id: routeId,
+      code: `RT-AWAIT-${routeId.slice(0, 4)}`,
+      nameAr: 'القاهرة - المنصورة',
+      nameEn: 'Cairo - Mansoura',
+      originNameAr: 'القاهرة',
+      originLat: 30.0444,
+      originLng: 31.2357,
+      destinationNameAr: 'المنصورة',
+      destinationLat: 31.0409,
+      destinationLng: 31.3785,
+      seatPrice: new Prisma.Decimal('100.00'),
+      fullVehiclePrice: new Prisma.Decimal('1200.00'),
+      defaultSeatCapacity: 14,
+      scheduleDays: [0, 1, 2, 3, 4, 5, 6],
+      departureTimes: ['10:00'],
+      estimatedDurationMinutes: 150,
+      isActive: true,
+      archivedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+    prismaMock._state.trips.push({
+      id: tripId,
+      tripKind: TripKind.FIXED_ROUTE,
+      status: TripStatus.DRIVER_ASSIGNED,
+      routeId,
+      vehicleId: driver.vehicleId,
+      driverId: driver.driverId,
+      originNameAr: 'القاهرة',
+      originLat: 30.0444,
+      originLng: 31.2357,
+      originPoint: { lng: 31.2357, lat: 30.0444 },
+      destinationNameAr: 'المنصورة',
+      destinationLat: 31.0409,
+      destinationLng: 31.3785,
+      destinationPoint: { lng: 31.3785, lat: 31.0409 },
+      scheduledDepartureAt: departure,
+      scheduledArrivalAt: new Date(departure.getTime() + 2.5 * 3_600_000),
+      actualDepartureAt: null,
+      actualArrivalAt: null,
+      totalSeatCapacity: 14,
+      bookedSeatsCount: 0,
+      seatPrice: new Prisma.Decimal('100.00'),
+      fullVehiclePrice: new Prisma.Decimal('1200.00'),
+      allowSeatBooking: true,
+      allowFullVehicleBooking: true,
+      cancellationReason: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    // Inject async delay into notification persistence so fire-and-forget `void` calls cannot finish before HTTP returns
+    const origNotifCreate = prismaMock.notification.create;
+    prismaMock.notification.create = vi.fn(async (args) => {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      return origNotifCreate(args);
+    });
+
+    // 1. BookingsService.createBooking
+    const createBkRes = await request(app!.getHttpServer())
+      .post('/api/v1/bookings')
+      .set('Authorization', `Bearer ${customer.token}`)
+      .set('Idempotency-Key', 'await-bk-create-1')
+      .send({ tripId, bookingType: 'SEAT', seatCount: 1, paymentMethod: 'CASH' });
+    expect(createBkRes.status).toBe(201);
+    const createdBkId = createBkRes.body.id as string;
+    expect(
+      prismaMock._state.notifications.some(
+        (n) =>
+          n.userId === customer.userId &&
+          n.entityId === createdBkId &&
+          n.type === NotificationType.BOOKING_CONFIRMED &&
+          n.deliveryStatus === 'SENT',
+      ),
+    ).toBe(true);
+
+    // 2. TripsService.transitionDriverTripStatus
+    await tripsService.transitionDriverTripStatus(
+      {
+        id: driver.userId,
+        email: 'drv.await.notif@pay.test',
+        phone: '+201010010002',
+        fullName: 'سائق الإشعارات المتزامنة',
+        primaryRole: 'DRIVER',
+        status: 'ACTIVE',
+        preferredLocale: 'ar',
+        driverId: driver.driverId,
+        roleKeys: ['DRIVER'],
+        permissions: [...DEFAULT_ROLE_PERMISSIONS.DRIVER],
+      },
+      tripId,
+      { status: 'READY' },
+      { userId: driver.userId, actorRole: 'DRIVER' },
+    );
+    expect(
+      prismaMock._state.notifications.some(
+        (n) =>
+          n.userId === customer.userId &&
+          n.entityId === tripId &&
+          n.type === NotificationType.TRIP_APPROACHING &&
+          n.deliveryStatus === 'SENT',
+      ),
+    ).toBe(true);
+
+    // 3. BookingsService.cancelBooking
+    const cancelBkRes = await request(app!.getHttpServer())
+      .post(`/api/v1/bookings/${createdBkId}/cancel`)
+      .set('Authorization', `Bearer ${customer.token}`)
+      .send({ reason: 'تأكيد انتظار الإشعار' });
+    expect(cancelBkRes.status).toBe(200);
+    expect(
+      prismaMock._state.notifications.some(
+        (n) =>
+          n.userId === customer.userId &&
+          n.entityId === createdBkId &&
+          n.type === NotificationType.BOOKING_CANCELLED &&
+          n.deliveryStatus === 'SENT',
+      ),
+    ).toBe(true);
+
+    // 4. TripRequestsService create + driver accept
+    const trCreateRes = await request(app!.getHttpServer())
+      .post('/api/v1/trip-requests')
+      .set('Authorization', `Bearer ${customer.token}`)
+      .send({
+        pickup: { latitude: 30.0444, longitude: 31.2357 },
+        pickupAddress: 'الزمالك، القاهرة',
+        destination: { latitude: 30.0875, longitude: 31.3249 },
+        destinationAddress: 'مصر الجديدة، القاهرة',
+        bookingType: 'SEAT',
+        seatCount: 1,
+        scheduledAt: new Date(Date.now() + 8 * 3_600_000).toISOString(),
+      });
+    expect(trCreateRes.status).toBe(201);
+    const trId = trCreateRes.body.id as string;
+    expect(
+      prismaMock._state.notifications.some(
+        (n) =>
+          n.userId === customer.userId &&
+          n.entityId === trId &&
+          n.type === NotificationType.BOOKING_REQUESTED &&
+          n.deliveryStatus === 'SENT',
+      ),
+    ).toBe(true);
+
+    const trAcceptRes = await request(app!.getHttpServer())
+      .post(`/api/v1/driver/trip-requests/${trId}/accept`)
+      .set('Authorization', `Bearer ${driver.token}`)
+      .send({});
+    expect(trAcceptRes.status).toBe(200);
+    expect(
+      prismaMock._state.notifications.some(
+        (n) =>
+          n.userId === customer.userId &&
+          n.entityId === trId &&
+          n.type === NotificationType.DRIVER_ACCEPTED &&
+          n.deliveryStatus === 'SENT',
+      ),
+    ).toBe(true);
+
+    // 5. TripsService.transitionAdminTripStatus cancel cascades awaited BOOKING_CANCELLED notification
+    const cascadeBkRes = await request(app!.getHttpServer())
+      .post('/api/v1/bookings')
+      .set('Authorization', `Bearer ${customer.token}`)
+      .set('Idempotency-Key', 'await-bk-create-cascade')
+      .send({ tripId, bookingType: 'SEAT', seatCount: 1, paymentMethod: 'CASH' });
+    expect(cascadeBkRes.status).toBe(201);
+    const cascadeBkId = cascadeBkRes.body.id as string;
+
+    await tripsService.transitionAdminTripStatus(
+      tripId,
+      { status: 'CANCELLED', reason: 'إلغاء إداري' },
+      { userId: admin.userId, actorRole: 'ADMIN' },
+    );
+    expect(
+      prismaMock._state.notifications.some(
+        (n) =>
+          n.userId === customer.userId &&
+          n.entityId === cascadeBkId &&
+          n.type === NotificationType.BOOKING_CANCELLED &&
+          n.deliveryStatus === 'SENT',
+      ),
+    ).toBe(true);
+
+    // 6. TripRequestsService cancel & reject await notifications deterministically
+    const trCancelCreate = await request(app!.getHttpServer())
+      .post('/api/v1/trip-requests')
+      .set('Authorization', `Bearer ${customer.token}`)
+      .send({
+        pickup: { latitude: 30.0444, longitude: 31.2357 },
+        pickupAddress: 'الزمالك، القاهرة',
+        destination: { latitude: 30.0875, longitude: 31.3249 },
+        destinationAddress: 'المعادي، القاهرة',
+        bookingType: 'SEAT',
+        seatCount: 1,
+        scheduledAt: new Date(Date.now() + 9 * 3_600_000).toISOString(),
+      });
+    expect(trCancelCreate.status).toBe(201);
+    const trCancelRes = await request(app!.getHttpServer())
+      .post(`/api/v1/trip-requests/${trCancelCreate.body.id}/cancel`)
+      .set('Authorization', `Bearer ${customer.token}`)
+      .send({});
+    expect(trCancelRes.status).toBe(200);
+    expect(
+      prismaMock._state.notifications.some(
+        (n) =>
+          n.userId === customer.userId &&
+          n.entityId === trCancelCreate.body.id &&
+          n.type === NotificationType.BOOKING_CANCELLED &&
+          n.deliveryStatus === 'SENT',
+      ),
+    ).toBe(true);
+
+    const trRejectCreate = await request(app!.getHttpServer())
+      .post('/api/v1/trip-requests')
+      .set('Authorization', `Bearer ${customer.token}`)
+      .send({
+        pickup: { latitude: 30.0444, longitude: 31.2357 },
+        pickupAddress: 'الزمالك، القاهرة',
+        destination: { latitude: 30.0875, longitude: 31.3249 },
+        destinationAddress: 'حلوان، القاهرة',
+        bookingType: 'SEAT',
+        seatCount: 1,
+        scheduledAt: new Date(Date.now() + 11 * 3_600_000).toISOString(),
+      });
+    expect(trRejectCreate.status).toBe(201);
+    const trRejectRes = await request(app!.getHttpServer())
+      .post(`/api/v1/admin/trip-requests/${trRejectCreate.body.id}/reject`)
+      .set('Authorization', `Bearer ${admin.token}`)
+      .send({ reason: 'غير متاح' });
+    expect(trRejectRes.status).toBe(200);
+    expect(
+      prismaMock._state.notifications.some(
+        (n) =>
+          n.userId === customer.userId &&
+          n.entityId === trRejectCreate.body.id &&
+          n.type === NotificationType.BOOKING_REJECTED &&
+          n.deliveryStatus === 'SENT',
+      ),
+    ).toBe(true);
+
+    // 7. Notification failure remains isolated even when awaited
+    const trip2Id = randomUUID();
+    prismaMock._state.trips.push({
+      ...prismaMock._state.trips.find((t) => t.id === tripId)!,
+      id: trip2Id,
+      status: TripStatus.DRIVER_ASSIGNED,
+      bookedSeatsCount: 0,
+    });
+    prismaMock.notification.create = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Notification write unavailable'));
+    const isolatedBkRes = await request(app!.getHttpServer())
+      .post('/api/v1/bookings')
+      .set('Authorization', `Bearer ${customer.token}`)
+      .set('Idempotency-Key', 'await-bk-create-isolated-err')
+      .send({ tripId: trip2Id, bookingType: 'SEAT', seatCount: 1, paymentMethod: 'CASH' });
+    expect(isolatedBkRes.status).toBe(201);
+  });
 });

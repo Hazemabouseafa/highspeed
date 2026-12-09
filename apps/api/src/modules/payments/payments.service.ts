@@ -93,6 +93,14 @@ const RECONCILIATION_BOOKING_STATUSES = new Set<BookingStatus>([
   'REJECTED',
 ]);
 
+function normalizeOptionalText(value: string | null | undefined): string | null {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
 const ADMIN_PAYMENT_DETAIL_INCLUDE = {
   booking: {
     select: {
@@ -434,43 +442,37 @@ export class PaymentsService {
         })) as unknown as PaymentRowForDto;
 
         if (booking.paymentStatus !== SharedPaymentStatus.PENDING) {
-          assertPaymentTransition(booking.paymentStatus, SharedPaymentStatus.PENDING);
+          this.assertPaymentTransitionOrConflict(booking.paymentStatus, SharedPaymentStatus.PENDING);
           await tx.booking.update({
             where: { id: booking.id },
             data: { paymentStatus: SharedPaymentStatus.PENDING },
           });
         }
 
-        let intent: NormalizedPaymentIntent;
-        try {
-          intent = await provider.createIntent({
-            paymentId: payment.id,
-            bookingId: booking.id,
-            merchantOrderId,
-            amount: amountDecimal,
-            currency: 'EGP',
-            preferredMethod: input.preferredMethod,
-            walletPhone: normalizedWalletPhone,
-            customerName: booking.customer?.fullName ?? 'عميل',
-            customerEmail: booking.customer?.email ?? null,
-            customerPhone: booking.customer?.phone ?? null,
-            descriptionAr: `حجز رحلة ${booking.bookingCode}`,
-            successReturnUrl: this.getSuccessReturnUrl(),
-            failReturnUrl: this.getFailReturnUrl(),
-            webhookCallbackUrl: `/api/v1/webhooks/payments/${provider.providerKey}`,
-            expiresAtUtc: expiresAt,
-            metadata: {
-              bookingCode: booking.bookingCode,
-            },
-          });
-        } catch (error) {
-          const mapped = toHttpExceptionFromPaymentError(error);
-          if (mapped) throw mapped;
-          throw new ServiceUnavailableException({
-            errorCode: 'PAYMENT_PROVIDER_UNAVAILABLE',
-            message: 'خدمة الدفع الإلكتروني غير متاحة مؤقتاً، يرجى المحاولة مجدداً أو اختيار الدفع نقداً',
-          });
-        }
+        const intent = await this.invokePaymentGateway(
+          () =>
+            provider.createIntent({
+              paymentId: payment.id,
+              bookingId: booking.id,
+              merchantOrderId,
+              amount: amountDecimal,
+              currency: 'EGP',
+              preferredMethod: input.preferredMethod,
+              walletPhone: normalizedWalletPhone,
+              customerName: booking.customer?.fullName ?? 'عميل',
+              customerEmail: booking.customer?.email ?? null,
+              customerPhone: booking.customer?.phone ?? null,
+              descriptionAr: `حجز رحلة ${booking.bookingCode}`,
+              successReturnUrl: this.getSuccessReturnUrl(),
+              failReturnUrl: this.getFailReturnUrl(),
+              webhookCallbackUrl: `/api/v1/webhooks/payments/${provider.providerKey}`,
+              expiresAtUtc: expiresAt,
+              metadata: {
+                bookingCode: booking.bookingCode,
+              },
+            }),
+          'خدمة الدفع الإلكتروني غير متاحة مؤقتاً، يرجى المحاولة مجدداً أو اختيار الدفع نقداً',
+        );
 
         const returnedPiasters = tryParsePiasters(intent.amount);
         if (
@@ -483,10 +485,12 @@ export class PaymentsService {
           });
         }
 
+        const normalizedProviderReference = normalizeOptionalText(intent.providerReference);
+
         await tx.payment.update({
           where: { id: payment.id },
           data: {
-            providerReference: intent.providerReference ?? null,
+            providerReference: normalizedProviderReference,
             metadata: {
               nextActionType: intent.nextAction.type,
             } as Prisma.InputJsonValue,
@@ -520,7 +524,7 @@ export class PaymentsService {
               merchantOrderId,
               method: 'ONLINE',
               providerKey: provider.providerKey,
-              providerReference: intent.providerReference ?? null,
+              providerReference: normalizedProviderReference,
               nextActionType: intent.nextAction.type,
               amount: amountDecimal,
               currency: 'EGP',
@@ -547,6 +551,9 @@ export class PaymentsService {
           statusCode: 201,
           body: {
             ...intent,
+            ...(intent.providerReference !== undefined
+              ? { providerReference: normalizedProviderReference }
+              : {}),
             paymentId: payment.id,
             bookingId: booking.id,
             merchantOrderId,
@@ -678,6 +685,7 @@ export class PaymentsService {
             id: true,
             customerId: true,
             status: true,
+            paymentStatus: true,
             holdExpiresAt: true,
           },
         },
@@ -687,6 +695,7 @@ export class PaymentsService {
         id: string;
         customerId: string;
         status: BookingStatus;
+        paymentStatus: PaymentStatus;
         holdExpiresAt: Date | null;
       } | null;
     }) | null;
@@ -720,6 +729,16 @@ export class PaymentsService {
       });
     }
 
+    const preCheckUtc = new Date();
+    this.assertBookingEligibleForPayment(
+      {
+        status: prePayment.booking.status,
+        paymentStatus: prePayment.booking.paymentStatus,
+        holdExpiresAt: prePayment.booking.holdExpiresAt,
+      },
+      preCheckUtc,
+    );
+
     const provider = this.onlineProviderRegistry.getProviderByKey(prePayment.providerKey);
     if (!provider) {
       throw new ServiceUnavailableException({
@@ -727,14 +746,17 @@ export class PaymentsService {
         message: 'مزود الدفع الإلكتروني غير مهيأ',
       });
     }
-    if (typeof provider.confirmIntent !== 'function') {
+    const confirmFn = provider.confirmIntent;
+    if (typeof confirmFn !== 'function') {
       throw new ConflictException({
         errorCode: 'PAYMENT_CONFIRM_NOT_SUPPORTED',
         message: 'مزود الدفع المحدد لا يدعم التأكيد المباشر',
       });
     }
 
-    const providerReference = input.providerReference ?? prePayment.providerReference;
+    const providerReference =
+      normalizeOptionalText(input.providerReference) ??
+      normalizeOptionalText(prePayment.providerReference);
     if (!providerReference) {
       throw new BadRequestException({
         errorCode: 'PAYMENT_VALIDATION_ERROR',
@@ -742,20 +764,14 @@ export class PaymentsService {
       });
     }
 
-    let confirmedIntent: NormalizedPaymentIntent;
-    try {
-      confirmedIntent = await provider.confirmIntent({
-        merchantOrderId: prePayment.merchantOrderId,
-        providerReference,
-      });
-    } catch (error) {
-      const mapped = toHttpExceptionFromPaymentError(error);
-      if (mapped) throw mapped;
-      throw new ServiceUnavailableException({
-        errorCode: 'PAYMENT_PROVIDER_UNAVAILABLE',
-        message: 'تعذر تأكيد الدفع مع المزود حالياً',
-      });
-    }
+    const confirmedIntent = await this.invokePaymentGateway(
+      () =>
+        confirmFn.call(provider, {
+          merchantOrderId: prePayment.merchantOrderId,
+          providerReference,
+        }),
+      'تعذر تأكيد الدفع مع المزود حالياً',
+    );
 
     const nowUtc = new Date();
     const expectedPiasters = tryParsePiasters(prePayment.amount);
@@ -803,7 +819,8 @@ export class PaymentsService {
       providerKey: provider.providerKey,
       eventType: 'DIRECT_WALLET_CONFIRM',
       rawProviderStatus: confirmedIntent.status,
-      providerReference: confirmedIntent.providerReference ?? providerReference,
+      providerReference:
+        normalizeOptionalText(confirmedIntent.providerReference) ?? providerReference,
       providerTransactionId: null,
       deliveryId: null,
       amount: confirmedIntent.amount,
@@ -824,6 +841,13 @@ export class PaymentsService {
 
     if (txOutcome.kind !== 'duplicate_ignored') {
       await this.emitPostCommitHooks(txOutcome.hooks);
+    }
+
+    if (txOutcome.kind === 'reconciliation_required') {
+      throw new ConflictException({
+        errorCode: 'PAYMENT_RECONCILIATION_REQUIRED',
+        message: 'تم استلام تأكيد الدفع بعد انتهاء أو إلغاء الحجز أو سداده مسبقاً وتتم مراجعته مالياً',
+      });
     }
 
     const updatedPayment = (await this.prisma.payment.findUnique({
@@ -954,6 +978,9 @@ export class PaymentsService {
       rawJsonPayload = null;
     }
 
+    const normalizedProviderReference = normalizeOptionalText(verified.providerReference);
+    const normalizedProviderTransactionId = normalizeOptionalText(verified.providerTransactionId);
+
     try {
       const outcome = await this.applyAuthoritativeResolution({
         paymentId: prePayment.id,
@@ -961,8 +988,8 @@ export class PaymentsService {
         providerKey: provider.providerKey,
         eventType: verified.eventType,
         rawProviderStatus: verified.rawStatus,
-        providerReference: verified.providerReference ?? null,
-        providerTransactionId: verified.providerTransactionId ?? null,
+        providerReference: normalizedProviderReference,
+        providerTransactionId: normalizedProviderTransactionId,
         deliveryId: verified.deliveryId,
         amount: verified.amount,
         currency: verified.currency,
@@ -983,7 +1010,7 @@ export class PaymentsService {
           afterState: {
             merchantOrderId: verified.merchantOrderId,
             deliveryId: verified.deliveryId,
-            providerTransactionId: verified.providerTransactionId ?? null,
+            providerTransactionId: normalizedProviderTransactionId,
             expectedAmount: outcome.expectedAmount,
             receivedAmount: verified.amount,
             receivedCurrency: verified.currency,
@@ -1196,7 +1223,7 @@ export class PaymentsService {
               message: 'تم تحصيل هذا الدفع بالفعل',
             });
           }
-          assertPaymentTransition(lockedExisting.status, SharedPaymentStatus.PAID);
+          this.assertPaymentTransitionOrConflict(lockedExisting.status, SharedPaymentStatus.PAID);
 
           settledPayment = (await tx.payment.update({
             where: { id: lockedExisting.id },
@@ -1253,7 +1280,7 @@ export class PaymentsService {
         };
 
         if (booking.status === 'PENDING' || booking.status === 'AWAITING_APPROVAL') {
-          assertBookingTransition(booking.status, SharedBookingStatus.CONFIRMED);
+          this.assertBookingTransitionOrConflict(booking.status, SharedBookingStatus.CONFIRMED);
           nextBookingStatus = SharedBookingStatus.CONFIRMED;
           newlyConfirmed = true;
           bookingUpdateData.status = SharedBookingStatus.CONFIRMED;
@@ -1416,17 +1443,7 @@ export class PaymentsService {
           : SharedPaymentStatus.PARTIALLY_REFUNDED;
 
       if (nextPaymentStatus !== payment.status) {
-        try {
-          assertPaymentTransition(payment.status, nextPaymentStatus);
-        } catch (err) {
-          if (err instanceof InvalidStateTransitionError) {
-            throw new ConflictException({
-              errorCode: 'INVALID_STATE_TRANSITION',
-              message: `انتقال حالة الدفع غير صالح (${payment.status} -> ${nextPaymentStatus})`,
-            });
-          }
-          throw err;
-        }
+        this.assertPaymentTransitionOrConflict(payment.status, nextPaymentStatus);
       }
 
       let refundReference = `CASH-REF-${booking.bookingCode}-${randomBytes(3).toString('hex').toUpperCase()}`;
@@ -1434,18 +1451,27 @@ export class PaymentsService {
 
       if (payment.method === SharedPaymentMethod.ONLINE) {
         const provider = this.onlineProviderRegistry.getProviderByKey(payment.providerKey);
-        if (provider && typeof provider.refundPayment === 'function') {
-          const txWithId = payment.transactions?.find((t) => Boolean(t.providerTransactionId));
+        const refundFn = provider?.refundPayment;
+        if (provider && typeof refundFn === 'function') {
+          const txWithId = payment.transactions?.find((t) =>
+            Boolean(normalizeOptionalText(t.providerTransactionId)),
+          );
           const gatewayTxId =
-            txWithId?.providerTransactionId ?? payment.providerReference ?? payment.merchantOrderId;
+            normalizeOptionalText(txWithId?.providerTransactionId) ??
+            normalizeOptionalText(payment.providerReference) ??
+            payment.merchantOrderId;
 
-          const gatewayResult = await provider.refundPayment({
-            providerTransactionId: gatewayTxId,
-            merchantOrderId: payment.merchantOrderId,
-            amount: requestedDecimal,
-            currency: 'EGP',
-            reason: trimmedReason,
-          });
+          const gatewayResult = await this.invokePaymentGateway(
+            () =>
+              refundFn.call(provider, {
+                providerTransactionId: gatewayTxId,
+                merchantOrderId: payment.merchantOrderId,
+                amount: requestedDecimal,
+                currency: 'EGP',
+                reason: trimmedReason,
+              }),
+            'تعذر تنفيذ الاسترداد عبر مزود الدفع حالياً',
+          );
 
           if (gatewayResult.status === 'FAILED') {
             throw new ConflictException({
@@ -1453,16 +1479,18 @@ export class PaymentsService {
               message: 'رفض مزود الدفع تنفيذ عملية الاسترداد',
             });
           }
-          refundReference = gatewayResult.refundReference;
+          refundReference = normalizeOptionalText(gatewayResult.refundReference) ?? refundReference;
           refundStatus = gatewayResult.status === 'PENDING' ? 'PENDING' : 'SUCCEEDED';
         }
       }
+
+      const normalizedRefundReference = normalizeOptionalText(refundReference);
 
       const createdRefund = await tx.refund.create({
         data: {
           paymentId: payment.id,
           requestedByUserId: user.id,
-          refundReference,
+          refundReference: normalizedRefundReference,
           amount: new Prisma.Decimal(requestedDecimal),
           currency: 'EGP',
           status: refundStatus,
@@ -1485,7 +1513,7 @@ export class PaymentsService {
           paymentId: payment.id,
           providerKey: payment.providerKey,
           eventType: 'REFUND_PROCESSED',
-          providerTransactionId: refundReference,
+          providerTransactionId: normalizedRefundReference,
           status: nextPaymentStatus,
           rawProviderStatus: refundStatus,
           amount: new Prisma.Decimal(requestedDecimal),
@@ -1638,7 +1666,7 @@ export class PaymentsService {
     try {
       const statusResult = await provider.fetchPaymentStatus({
         merchantOrderId: payment.merchantOrderId,
-        providerReference: payment.providerReference ?? undefined,
+        providerReference: normalizeOptionalText(payment.providerReference) ?? undefined,
       });
 
       if (statusResult.providerStatus === 'PENDING') {
@@ -1652,8 +1680,10 @@ export class PaymentsService {
         providerKey: provider.providerKey,
         eventType: 'STATUS_INQUIRY_RECONCILED',
         rawProviderStatus: statusResult.providerStatus,
-        providerReference: statusResult.providerReference ?? payment.providerReference ?? null,
-        providerTransactionId: statusResult.providerTransactionId ?? null,
+        providerReference:
+          normalizeOptionalText(statusResult.providerReference) ??
+          normalizeOptionalText(payment.providerReference),
+        providerTransactionId: normalizeOptionalText(statusResult.providerTransactionId),
         deliveryId: null,
         amount: statusResult.amount,
         currency: statusResult.currency,
@@ -1721,6 +1751,10 @@ export class PaymentsService {
     | { kind: 'reconciliation_required'; hooks: PostCommitPaymentHooks }
     | { kind: 'processed'; hooks: PostCommitPaymentHooks }
   > {
+    const normalizedProviderReference = normalizeOptionalText(params.providerReference);
+    const normalizedProviderTransactionId = normalizeOptionalText(params.providerTransactionId);
+    const normalizedDeliveryId = normalizeOptionalText(params.deliveryId);
+
     const preRead = await this.prisma.payment.findUnique({
       where: { id: params.paymentId },
       select: { id: true, bookingId: true },
@@ -1752,13 +1786,13 @@ export class PaymentsService {
           return { retry: true as const, nextBookingId: booking.id };
         }
 
-        if (params.deliveryId || params.providerTransactionId) {
+        if (normalizedDeliveryId || normalizedProviderTransactionId) {
           const orClauses: Prisma.PaymentTransactionWhereInput[] = [];
-          if (params.deliveryId) {
-            orClauses.push({ deliveryId: params.deliveryId });
+          if (normalizedDeliveryId) {
+            orClauses.push({ deliveryId: normalizedDeliveryId });
           }
-          if (params.providerTransactionId) {
-            orClauses.push({ providerTransactionId: params.providerTransactionId });
+          if (normalizedProviderTransactionId) {
+            orClauses.push({ providerTransactionId: normalizedProviderTransactionId });
           }
           const existingTx = await tx.paymentTransaction.findFirst({
             where: {
@@ -1796,8 +1830,8 @@ export class PaymentsService {
               paymentId: payment.id,
               providerKey: params.providerKey,
               eventType: params.eventType,
-              providerTransactionId: params.providerTransactionId,
-              deliveryId: params.deliveryId,
+              providerTransactionId: normalizedProviderTransactionId,
+              deliveryId: normalizedDeliveryId,
               status: payment.status,
               rawProviderStatus: params.rawProviderStatus,
               amount: new Prisma.Decimal(expectedAmountStr),
@@ -1818,14 +1852,23 @@ export class PaymentsService {
         }
 
         if (params.targetStatus === SharedPaymentStatus.PAID) {
-          if (RECONCILIATION_BOOKING_STATUSES.has(booking.status)) {
+          if (SETTLED_PAYMENT_STATUSES.has(payment.status)) {
+            return { retry: false as const, result: { kind: 'duplicate_ignored' as const } };
+          }
+
+          if (
+            RECONCILIATION_BOOKING_STATUSES.has(booking.status) ||
+            payment.status === SharedPaymentStatus.FAILED ||
+            (SETTLED_PAYMENT_STATUSES.has(booking.paymentStatus) &&
+              payment.status !== SharedPaymentStatus.PAID)
+          ) {
             await tx.paymentTransaction.create({
               data: {
                 paymentId: payment.id,
                 providerKey: params.providerKey,
                 eventType: 'LATE_PAYMENT_NEEDS_RECONCILIATION',
-                providerTransactionId: params.providerTransactionId,
-                deliveryId: params.deliveryId,
+                providerTransactionId: normalizedProviderTransactionId,
+                deliveryId: normalizedDeliveryId,
                 status: payment.status,
                 rawProviderStatus: params.rawProviderStatus,
                 amount: new Prisma.Decimal(expectedAmountStr),
@@ -1847,9 +1890,11 @@ export class PaymentsService {
                   bookingId: booking.id,
                   bookingCode: booking.bookingCode,
                   bookingStatus: booking.status,
+                  bookingPaymentStatus: booking.paymentStatus,
+                  paymentStatus: payment.status,
                   merchantOrderId: payment.merchantOrderId,
                   amount: expectedAmountStr,
-                  providerTransactionId: params.providerTransactionId,
+                  providerTransactionId: normalizedProviderTransactionId,
                 },
                 ipAddress: params.actor.ipAddress ?? null,
                 userAgent: params.actor.userAgent ?? null,
@@ -1879,18 +1924,15 @@ export class PaymentsService {
             };
           }
 
-          if (SETTLED_PAYMENT_STATUSES.has(payment.status)) {
-            return { retry: false as const, result: { kind: 'duplicate_ignored' as const } };
-          }
-
-          assertPaymentTransition(payment.status, SharedPaymentStatus.PAID);
+          this.assertPaymentTransitionOrConflict(payment.status, SharedPaymentStatus.PAID);
 
           await tx.payment.update({
             where: { id: payment.id },
             data: {
               status: SharedPaymentStatus.PAID,
               paidAt: payment.paidAt ?? params.nowUtc,
-              providerReference: params.providerReference ?? payment.providerReference,
+              providerReference:
+                normalizedProviderReference ?? normalizeOptionalText(payment.providerReference),
             },
           });
 
@@ -1899,8 +1941,8 @@ export class PaymentsService {
               paymentId: payment.id,
               providerKey: params.providerKey,
               eventType: params.eventType,
-              providerTransactionId: params.providerTransactionId,
-              deliveryId: params.deliveryId,
+              providerTransactionId: normalizedProviderTransactionId,
+              deliveryId: normalizedDeliveryId,
               status: SharedPaymentStatus.PAID,
               rawProviderStatus: params.rawProviderStatus,
               amount: new Prisma.Decimal(expectedAmountStr),
@@ -1918,7 +1960,7 @@ export class PaymentsService {
           };
 
           if (booking.status === 'PENDING' || booking.status === 'AWAITING_APPROVAL') {
-            assertBookingTransition(booking.status, SharedBookingStatus.CONFIRMED);
+            this.assertBookingTransitionOrConflict(booking.status, SharedBookingStatus.CONFIRMED);
             nextBookingStatus = SharedBookingStatus.CONFIRMED;
             newlyConfirmed = true;
             bookingUpdate.status = SharedBookingStatus.CONFIRMED;
@@ -1960,8 +2002,8 @@ export class PaymentsService {
                 paymentStatus: SharedPaymentStatus.PAID,
                 bookingStatus: nextBookingStatus,
                 merchantOrderId: payment.merchantOrderId,
-                providerTransactionId: params.providerTransactionId,
-                deliveryId: params.deliveryId,
+                providerTransactionId: normalizedProviderTransactionId,
+                deliveryId: normalizedDeliveryId,
                 amount: expectedAmountStr,
                 currency: 'EGP',
               },
@@ -2009,7 +2051,7 @@ export class PaymentsService {
         }
 
         if (payment.status !== SharedPaymentStatus.FAILED) {
-          assertPaymentTransition(payment.status, SharedPaymentStatus.FAILED);
+          this.assertPaymentTransitionOrConflict(payment.status, SharedPaymentStatus.FAILED);
           await tx.payment.update({
             where: { id: payment.id },
             data: { status: SharedPaymentStatus.FAILED },
@@ -2021,8 +2063,8 @@ export class PaymentsService {
             paymentId: payment.id,
             providerKey: params.providerKey,
             eventType: params.eventType,
-            providerTransactionId: params.providerTransactionId,
-            deliveryId: params.deliveryId,
+            providerTransactionId: normalizedProviderTransactionId,
+            deliveryId: normalizedDeliveryId,
             status: SharedPaymentStatus.FAILED,
             rawProviderStatus: params.rawProviderStatus,
             amount: new Prisma.Decimal(expectedAmountStr),
@@ -2033,11 +2075,13 @@ export class PaymentsService {
           },
         });
 
+        let nextBookingPaymentStatus = booking.paymentStatus;
         if (
           booking.paymentStatus === SharedPaymentStatus.UNPAID ||
           booking.paymentStatus === SharedPaymentStatus.PENDING
         ) {
-          assertPaymentTransition(booking.paymentStatus, SharedPaymentStatus.FAILED);
+          this.assertPaymentTransitionOrConflict(booking.paymentStatus, SharedPaymentStatus.FAILED);
+          nextBookingPaymentStatus = SharedPaymentStatus.FAILED;
           await tx.booking.update({
             where: { id: booking.id },
             data: { paymentStatus: SharedPaymentStatus.FAILED },
@@ -2076,7 +2120,7 @@ export class PaymentsService {
                 tripId: booking.tripId,
                 driverId: booking.trip?.driverId ?? null,
                 status: booking.status,
-                paymentStatus: SharedPaymentStatus.FAILED,
+                paymentStatus: nextBookingPaymentStatus,
                 updatedAt: params.nowUtc.toISOString(),
               },
               notification: {
@@ -2171,6 +2215,49 @@ export class PaymentsService {
       payment,
       booking: payment.booking,
     };
+  }
+
+  private async invokePaymentGateway<T>(
+    call: () => Promise<T>,
+    unavailableMessage: string,
+  ): Promise<T> {
+    try {
+      return await call();
+    } catch (error) {
+      const mapped = toHttpExceptionFromPaymentError(error);
+      if (mapped) throw mapped;
+      throw new ServiceUnavailableException({
+        errorCode: 'PAYMENT_PROVIDER_UNAVAILABLE',
+        message: unavailableMessage,
+      });
+    }
+  }
+
+  private assertTransitionOrConflict<T extends string>(
+    assertFn: (from: T, to: T) => void,
+    from: T,
+    to: T,
+    entityLabelAr: string,
+  ): void {
+    try {
+      assertFn(from, to);
+    } catch (err) {
+      if (err instanceof InvalidStateTransitionError) {
+        throw new ConflictException({
+          errorCode: 'INVALID_STATE_TRANSITION',
+          message: `انتقال حالة ${entityLabelAr} غير صالح (${from} -> ${to})`,
+        });
+      }
+      throw err;
+    }
+  }
+
+  private assertPaymentTransitionOrConflict(from: PaymentStatus, to: PaymentStatus): void {
+    this.assertTransitionOrConflict(assertPaymentTransition, from, to, 'الدفع');
+  }
+
+  private assertBookingTransitionOrConflict(from: BookingStatus, to: BookingStatus): void {
+    this.assertTransitionOrConflict(assertBookingTransition, from, to, 'الحجز');
   }
 
   private assertBookingEligibleForPayment(
