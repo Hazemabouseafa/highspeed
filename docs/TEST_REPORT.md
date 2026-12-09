@@ -9,7 +9,7 @@
 
 ## 1. Executive Summary
 
-All automated build, schema validation, static typechecking, strict zero-warning ESLint, unit/integration test suites (`396` tests across `32` test files: `31` Vitest specs + `1` Node test runner suite), compiled API/Worker dry-boot checks, static security & RBAC controller audits (`31` controllers / `96` routes), and the expanded **231-check 10-viewport + mobile landscape Playwright RTL E2E matrix** exited **`0`** with **0 failures, 0 skipped tests, 0 console/page errors, and 0 horizontal overflow**.
+All automated build, schema validation, static typechecking, strict zero-warning ESLint, unit/integration test suites (`397` tests across `32` test files: `31` Vitest specs + `1` Node test runner suite), compiled API/Worker dry-boot checks, static TypeScript AST security & RBAC controller audits (`31` controller files / `32` `@Controller` classes / `96` routes), and the expanded **231-check 10-viewport + mobile landscape Playwright RTL E2E matrix** exited **`0`** with **0 failures, 0 skipped tests, 0 console/page errors, and 0 horizontal overflow**.
 
 > [!IMPORTANT]
 > **Honest Runtime Environment Boundary:** The local Windows verification host has **no Docker daemon, live PostgreSQL + PostGIS instance, or Redis server** running. Accordingly, database migrations, PostGIS spatial SQL execution, PostgreSQL `EXCLUDE USING gist` exclusion constraints under multi-connection concurrency, BullMQ runtime workers, Socket.IO Redis adapter scaling, real `iTrack` GPS polling, live merchant payment gateway webhooks, and Staging VPS Coolify backup/restore drills remain **Pending Staging/Docker Execution** (detailed in Section 7).
@@ -28,7 +28,7 @@ Every verification command below ran **after** the final code/test edit (`Custom
 | **Worker Dry-Run Boot Smoke** | `SKIP_WORKER_CONNECT_ON_BOOT=true node apps/worker/dist/main.js --dry-run` | `Worker health HTTP server listening on 0.0.0.0:4001`, `Worker booted with SKIP_WORKER_CONNECT_ON_BOOT=true`, `Worker shutdown complete` | `0` |
 | **Monorepo Typecheck** | `pnpm.cmd -r typecheck` (`tsc --noEmit` across all 5 TS workspaces) | 5/5 passed (`config`, `shared`, `api`, `worker`, `web`) | `0` |
 | **Monorepo Lint** | `pnpm.cmd -r lint` (`eslint . --max-warnings 0` across all 5 TS workspaces) | 5/5 passed with 0 errors and 0 warnings | `0` |
-| **Workspace Vitest Suite** | `pnpm.cmd -r test` | 31 test files passed, **385/385 tests passed** (0 failed, 0 skipped) | `0` |
+| **Workspace Vitest Suite** | `pnpm.cmd -r test` | 31 test files passed, **386/386 tests passed** (0 failed, 0 skipped) | `0` |
 | **Infrastructure Config Suite** | `node infra/tests/infra-config.test.mjs` | 1 suite passed, **11/11 tests passed** (0 failed, 0 skipped) | `0` |
 | **Playwright RTL E2E Matrix** | `pnpm.cmd --filter @smart-fleet/web test:e2e` | **231/231 checks passed** against `next start`, 0 console/page errors, 0 horizontal overflow | `0` |
 
@@ -42,11 +42,11 @@ Every verification command below ran **after** the final code/test edit (`Custom
 |---|---|---:|---:|---:|---:|
 | `@smart-fleet/config` | Vitest v4.1.12 | 1 | 4 | 0 | 0 |
 | `@smart-fleet/shared` | Vitest v4.1.12 | 7 | 131 | 0 | 0 |
-| `@smart-fleet/api` | Vitest v4.1.12 | 16 | 149 | 0 | 0 |
+| `@smart-fleet/api` | Vitest v4.1.12 | 16 | 150 | 0 | 0 |
 | `@smart-fleet/worker` | Vitest v4.1.12 | 1 | 17 | 0 | 0 |
 | `@smart-fleet/web` | Vitest v4.1.12 + jsdom | 6 | 84 | 0 | 0 |
 | `infra` | `node --test` | 1 | 11 | 0 | 0 |
-| **Automated Unit / Integration Total** | — | **32** | **396** | **0** | **0** |
+| **Automated Unit / Integration Total** | — | **32** | **397** | **0** | **0** |
 | `@smart-fleet/web` (E2E) | `playwright-core` + `next start` | 1 (`responsive-design-system.mjs`) | **231 checks** | **0** | **0** |
 
 ### 3.2 Per-File Verbatim Counts
@@ -63,11 +63,11 @@ Every verification command below ran **after** the final code/test edit (`Custom
 - `packages/shared/test/state-machines.test.ts`: **73 passed** (`BookingStatus`, `PaymentStatus`, `TripStatus`, `TripRequestStatus` exhaustive transition matrix)
 - `packages/shared/test/schemas.test.ts`: **33 passed** (Zod `.strict()` validation, Egypt phone normalization, `FULL_VEHICLE` / `SEAT` rules)
 
-#### `apps/api` (149/149)
+#### `apps/api` (150/150)
 - `apps/api/test/auth-rbac.spec.ts`: **13 passed**
 - `apps/api/test/booking-concurrency-security.spec.ts`: **8 passed**
 - `apps/api/test/bookings.spec.ts`: **13 passed**
-- `apps/api/test/env-security.spec.ts`: **11 passed** (includes Phase 6 static security & 31-controller / 96-route RBAC scan)
+- `apps/api/test/env-security.spec.ts`: **12 passed** (includes TypeScript AST static scanner self-checks + Phase 6 static SQL/secrets & 31-controller-file / 32-class / 96-route RBAC scan)
 - `apps/api/test/fleet-assignments.spec.ts`: **9 passed**
 - `apps/api/test/gps.spec.ts`: **12 passed**
 - `apps/api/test/health.controller.spec.ts`: **8 passed**
@@ -130,25 +130,25 @@ Executed against a real compiled Next.js 15.5.29 production server (`next start`
 | **Admin Portal (Core 6 Routes)** | `/admin`, `/admin/map`, `/admin/vehicles`, `/admin/bookings`, `/admin/payments`, `/admin/settings` | All 11 viewports (`320..1440` + `844x390`) | **66** | `ResponsiveDataView` uses stacked mobile cards (`table: block`, `thead: none`) at `320..430px` and semantic `role="region"` `tabindex="0"` desktop tables (`table: table`, visible `thead`) at `768..1440px` + `844x390`; mobile Admin `<dialog>` drawer open/close at `320px` & `768px` |
 | **Admin Portal (Remaining 13 of 19 Routes)** | `/admin/trips`, `/admin/route-stops`, `/admin/pricing`, `/admin/roles`, `/admin/trip-requests`, `/admin/drivers`, `/admin/routes`, `/admin/customers`, `/admin/reports`, `/admin/notifications`, `/admin/gps-integration`, `/admin/payment-settings`, `/admin/audit-logs` | `320x640`, `768x1024`, `1440x900` | **39** | Same RTL, `>= 44px` touch target, zero overflow, and `ResponsiveDataView` container-query invariants across all remaining 13 routes (all 19 `/admin/*` routes verified) |
 | **Admin Interactive Filter & `<dialog>` Flows** | `/admin/bookings` (filter + cancel `<dialog>`), `/admin/vehicles` (assign `<dialog>`) | `375x812`, `1280x800` | **2** | Status filter `#bookings-status` + `تطبيق التصفية`, native `<dialog open>` renders with `scrollWidth <= clientWidth`, `>= 44px` dialog submit CTA, clean close & feedback banner |
-| **Total Playwright E2E Checks** | **30 unique routes across all 3 portals** | **10 Portrait + Landscape** | **231** | **231 passed, 0 console/page errors, 0 horizontal overflow** |
+| **Total Playwright E2E Checks** | **31 unique routes across all 3 portals** (`8` Customer/Public incl. `/bookings/[id]` + `4` Driver + `19` Admin) | **10 Portrait + Landscape** | **231** | **231 passed, 0 console/page errors, 0 horizontal overflow** |
 
 ---
 
 ## 6. Security & Static Audit Summary
 
-All 5 static security invariants are enforced deterministically in `apps/api/test/env-security.spec.ts` (`Phase 6 Static Security & Controller RBAC Audit`) and passed in the final `pnpm.cmd -r test` run:
+All 5 static security invariants (plus synthetic scanner self-checks) are enforced deterministically via TypeScript AST & regex checks in `apps/api/test/env-security.spec.ts` (`Phase 6 Static Security & Controller RBAC Audit`) and passed in the final `pnpm.cmd -r test` run:
 
 1. **Zero Unsafe Raw SQL (`apps/api/src`, `apps/worker/src`):**
-   - `0` occurrences of `$queryRawUnsafe` or `$executeRawUnsafe` in `apps/api/src`. All spatial and locking queries (`MatchingSqlRepository`, `RoutesService`, `lockRowForUpdate`) use parameterized Prisma `$queryRaw` tagged templates or bound `$1` parameters.
-   - `0` occurrences of unparameterized `${...}` template interpolation across all `14` `.query(...)` calls in `apps/worker/src/jobs/*.ts` (`expiry-sweep`, `gps-poll`, `gps-retention-pruner`, `gps-staleness-sweep`), `db.ts`, and `worker.runtime.ts`.
+   - `0` occurrences of `$queryRawUnsafe`, `$executeRawUnsafe`, `Prisma.raw`, or non-tagged `$queryRaw(...)` / `$executeRaw(...)` calls in `apps/api/src`. All `23` raw SQL invocations (`19` `$queryRaw` + `4` `$executeRaw` across `prisma-locks.ts`, `prisma.service.ts`, `gps.sql.ts`, `matching.sql.ts`, `routes.sql.ts`, `trips.sql.ts`, and `trip-requests.sql.ts`) are verified via TypeScript AST to be tagged template literals using bound parameters.
+   - `0` occurrences of unparameterized `${...}` template interpolation, string concatenation, or non-literal SQL arguments across all **`36` SQL-executing `.query(...)` / `.query<T>(...)` call sites across `apps/worker/src` (`38` total `.query` calls including the `2` typed parameterized wrapper pass-throughs `pool.query(sql, ...)` / `client.query(sql, ...)` in `common/db.ts`)**, covering ALL worker job files (`expiry-sweep.processor.ts`, `fixed-trip-scheduler.processor.ts`, `gps-poll.processor.ts`, `gps-retention-pruner.processor.ts`, `gps-staleness-sweep.processor.ts`, `gps-thresholds.ts`), `common/db.ts`, and `worker.runtime.ts`.
 2. **Zero `localStorage` Token/Secret Persistence (`apps/web/src`):**
    - `0` references to `localStorage` anywhere in `apps/web/src`. Access tokens stay strictly in memory (`api-client.ts`), refresh tokens stay in `HttpOnly` `SameSite=Lax` cookies (`sf_refresh_token`), and only non-sensitive UI search drafts use `sessionStorage` (`draft-storage.ts`).
 3. **Zero Server Secret Exposure (`apps/web/src`):**
-   - `0` references to `ITRACK_API_KEY`, `ITRACK_PASSWORD`, `PAYMENT_WEBHOOK_SECRET`, `GOOGLE_MAPS_SERVER_API_KEY`, `JWT_SECRET`, `JWT_REFRESH_SECRET`, or `JWT_ACCESS_SECRET` in `apps/web/src`.
+   - `0` references to `ITRACK_API_KEY`, `ITRACK_USERNAME`, `ITRACK_PASSWORD`, `ITRACK_WEBHOOK_SECRET`, `ITRACK_BASE_URL`, `ITRACK_AUTH_MODE`, `PAYMENT_WEBHOOK_SECRET`, `GOOGLE_MAPS_SERVER_API_KEY`, `JWT_SECRET`, `JWT_REFRESH_SECRET`, or `JWT_ACCESS_SECRET` in `apps/web/src`.
 4. **Zero Legacy Vendor Coupling (`apps/`, `packages/`):**
    - `0` references to legacy `Sha7nawy` branding or vendor adapters across `apps/` and `packages/`.
 5. **100% Controller Route Authorization Coverage (`apps/api/src/modules/`):**
-   - Scanned all **31 NestJS controllers** and **96 HTTP routes** under `apps/api/src/modules/`:
+   - Parsed via TypeScript AST across all **31 NestJS controller files** (`32` `@Controller` classes) and **96 HTTP routes** under `apps/api/src/modules/`, inspecting each class's and each handler method's own contiguous decorator block without adjacent-method bleed:
      - **13 `@Public()` routes** (`GET /health`, `GET /ready`, `GET /settings/public`, `GET /routes`, `GET /routes/:id`, `GET /trips`, `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`, `POST /matching/search` with `@OptionalAuth()`, `POST /bookings/quote` with `@OptionalAuth()`, and `POST /webhooks/payments/:providerKey` protected by raw-body `HMAC-SHA256` + timestamp + replay guard).
      - **83 authenticated routes** — every single one enforces explicit `@Roles(...)` **and** `@RequirePermissions(...)`, cross-checked against `docs/PERMISSIONS_MATRIX.md` (`0` unprotected routes).
    - Global guard chain `ThrottlerGuard -> JwtAuthGuard -> RolesGuard -> PermissionsGuard` plus `OwnershipService` (`assertCustomerOwns`, `assertDriverOwns`) and Socket.IO `RealtimeGateway` JWT/room ownership enforcement are verified in `auth-rbac.spec.ts` and `realtime.spec.ts`.
@@ -159,6 +159,8 @@ All 5 static security invariants are enforced deterministically in `apps/api/tes
 3. **`apps/api/src/modules/matching/matching.sql.ts` & `apps/api/test/matching.spec.ts`:** Bounded `bv."reserved_from" < (${params.nowUtc}::timestamptz + interval '2 hours')` alongside `bv."reserved_to" > ${params.nowUtc}::timestamptz` in `findFlexibleVehicleCandidates` so future full-vehicle reservations beyond the 2-hour immediate flexible window do not falsely lock vehicles now (verified in `matching.spec.ts`).
 4. **`apps/api/test/booking-concurrency-security.spec.ts`:** Added explicit zero-amount (`amount: '0.00'`) refund rejection assertion (`400 PAYMENT_VALIDATION_ERROR`) in test case `5e` matching its refund boundary spec comment verbatim.
 5. **`apps/web/test/admin-portal.spec.tsx`:** Added clean `.unmount()` between sequential page mounts inside multi-step tests and explicit `15_000` timeouts on heavy multi-page integration cases to eliminate transient 5000ms parallel CPU contention timeouts on Windows.
+6. **`apps/api/test/env-security.spec.ts`:** Replaced regex line-slice heuristics with TypeScript AST scanners (`scanApiSqlSafety`, `scanWorkerSqlQueries`, `scanWebClientSecurity`, `scanControllerRbac`) plus synthetic self-checks: flags `Prisma.raw`, `$queryRawUnsafe`, `$executeRawUnsafe`, and non-tagged `$queryRaw(...)` / `$executeRaw(...)`; parses generic worker `.query<T>(...)` calls and non-literal SQL expressions across all `36` SQL-executing call sites (`38` total `.query` calls incl. `2` `common/db.ts` pass-throughs); adds `ITRACK_WEBHOOK_SECRET`, `ITRACK_USERNAME`, `ITRACK_BASE_URL`, and `ITRACK_AUTH_MODE` to `apps/web/src` checks; and parses contiguous per-class / per-method decorator blocks without adjacent-method bleed across all `31` controller files (`32` `@Controller` classes / `96` routes).
+7. **`apps/web/e2e/responsive-design-system.mjs`:** Updated interactive customer (`/book` expanded `BottomSheet` -> `/bookings/[id]`), driver (`/driver/payments` cash `ConfirmDialog`), and admin (`/admin/bookings` & `/admin/vehicles` modal flows) checks to measure and report actual DOM `documentElement.scrollWidth`, `clientWidth`, `lang`, and `dir` rather than passing `viewport.width` literals.
 
 ---
 

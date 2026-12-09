@@ -1714,14 +1714,28 @@ async function run() {
         throw new Error(`/book authenticated CTA height ${ctaBox?.height}px < 48px at ${viewport.width}x${viewport.height}`);
       }
 
+      let bookFlowMetrics;
       if (viewport.width < 768) {
         const handle = page.getByTestId('bottom-sheet-handle');
         await handle.click();
-        const expandedOverflow = await page.evaluate(
-          () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
-        );
-        if (expandedOverflow) {
-          throw new Error(`/book @ ${viewport.width}x${viewport.height}: horizontal overflow with expanded BottomSheet`);
+        bookFlowMetrics = await page.evaluate(() => ({
+          scrollWidth: document.documentElement.scrollWidth,
+          clientWidth: document.documentElement.clientWidth,
+        }));
+        if (bookFlowMetrics.scrollWidth > bookFlowMetrics.clientWidth) {
+          throw new Error(
+            `/book @ ${viewport.width}x${viewport.height}: horizontal overflow with expanded BottomSheet (${bookFlowMetrics.scrollWidth} > ${bookFlowMetrics.clientWidth})`,
+          );
+        }
+      } else {
+        bookFlowMetrics = await page.evaluate(() => ({
+          scrollWidth: document.documentElement.scrollWidth,
+          clientWidth: document.documentElement.clientWidth,
+        }));
+        if (bookFlowMetrics.scrollWidth > bookFlowMetrics.clientWidth) {
+          throw new Error(
+            `/book @ ${viewport.width}x${viewport.height}: horizontal overflow (${bookFlowMetrics.scrollWidth} > ${bookFlowMetrics.clientWidth})`,
+          );
         }
       }
 
@@ -1753,7 +1767,7 @@ async function run() {
         viewport: `${viewport.width}x${viewport.height}`,
         lang: detailMetrics.lang,
         dir: detailMetrics.dir,
-        scrollWidth: detailMetrics.scrollWidth,
+        scrollWidth: Math.max(bookFlowMetrics.scrollWidth, detailMetrics.scrollWidth),
         clientWidth: detailMetrics.clientWidth,
         minTargetHeight: Math.round(ctaBox.height * 10) / 10,
         errors: 0,
@@ -1873,6 +1887,15 @@ async function run() {
           await page.getByRole('button', { name: 'تحصيل نقدي مؤكد' }).click();
           const dialog = page.locator('dialog[open]');
           await dialog.waitFor({ state: 'visible', timeout: 3000 });
+          const cashModalMetrics = await page.evaluate(() => ({
+            scrollWidth: document.documentElement.scrollWidth,
+            clientWidth: document.documentElement.clientWidth,
+          }));
+          if (cashModalMetrics.scrollWidth > cashModalMetrics.clientWidth) {
+            throw new Error(
+              `/driver/payments @ 320x640: overflow with open ConfirmDialog (${cashModalMetrics.scrollWidth} > ${cashModalMetrics.clientWidth})`,
+            );
+          }
           const receiptInput = page.locator('#cash-receipt-ref');
           await receiptInput.fill('REC-QA-320');
           await page.getByRole('button', { name: 'تأكيد التحصيل النقدي' }).click();
@@ -2119,11 +2142,21 @@ async function run() {
       const cancelDialog = page.locator('dialog[open]');
       await cancelDialog.waitFor({ state: 'visible', timeout: 3000 });
 
-      const modalOverflow = await page.evaluate(
-        () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
-      );
-      if (modalOverflow) {
-        throw new Error(`/admin/bookings @ ${viewport.width}x${viewport.height}: overflow with open <dialog>`);
+      const cancelModalMetrics = await page.evaluate(() => ({
+        lang: document.documentElement.getAttribute('lang'),
+        dir: document.documentElement.getAttribute('dir'),
+        scrollWidth: document.documentElement.scrollWidth,
+        clientWidth: document.documentElement.clientWidth,
+      }));
+      if (cancelModalMetrics.lang !== 'ar' || cancelModalMetrics.dir !== 'rtl') {
+        throw new Error(
+          `/admin/bookings @ ${viewport.width}x${viewport.height}: expected lang="ar" dir="rtl" with open <dialog>, got lang="${cancelModalMetrics.lang}" dir="${cancelModalMetrics.dir}"`,
+        );
+      }
+      if (cancelModalMetrics.scrollWidth > cancelModalMetrics.clientWidth) {
+        throw new Error(
+          `/admin/bookings @ ${viewport.width}x${viewport.height}: overflow with open <dialog> (${cancelModalMetrics.scrollWidth} > ${cancelModalMetrics.clientWidth})`,
+        );
       }
 
       await cancelDialog.getByLabel(/سبب الإلغاء/).fill('إلغاء تشغيلي للتحقق');
@@ -2143,14 +2176,35 @@ async function run() {
       await page.getByRole('button', { name: 'تعيين سائق' }).click();
       const assignDialog = page.locator('dialog[open]');
       await assignDialog.waitFor({ state: 'visible', timeout: 3000 });
-      const assignOverflow = await page.evaluate(
-        () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
-      );
-      if (assignOverflow) {
-        throw new Error(`/admin/vehicles @ ${viewport.width}x${viewport.height}: overflow with open <dialog>`);
+      const assignModalMetrics = await page.evaluate(() => ({
+        lang: document.documentElement.getAttribute('lang'),
+        dir: document.documentElement.getAttribute('dir'),
+        scrollWidth: document.documentElement.scrollWidth,
+        clientWidth: document.documentElement.clientWidth,
+      }));
+      if (assignModalMetrics.lang !== 'ar' || assignModalMetrics.dir !== 'rtl') {
+        throw new Error(
+          `/admin/vehicles @ ${viewport.width}x${viewport.height}: expected lang="ar" dir="rtl" with open <dialog>, got lang="${assignModalMetrics.lang}" dir="${assignModalMetrics.dir}"`,
+        );
+      }
+      if (assignModalMetrics.scrollWidth > assignModalMetrics.clientWidth) {
+        throw new Error(
+          `/admin/vehicles @ ${viewport.width}x${viewport.height}: overflow with open <dialog> (${assignModalMetrics.scrollWidth} > ${assignModalMetrics.clientWidth})`,
+        );
       }
       await assignDialog.getByRole('button', { name: 'إلغاء' }).click();
       await assignDialog.waitFor({ state: 'hidden', timeout: 3000 });
+      const postCloseMetrics = await page.evaluate(() => ({
+        lang: document.documentElement.getAttribute('lang'),
+        dir: document.documentElement.getAttribute('dir'),
+        scrollWidth: document.documentElement.scrollWidth,
+        clientWidth: document.documentElement.clientWidth,
+      }));
+      if (postCloseMetrics.scrollWidth > postCloseMetrics.clientWidth) {
+        throw new Error(
+          `/admin/vehicles @ ${viewport.width}x${viewport.height}: overflow after closing <dialog> (${postCloseMetrics.scrollWidth} > ${postCloseMetrics.clientWidth})`,
+        );
+      }
 
       if (consoleErrors.length > 0 || pageErrors.length > 0) {
         throw new Error(
@@ -2161,10 +2215,14 @@ async function run() {
       results.push({
         route: '/admin/bookings & /admin/vehicles (interactive)',
         viewport: `${viewport.width}x${viewport.height}`,
-        lang: 'ar',
-        dir: 'rtl',
-        scrollWidth: viewport.width,
-        clientWidth: viewport.width,
+        lang: postCloseMetrics.lang,
+        dir: postCloseMetrics.dir,
+        scrollWidth: Math.max(
+          cancelModalMetrics.scrollWidth,
+          assignModalMetrics.scrollWidth,
+          postCloseMetrics.scrollWidth,
+        ),
+        clientWidth: postCloseMetrics.clientWidth,
         minTargetHeight: Math.round(confirmBox.height * 10) / 10,
         errors: 0,
       });
