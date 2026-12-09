@@ -124,8 +124,14 @@ export function CustomerBookingPortal({
   const [catalogError, setCatalogError] = useState<string | null>(null);
 
   const [selectedTripId, setSelectedTripId] = useState<string | null>(null);
-  const [pickupStopId, setPickupStopId] = useState<string>('');
-  const [dropoffStopId, setDropoffStopId] = useState<string>('');
+  const [pickupStopSelection, setPickupStopSelection] = useState<{
+    routeId: string;
+    stopId: string;
+  } | null>(null);
+  const [dropoffStopSelection, setDropoffStopSelection] = useState<{
+    routeId: string;
+    stopId: string;
+  } | null>(null);
   const [quote, setQuote] = useState<BookingQuoteResponseDto | null>(null);
   const [quoteLoading, setQuoteLoading] = useState(false);
 
@@ -139,6 +145,11 @@ export function CustomerBookingPortal({
   const [reloadNonce, setReloadNonce] = useState(0);
 
   const hydratedQueryRef = useRef('');
+  const selectedTripIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    selectedTripIdRef.current = selectedTripId;
+  }, [selectedTripId]);
 
   // Hydrate initial search query params passed from `/` quick-search without touching geolocation
   const querySignature = searchParams.toString();
@@ -269,11 +280,25 @@ export function CustomerBookingPortal({
         const bookableTrips = tripsRes.items.filter((trip) =>
           isBookableFixedTrip(trip, draft.bookingType, seatParam),
         );
-        setSelectedTripId((current) => {
-          if (current && bookableTrips.some((t) => t.id === current)) {
-            return current;
-          }
-          return bookableTrips[0]?.id ?? null;
+        const currentSelected = selectedTripIdRef.current;
+        const nextTripId =
+          currentSelected && bookableTrips.some((t) => t.id === currentSelected)
+            ? currentSelected
+            : (bookableTrips[0]?.id ?? null);
+        const nextTrip = bookableTrips.find((t) => t.id === nextTripId) ?? null;
+        const nextRouteId = nextTrip ? nextTrip.routeId : draft.selectedRouteId;
+        const nextRoute = nextRouteId
+          ? (routesRes.items.find((r) => r.id === nextRouteId) ?? null)
+          : null;
+
+        setSelectedTripId(nextTripId);
+        setPickupStopSelection((prev) => {
+          if (!prev || !nextRoute || prev.routeId !== nextRoute.id) return null;
+          return nextRoute.stops.some((s) => s.id === prev.stopId && s.pickupAllowed) ? prev : null;
+        });
+        setDropoffStopSelection((prev) => {
+          if (!prev || !nextRoute || prev.routeId !== nextRoute.id) return null;
+          return nextRoute.stops.some((s) => s.id === prev.stopId && s.dropoffAllowed) ? prev : null;
         });
       } catch (err) {
         if (!active || (err instanceof DOMException && err.name === 'AbortError')) return;
@@ -308,9 +333,15 @@ export function CustomerBookingPortal({
     [selectedTripId, trips],
   );
 
+  const selectedTripAvailable = useMemo(() => {
+    if (!selectedTrip) return false;
+    const seatParam = draft.bookingType === BookingType.FULL_VEHICLE ? 1 : draft.seatCount;
+    return isBookableFixedTrip(selectedTrip, draft.bookingType, seatParam);
+  }, [draft.bookingType, draft.seatCount, selectedTrip]);
+
   const selectedRoute = useMemo(() => {
-    const targetRouteId = selectedTrip?.routeId ?? draft.selectedRouteId;
-    return routes.find((r) => r.id === targetRouteId) ?? routes[0] ?? null;
+    const targetRouteId = selectedTrip ? selectedTrip.routeId : draft.selectedRouteId;
+    return targetRouteId ? (routes.find((r) => r.id === targetRouteId) ?? null) : null;
   }, [draft.selectedRouteId, routes, selectedTrip]);
 
   const pickupStops = useMemo(
@@ -318,35 +349,50 @@ export function CustomerBookingPortal({
     [selectedRoute],
   );
   const effectivePickupStopId = useMemo(() => {
-    if (pickupStops.length === 0) return '';
-    return pickupStops.some((s) => s.id === pickupStopId) ? pickupStopId : pickupStops[0]!.id;
-  }, [pickupStopId, pickupStops]);
+    if (!selectedRoute || pickupStops.length === 0) return '';
+    if (
+      pickupStopSelection &&
+      pickupStopSelection.routeId === selectedRoute.id &&
+      pickupStops.some((s) => s.id === pickupStopSelection.stopId)
+    ) {
+      return pickupStopSelection.stopId;
+    }
+    return pickupStops[0]!.id;
+  }, [pickupStopSelection, pickupStops, selectedRoute]);
 
   const dropoffStops = useMemo(() => {
+    if (!selectedRoute) return [];
     const pickupOrder =
       pickupStops.find((s) => s.id === effectivePickupStopId)?.stopOrder ?? -1;
-    return (selectedRoute?.stops ?? []).filter(
+    return selectedRoute.stops.filter(
       (s) => s.dropoffAllowed && s.stopOrder > pickupOrder,
     );
   }, [effectivePickupStopId, pickupStops, selectedRoute]);
 
   const effectiveDropoffStopId = useMemo(() => {
-    if (dropoffStops.length === 0) return '';
-    return dropoffStops.some((s) => s.id === dropoffStopId)
-      ? dropoffStopId
-      : dropoffStops[0]!.id;
-  }, [dropoffStopId, dropoffStops]);
+    if (!selectedRoute || dropoffStops.length === 0) return '';
+    if (
+      dropoffStopSelection &&
+      dropoffStopSelection.routeId === selectedRoute.id &&
+      dropoffStops.some((s) => s.id === dropoffStopSelection.stopId)
+    ) {
+      return dropoffStopSelection.stopId;
+    }
+    return dropoffStops[0]!.id;
+  }, [dropoffStopSelection, dropoffStops, selectedRoute]);
 
   // Fetch authoritative server quote whenever booking parameters change
   useEffect(() => {
-    if (draft.tripKind === TripKind.FIXED_ROUTE && !selectedTrip) {
-      return;
-    }
-
     let active = true;
     const controller = new AbortController();
 
     async function fetchQuote() {
+      if (draft.tripKind === TripKind.FIXED_ROUTE && (!selectedTrip || !selectedTripAvailable)) {
+        setQuoteLoading(false);
+        setQuote(null);
+        return;
+      }
+
       setQuoteLoading(true);
       try {
         const res =
@@ -403,6 +449,7 @@ export function CustomerBookingPortal({
     effectiveDropoffStopId,
     effectivePickupStopId,
     selectedTrip,
+    selectedTripAvailable,
   ]);
 
   // Strict privacy: Geolocation executes ONLY when user explicitly taps "استخدام موقعي الحالي"
@@ -585,10 +632,13 @@ export function CustomerBookingPortal({
   const matchingQuote = useMemo(() => {
     if (!quote || quote.tripKind !== draft.tripKind) return null;
     if (draft.tripKind === TripKind.FIXED_ROUTE) {
-      if (!selectedTrip || quote.tripId !== selectedTrip.id) return null;
+      if (!selectedTrip || !selectedTripAvailable || quote.tripId !== selectedTrip.id) return null;
     }
     return quote;
-  }, [draft.tripKind, quote, selectedTrip]);
+  }, [draft.tripKind, quote, selectedTrip, selectedTripAvailable]);
+
+  const isQuoteLoading =
+    quoteLoading && (draft.tripKind !== TripKind.FIXED_ROUTE || selectedTripAvailable);
 
   const computedTotalAmount = useMemo(() => {
     if (matchingQuote?.totalAmount) return matchingQuote.totalAmount;
@@ -740,7 +790,7 @@ export function CustomerBookingPortal({
                   ? 'حجز الخطوط الثابتة'
                   : 'طلب رحلة مرنة'
               }
-              subtitle={quoteLoading ? 'جارٍ تسعير الطلب' : undefined}
+              subtitle={isQuoteLoading ? 'جارٍ تسعير الطلب' : undefined}
               className="md:h-auto md:max-h-[calc(100dvh-100px)] md:rounded-card-lg"
               footer={
                 <BookingStickyCta
@@ -947,7 +997,11 @@ export function CustomerBookingPortal({
                       <select
                         id="route-filter"
                         value={draft.selectedRouteId}
-                        onChange={(e) => updateDraft({ selectedRouteId: e.target.value })}
+                        onChange={(e) => {
+                          updateDraft({ selectedRouteId: e.target.value });
+                          setPickupStopSelection(null);
+                          setDropoffStopSelection(null);
+                        }}
                         className="sf-input w-full min-w-0 px-3 text-base"
                       >
                         <option value="">جميع الخطوط النشطة</option>
@@ -1074,6 +1128,10 @@ export function CustomerBookingPortal({
                   onSelectTrip={(trip) => {
                     setSelectedTripId(trip.id);
                     setConflictError(null);
+                    if (trip.routeId !== selectedTrip?.routeId) {
+                      setPickupStopSelection(null);
+                      setDropoffStopSelection(null);
+                    }
                   }}
                   onRetry={() => setReloadNonce((n) => n + 1)}
                   onSwitchToFlexible={() => updateDraft({ tripKind: TripKind.FLEXIBLE_TRIP })}
@@ -1089,7 +1147,11 @@ export function CustomerBookingPortal({
                       <select
                         id="pickup-stop-select"
                         value={effectivePickupStopId}
-                        onChange={(e) => setPickupStopId(e.target.value)}
+                        onChange={(e) => {
+                          if (!selectedRoute) return;
+                          setPickupStopSelection({ routeId: selectedRoute.id, stopId: e.target.value });
+                          setDropoffStopSelection(null);
+                        }}
                         className="sf-input w-full min-w-0 px-3 text-base"
                       >
                         {pickupStops.map((stop) => (
@@ -1106,7 +1168,10 @@ export function CustomerBookingPortal({
                       <select
                         id="dropoff-stop-select"
                         value={effectiveDropoffStopId}
-                        onChange={(e) => setDropoffStopId(e.target.value)}
+                        onChange={(e) => {
+                          if (!selectedRoute) return;
+                          setDropoffStopSelection({ routeId: selectedRoute.id, stopId: e.target.value });
+                        }}
                         className="sf-input w-full min-w-0 px-3 text-base"
                       >
                         {dropoffStops.map((stop) => (

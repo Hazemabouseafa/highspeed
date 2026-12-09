@@ -310,6 +310,7 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     clearAccessToken();
   });
 
@@ -1114,10 +1115,31 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
         });
       }
       if (url.endsWith('/realtime/snapshot')) {
+        const isActiveBooking =
+          currentBooking.status === BookingStatus.PENDING ||
+          currentBooking.status === BookingStatus.CONFIRMED;
         return jsonResponse({
           role: UserRole.CUSTOMER,
           generatedAtUtc: new Date().toISOString(),
-          bookings: [],
+          bookings: isActiveBooking
+            ? [
+                {
+                  bookingId: BOOKING_UUID,
+                  bookingCode: currentBooking.bookingCode,
+                  tripId: TRIP_OPEN_UUID,
+                  bookingType: BookingType.SEAT,
+                  status: currentBooking.status,
+                  paymentMethod: currentBooking.paymentMethod,
+                  paymentStatus: currentBooking.paymentStatus,
+                  seatCount: currentBooking.seatCount,
+                  totalAmount: currentBooking.totalAmount,
+                  currency: currentBooking.currency,
+                  holdExpiresAt: currentBooking.holdExpiresAt,
+                  confirmedAt: currentBooking.confirmedAt,
+                  createdAt: currentBooking.createdAt,
+                },
+              ]
+            : [],
           trackedTrips: [],
         });
       }
@@ -1399,7 +1421,23 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
         return jsonResponse({
           role: UserRole.CUSTOMER,
           generatedAtUtc: new Date().toISOString(),
-          bookings: [],
+          bookings: [
+            {
+              bookingId: BOOKING_UUID,
+              bookingCode: pendingBooking.bookingCode,
+              tripId: TRIP_OPEN_UUID,
+              bookingType: BookingType.SEAT,
+              status: pendingBooking.status,
+              paymentMethod: pendingBooking.paymentMethod,
+              paymentStatus: pendingBooking.paymentStatus,
+              seatCount: pendingBooking.seatCount,
+              totalAmount: pendingBooking.totalAmount,
+              currency: pendingBooking.currency,
+              holdExpiresAt: pendingBooking.holdExpiresAt,
+              confirmedAt: pendingBooking.confirmedAt,
+              createdAt: pendingBooking.createdAt,
+            },
+          ],
           trackedTrips: [],
         });
       }
@@ -1493,5 +1531,875 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
     await waitFor(() => {
       expect(screen.getByText(/تم تأكيد الدفع بنجاح/)).toBeInTheDocument();
     });
+  });
+
+  it('never falls back to routes[0] stops when trip routeId is absent from routes, when unselected, or when switching routes', async () => {
+    setAccessToken('customer_jwt_token');
+    mockPathname = '/book';
+
+    const ROUTE_B_UUID = '11111111-1111-4111-8111-111111111112';
+    const STOP_1B_UUID = '44444444-4444-4444-8444-444444444449';
+    const STOP_B1_UUID = '44444444-4444-4444-8444-444444444443';
+    const STOP_B2_UUID = '44444444-4444-4444-8444-444444444444';
+    const TRIP_B_UUID = '22222222-2222-4222-8222-222222222223';
+    const TRIP_ORPHAN_ROUTE_UUID = '22222222-2222-4222-8222-222222222224';
+    const ABSENT_ROUTE_UUID = '99999999-9999-4999-8999-999999999999';
+
+    const routesList = [
+      {
+        ...SAMPLE_ROUTES[0]!,
+        stops: [
+          SAMPLE_ROUTES[0]!.stops[0]!,
+          {
+            id: STOP_1B_UUID,
+            routeId: ROUTE_UUID,
+            stopOrder: 2,
+            nameAr: 'محطة زهراء المعادي',
+            nameEn: 'Zahraa Maadi',
+            latitude: 29.97,
+            longitude: 31.29,
+            estimatedOffsetMinutes: 10,
+            pickupAllowed: true,
+            dropoffAllowed: false,
+          },
+          {
+            ...SAMPLE_ROUTES[0]!.stops[1]!,
+            stopOrder: 3,
+          },
+        ],
+      },
+      {
+        ...SAMPLE_ROUTES[0]!,
+        id: ROUTE_B_UUID,
+        code: 'CAIRO-NASR-OCT',
+        nameAr: 'مدينة نصر — 6 أكتوبر',
+        nameEn: 'Nasr City - 6th October',
+        originNameAr: 'مدينة نصر',
+        destinationNameAr: '6 أكتوبر',
+        stops: [
+          {
+            id: STOP_B1_UUID,
+            routeId: ROUTE_B_UUID,
+            stopOrder: 1,
+            nameAr: 'محطة رابعة',
+            nameEn: 'Rabaa Station',
+            latitude: 30.066,
+            longitude: 31.325,
+            estimatedOffsetMinutes: 0,
+            pickupAllowed: true,
+            dropoffAllowed: false,
+          },
+          {
+            id: STOP_B2_UUID,
+            routeId: ROUTE_B_UUID,
+            stopOrder: 2,
+            nameAr: 'محطة الحصري',
+            nameEn: 'Hosary Station',
+            latitude: 29.972,
+            longitude: 30.943,
+            estimatedOffsetMinutes: 50,
+            pickupAllowed: false,
+            dropoffAllowed: true,
+          },
+        ],
+      },
+    ];
+
+    let returnTrips = false;
+    const quotePayloads: Array<Record<string, unknown>> = [];
+    const bookingPayloads: Array<Record<string, unknown>> = [];
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/settings/public')) return jsonResponse(SAMPLE_BRANDING);
+      if (url.endsWith('/auth/me')) return jsonResponse({ user: SAMPLE_CUSTOMER });
+      if (url.includes('/routes')) {
+        return jsonResponse({ items: routesList, total: 2, page: 1, limit: 20, totalPages: 1 });
+      }
+      if (url.includes('/trips')) {
+        const items = returnTrips
+          ? [
+              SAMPLE_TRIPS[0]!,
+              {
+                ...SAMPLE_TRIPS[0]!,
+                id: TRIP_B_UUID,
+                routeId: ROUTE_B_UUID,
+                originNameAr: 'مدينة نصر',
+                destinationNameAr: '6 أكتوبر',
+                route: {
+                  id: ROUTE_B_UUID,
+                  code: 'CAIRO-NASR-OCT',
+                  nameAr: 'مدينة نصر — 6 أكتوبر',
+                  nameEn: 'Nasr City - 6th October',
+                  estimatedDurationMinutes: 50,
+                },
+              },
+              {
+                ...SAMPLE_TRIPS[0]!,
+                id: TRIP_ORPHAN_ROUTE_UUID,
+                routeId: ABSENT_ROUTE_UUID,
+                originNameAr: 'شبرا',
+                destinationNameAr: 'العاصمة الإدارية',
+                route: {
+                  id: ABSENT_ROUTE_UUID,
+                  code: 'CAIRO-SHUBRA-NAC',
+                  nameAr: 'شبرا — العاصمة الإدارية',
+                  nameEn: 'Shubra - NAC',
+                  estimatedDurationMinutes: 60,
+                },
+              },
+            ]
+          : [];
+        return jsonResponse({ items, total: items.length, page: 1, limit: 20, totalPages: 1 });
+      }
+      if (url.endsWith('/matching/search')) {
+        return jsonResponse({
+          etaSource: 'GOOGLE_ROUTES',
+          degradedMode: false,
+          degradedReason: null,
+          generatedAtUtc: new Date().toISOString(),
+          totalCandidates: 0,
+          eligibleCount: 0,
+          excludedCount: 0,
+          results: [],
+        });
+      }
+      if (url.endsWith('/bookings/quote')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        quotePayloads.push(body);
+        return jsonResponse({
+          pricingSource: 'FIXED_TRIP',
+          pricingRuleId: null,
+          tripId: body.tripId,
+          tripKind: TripKind.FIXED_ROUTE,
+          bookingType: body.bookingType,
+          seatCount: body.seatCount ?? 1,
+          unitPrice: '85.00',
+          totalAmount: '85.00',
+          currency: 'EGP',
+          availableSeats: 14,
+          distanceKm: null,
+        });
+      }
+      if (url.endsWith('/bookings') && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>;
+        bookingPayloads.push(body);
+        return jsonResponse(
+          {
+            id: BOOKING_UUID,
+            bookingCode: 'SF-NOSTOP1',
+            customerId: SAMPLE_CUSTOMER.id,
+            tripId: String(body.tripId),
+            tripRequestId: null,
+            bookingType: body.bookingType,
+            status: BookingStatus.CONFIRMED,
+            paymentMethod: body.paymentMethod,
+            paymentStatus: PaymentStatus.UNPAID,
+            seatCount: 1,
+            unitPrice: '85.00',
+            totalAmount: '85.00',
+            currency: 'EGP',
+            pickupStopId: body.pickupStopId ?? null,
+            dropoffStopId: body.dropoffStopId ?? null,
+            pickupAddress: 'شبرا',
+            dropoffAddress: 'العاصمة الإدارية',
+            notes: null,
+            holdExpiresAt: null,
+            confirmedAt: new Date().toISOString(),
+            cancelledAt: null,
+            cancellationReason: null,
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+            seatNumbers: [1],
+            trip: null,
+            pickupStop: null,
+            dropoffStop: null,
+            vehicleAllocation: null,
+            statusHistory: [],
+            cancellationQuote: null,
+          },
+          201,
+        );
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { container } = render(
+      <AuthProvider>
+        <BookPage />
+      </AuthProvider>,
+    );
+
+    // 1. Unselected FIXED_ROUTE mode (0 trips, no route filter): must NOT show routes[0] stops on map or selectors
+    await waitFor(() => {
+      expect(screen.getByText(/لا توجد رحلات ثابتة متاحة بهذه المعايير/)).toBeInTheDocument();
+    });
+    expect(container.querySelectorAll('[data-stop-order]').length).toBe(0);
+    expect(screen.queryByLabelText(/محطة الركوب/)).not.toBeInTheDocument();
+    expect(quotePayloads).toHaveLength(0);
+
+    // 2. Load trips including ROUTE_A, ROUTE_B, and TRIP_ORPHAN_ROUTE_UUID (whose routeId is absent from routes)
+    returnTrips = true;
+    fireEvent.change(screen.getByLabelText(/تاريخ الرحلة/), { target: { value: '2026-12-20' } });
+
+    await waitFor(() => {
+      expect(screen.getByLabelText(/محطة الركوب/)).toBeInTheDocument();
+    });
+
+    // Pick non-default stop STOP_1B_UUID on ROUTE_A
+    fireEvent.change(screen.getByLabelText(/محطة الركوب/), { target: { value: STOP_1B_UUID } });
+    await waitFor(() => {
+      expect(quotePayloads.some((q) => q.tripId === TRIP_OPEN_UUID && q.pickupStopId === STOP_1B_UUID)).toBe(true);
+    });
+
+    // Switch to TRIP_B (ROUTE_B) -> must NOT leak STOP_1B_UUID or ROUTE_A stops
+    const selectButtons = screen.getAllByRole('button', { name: /اختيار هذه الرحلة|الرحلة محددة للحجز/ });
+    fireEvent.click(selectButtons[1]!);
+    await waitFor(() => {
+      const tripBQuote = [...quotePayloads].reverse().find((q) => q.tripId === TRIP_B_UUID);
+      expect(tripBQuote).toBeDefined();
+      expect(tripBQuote?.pickupStopId).toBe(STOP_B1_UUID);
+      expect(tripBQuote?.dropoffStopId).toBe(STOP_B2_UUID);
+    });
+
+    // Switch to TRIP_ORPHAN_ROUTE_UUID (routeId absent from routes) -> must NOT fall back to routes[0] stops
+    const orphanSelectButtons = screen.getAllByRole('button', {
+      name: /اختيار هذه الرحلة|الرحلة محددة للحجز/,
+    });
+    fireEvent.click(orphanSelectButtons[2]!);
+
+    await waitFor(() => {
+      const orphanQuote = [...quotePayloads]
+        .reverse()
+        .find((q) => q.tripId === TRIP_ORPHAN_ROUTE_UUID);
+      expect(orphanQuote).toBeDefined();
+      expect(orphanQuote).not.toHaveProperty('pickupStopId');
+      expect(orphanQuote).not.toHaveProperty('dropoffStopId');
+    });
+    expect(screen.queryByLabelText(/محطة الركوب/)).not.toBeInTheDocument();
+    expect(container.querySelectorAll('[data-stop-order]').length).toBe(0);
+
+    fireEvent.click(screen.getByRole('button', { name: /تأكيد الحجز/ }));
+    await waitFor(() => {
+      expect(bookingPayloads).toHaveLength(1);
+    });
+    expect(bookingPayloads[0]!.tripId).toBe(TRIP_ORPHAN_ROUTE_UUID);
+    expect(bookingPayloads[0]).not.toHaveProperty('pickupStopId');
+    expect(bookingPayloads[0]).not.toHaveProperty('dropoffStopId');
+  });
+
+  it('clears stale quoteLoading ("جارٍ تسعير الطلب") and stale quote when returning to FIXED_ROUTE without an available trip', async () => {
+    mockPathname = '/book';
+
+    let resolveFlexibleQuote: ((res: Response) => void) | null = null;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/settings/public')) return jsonResponse(SAMPLE_BRANDING);
+      if (url.includes('/routes')) {
+        return jsonResponse({ items: SAMPLE_ROUTES, total: 1, page: 1, limit: 20, totalPages: 1 });
+      }
+      if (url.includes('/trips')) {
+        return jsonResponse({ items: [], total: 0, page: 1, limit: 20, totalPages: 1 });
+      }
+      if (url.endsWith('/matching/search')) {
+        return jsonResponse({
+          etaSource: 'ESTIMATED_FALLBACK',
+          degradedMode: true,
+          degradedReason: 'MAPS_KEY_MISSING',
+          generatedAtUtc: new Date().toISOString(),
+          totalCandidates: 0,
+          eligibleCount: 0,
+          excludedCount: 0,
+          results: [],
+        });
+      }
+      if (url.endsWith('/bookings/quote')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        if (body.tripKind === TripKind.FLEXIBLE_TRIP) {
+          return new Promise<Response>((resolve) => {
+            resolveFlexibleQuote = resolve;
+          });
+        }
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <AuthProvider>
+        <BookPage />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: /الرحلات المرنة/ })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('tab', { name: /الرحلات المرنة/ }));
+    await waitFor(() => {
+      expect(screen.getByText('جارٍ تسعير الطلب')).toBeInTheDocument();
+    });
+
+    // Switch back to FIXED_ROUTE while flexible quote is still in flight and selectedTrip is null
+    fireEvent.click(screen.getByRole('tab', { name: /الخطوط الثابتة/ }));
+
+    expect(screen.queryByText('جارٍ تسعير الطلب')).not.toBeInTheDocument();
+
+    // Even if the stale promise later resolves, stale quote banner must remain cleared
+    if (resolveFlexibleQuote) {
+      await act(async () => {
+        resolveFlexibleQuote!(
+          jsonResponse({
+            pricingSource: 'PRICING_RULE',
+            pricingRuleId: null,
+            tripId: null,
+            tripKind: TripKind.FLEXIBLE_TRIP,
+            bookingType: BookingType.SEAT,
+            seatCount: 1,
+            unitPrice: '150.00',
+            totalAmount: '150.00',
+            currency: 'EGP',
+            availableSeats: null,
+            distanceKm: '12.00',
+          }),
+        );
+      });
+    }
+    expect(screen.queryByText('جارٍ تسعير الطلب')).not.toBeInTheDocument();
+    expect(screen.queryByText(/التسعير التقديري للرحلة المرنة/)).not.toBeInTheDocument();
+  });
+
+  it('refreshes booking detail when customer realtime snapshot omits an active PENDING or CONFIRMED booking', async () => {
+    setAccessToken('customer_jwt_token');
+    mockPathname = `/bookings/${BOOKING_UUID}`;
+    mockRouteParams = { id: BOOKING_UUID };
+
+    let currentBooking: CustomerBookingDetailDto = {
+      id: BOOKING_UUID,
+      bookingCode: 'SF-SNAP01',
+      customerId: SAMPLE_CUSTOMER.id,
+      tripId: TRIP_OPEN_UUID,
+      tripRequestId: null,
+      bookingType: BookingType.SEAT,
+      status: BookingStatus.CONFIRMED,
+      paymentMethod: PaymentMethod.ONLINE,
+      paymentStatus: PaymentStatus.PAID,
+      seatCount: 1,
+      unitPrice: '85.00',
+      totalAmount: '85.00',
+      currency: 'EGP',
+      pickupStopId: STOP_1_UUID,
+      dropoffStopId: STOP_2_UUID,
+      pickupAddress: 'محطة المعادي',
+      dropoffAddress: 'محطة التسعين التجمع الخامس',
+      notes: null,
+      holdExpiresAt: null,
+      confirmedAt: new Date().toISOString(),
+      cancelledAt: null,
+      cancellationReason: null,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      seatNumbers: [1],
+      trip: {
+        id: TRIP_OPEN_UUID,
+        tripKind: TripKind.FIXED_ROUTE,
+        status: TripStatus.READY,
+        routeId: ROUTE_UUID,
+        originNameAr: 'المعادي',
+        originLat: 29.9602,
+        originLng: 31.2569,
+        destinationNameAr: 'التجمع الخامس',
+        destinationLat: 30.0074,
+        destinationLng: 31.4913,
+        scheduledDepartureAt: '2026-12-10T08:00:00.000Z',
+        scheduledArrivalAt: '2026-12-10T08:35:00.000Z',
+        totalSeatCapacity: 14,
+        bookedSeatsCount: 1,
+        availableSeats: 13,
+        route: SAMPLE_ROUTES[0]!,
+      },
+      pickupStop: SAMPLE_ROUTES[0]!.stops[0]!,
+      dropoffStop: SAMPLE_ROUTES[0]!.stops[1]!,
+      vehicleAllocation: null,
+      statusHistory: [],
+      cancellationQuote: null,
+    };
+
+    let includeInSnapshot = true;
+    let detailFetchCount = 0;
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/settings/public')) return jsonResponse(SAMPLE_BRANDING);
+      if (url.endsWith('/auth/me')) return jsonResponse({ user: SAMPLE_CUSTOMER });
+      if (url.endsWith(`/bookings/${BOOKING_UUID}`)) {
+        detailFetchCount += 1;
+        return jsonResponse(currentBooking);
+      }
+      if (url.includes(`/bookings/${BOOKING_UUID}/payment-status`)) {
+        return jsonResponse({
+          bookingId: BOOKING_UUID,
+          bookingCode: currentBooking.bookingCode,
+          bookingStatus: currentBooking.status,
+          paymentMethod: currentBooking.paymentMethod,
+          paymentStatus: currentBooking.paymentStatus,
+          totalAmount: '85.00',
+          currency: 'EGP',
+          holdExpiresAt: null,
+          confirmedAt: currentBooking.confirmedAt,
+          latestPayment: null,
+          payments: [],
+        });
+      }
+      if (url.endsWith('/realtime/snapshot')) {
+        return jsonResponse({
+          role: UserRole.CUSTOMER,
+          generatedAtUtc: new Date().toISOString(),
+          bookings: includeInSnapshot
+            ? [
+                {
+                  bookingId: BOOKING_UUID,
+                  bookingCode: currentBooking.bookingCode,
+                  tripId: TRIP_OPEN_UUID,
+                  bookingType: BookingType.SEAT,
+                  status: currentBooking.status,
+                  paymentMethod: currentBooking.paymentMethod,
+                  paymentStatus: currentBooking.paymentStatus,
+                  seatCount: 1,
+                  totalAmount: '85.00',
+                  currency: 'EGP',
+                  holdExpiresAt: null,
+                  confirmedAt: currentBooking.confirmedAt,
+                  createdAt: currentBooking.createdAt,
+                },
+              ]
+            : [],
+          trackedTrips: [],
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { container } = render(
+      <AuthProvider>
+        <BookingDetailPage />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('SF-SNAP01')).toBeInTheDocument();
+    });
+    expect(detailFetchCount).toBe(1);
+
+    // Booking expires/cancels offline, and reconnect snapshot no longer includes it in active bookings
+    currentBooking = {
+      ...currentBooking,
+      status: BookingStatus.CANCELLED,
+      cancelledAt: new Date().toISOString(),
+    };
+    includeInSnapshot = false;
+
+    const socket = mockSocketRegistry.at(-1)!;
+    act(() => {
+      socket.__trigger('realtime:snapshot', {
+        role: UserRole.CUSTOMER,
+        generatedAtUtc: new Date().toISOString(),
+        bookings: [],
+        trackedTrips: [],
+      });
+    });
+
+    await waitFor(() => {
+      expect(detailFetchCount).toBe(2);
+      expect(container.querySelector('[data-status-domain="booking"]')).toHaveTextContent(
+        BOOKING_STATUS_META.CANCELLED.labelAr,
+      );
+    });
+  });
+
+  it('blocks unsafe javascript: and /\\ payment URLs in HOSTED_LINK and REDIRECT and shows an Arabic error alert', async () => {
+    setAccessToken('customer_jwt_token');
+    mockPathname = `/bookings/${BOOKING_UUID}`;
+    mockRouteParams = { id: BOOKING_UUID };
+
+    const pendingBooking: CustomerBookingDetailDto = {
+      id: BOOKING_UUID,
+      bookingCode: 'SF-UNSAFEURL',
+      customerId: SAMPLE_CUSTOMER.id,
+      tripId: TRIP_OPEN_UUID,
+      tripRequestId: null,
+      bookingType: BookingType.SEAT,
+      status: BookingStatus.PENDING,
+      paymentMethod: PaymentMethod.ONLINE,
+      paymentStatus: PaymentStatus.UNPAID,
+      seatCount: 1,
+      unitPrice: '85.00',
+      totalAmount: '85.00',
+      currency: 'EGP',
+      pickupStopId: STOP_1_UUID,
+      dropoffStopId: STOP_2_UUID,
+      pickupAddress: 'محطة المعادي',
+      dropoffAddress: 'محطة التسعين التجمع الخامس',
+      notes: null,
+      holdExpiresAt: new Date(Date.now() + 600_000).toISOString(),
+      confirmedAt: null,
+      cancelledAt: null,
+      cancellationReason: null,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      seatNumbers: [5],
+      trip: null,
+      pickupStop: null,
+      dropoffStop: null,
+      vehicleAllocation: null,
+      statusHistory: [],
+      cancellationQuote: null,
+    };
+
+    let attempt = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/settings/public')) return jsonResponse(SAMPLE_BRANDING);
+      if (url.endsWith('/auth/me')) return jsonResponse({ user: SAMPLE_CUSTOMER });
+      if (url.endsWith(`/bookings/${BOOKING_UUID}`)) return jsonResponse(pendingBooking);
+      if (url.includes(`/bookings/${BOOKING_UUID}/payment-status`)) {
+        return jsonResponse({
+          bookingId: BOOKING_UUID,
+          bookingCode: pendingBooking.bookingCode,
+          bookingStatus: pendingBooking.status,
+          paymentMethod: pendingBooking.paymentMethod,
+          paymentStatus: pendingBooking.paymentStatus,
+          totalAmount: '85.00',
+          currency: 'EGP',
+          holdExpiresAt: pendingBooking.holdExpiresAt,
+          confirmedAt: null,
+          latestPayment: null,
+          payments: [],
+        });
+      }
+      if (url.endsWith(`/bookings/${BOOKING_UUID}/payments`) && init?.method === 'POST') {
+        attempt += 1;
+        if (attempt === 1) {
+          return jsonResponse(
+            {
+              paymentId: PAYMENT_UUID,
+              bookingId: BOOKING_UUID,
+              merchantOrderId: 'SFP-XSS-1',
+              providerKey: 'paymob_iframe',
+              amount: '85.00',
+              currency: 'EGP',
+              status: 'PENDING',
+              nextAction: {
+                type: 'HOSTED_LINK',
+                paymentUrl: 'javascript:alert(1)',
+                providerToken: 'tok_bad',
+                expiresAtUtc: new Date(Date.now() + 300_000).toISOString(),
+                allowedMethods: ['CARD'],
+                supportsCancel: true,
+              },
+            },
+            201,
+          );
+        }
+        if (attempt === 2) {
+          return jsonResponse(
+            {
+              paymentId: PAYMENT_UUID,
+              bookingId: BOOKING_UUID,
+              merchantOrderId: 'SFP-REDIR-BAD',
+              providerKey: 'fawry_redirect',
+              amount: '85.00',
+              currency: 'EGP',
+              status: 'PENDING',
+              nextAction: {
+                type: 'REDIRECT',
+                redirectUrl: '/\\evil.example.com/phish',
+                httpMethod: 'GET',
+                expiresAtUtc: new Date(Date.now() + 300_000).toISOString(),
+              },
+            },
+            201,
+          );
+        }
+        return jsonResponse(
+          {
+            paymentId: PAYMENT_UUID,
+            bookingId: BOOKING_UUID,
+            merchantOrderId: 'SFP-HOSTED-SLASH',
+            providerKey: 'paymob_iframe',
+            amount: '85.00',
+            currency: 'EGP',
+            status: 'PENDING',
+            nextAction: {
+              type: 'HOSTED_LINK',
+              paymentUrl: '/\\evil.example.com/hosted',
+              providerToken: 'tok_bad2',
+              expiresAtUtc: new Date(Date.now() + 300_000).toISOString(),
+              allowedMethods: ['CARD'],
+              supportsCancel: true,
+            },
+          },
+          201,
+        );
+      }
+      if (url.endsWith('/realtime/snapshot')) {
+        return jsonResponse({
+          role: UserRole.CUSTOMER,
+          generatedAtUtc: new Date().toISOString(),
+          bookings: [
+            {
+              bookingId: BOOKING_UUID,
+              bookingCode: pendingBooking.bookingCode,
+              tripId: TRIP_OPEN_UUID,
+              bookingType: BookingType.SEAT,
+              status: pendingBooking.status,
+              paymentMethod: pendingBooking.paymentMethod,
+              paymentStatus: pendingBooking.paymentStatus,
+              seatCount: 1,
+              totalAmount: '85.00',
+              currency: 'EGP',
+              holdExpiresAt: pendingBooking.holdExpiresAt,
+              confirmedAt: null,
+              createdAt: pendingBooking.createdAt,
+            },
+          ],
+          trackedTrips: [],
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { container } = render(
+      <AuthProvider>
+        <BookingDetailPage />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('SF-UNSAFEURL')).toBeInTheDocument();
+    });
+
+    // 1. javascript: in HOSTED_LINK
+    fireEvent.click(screen.getByRole('button', { name: /بدء الدفع الإلكتروني/ }));
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/غير صالح|غير آمن/);
+    });
+    expect(screen.queryByRole('link', { name: /فتح رابط الدفع الإلكتروني/ })).not.toBeInTheDocument();
+    expect(container.querySelector('a[href^="javascript:"]')).toBeNull();
+
+    // 2. /\evil.example.com in REDIRECT
+    fireEvent.click(screen.getByRole('button', { name: /بدء الدفع الإلكتروني/ }));
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/غير صالح|غير آمن/);
+    });
+    expect(screen.queryByRole('link', { name: /المتابعة إلى بوابة الدفع/ })).not.toBeInTheDocument();
+    expect(container.querySelector('a[href^="/\\\\"]')).toBeNull();
+
+    // 3. /\evil.example.com in HOSTED_LINK
+    fireEvent.click(screen.getByRole('button', { name: /بدء الدفع الإلكتروني/ }));
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/غير صالح|غير آمن/);
+    });
+    expect(screen.queryByRole('link', { name: /فتح رابط الدفع الإلكتروني/ })).not.toBeInTheDocument();
+  });
+
+  it('filters /bookings across tabs and cancels an OPEN flexible TripRequest via ConfirmDialog', async () => {
+    setAccessToken('customer_jwt_token');
+    mockPathname = '/bookings';
+
+    const baseBooking = {
+      customerId: SAMPLE_CUSTOMER.id,
+      tripId: TRIP_OPEN_UUID,
+      tripRequestId: null,
+      bookingType: BookingType.SEAT,
+      paymentMethod: PaymentMethod.CASH,
+      paymentStatus: PaymentStatus.UNPAID,
+      seatCount: 1,
+      unitPrice: '85.00',
+      totalAmount: '85.00',
+      currency: 'EGP',
+      pickupStopId: STOP_1_UUID,
+      dropoffStopId: STOP_2_UUID,
+      pickupAddress: 'محطة المعادي',
+      dropoffAddress: 'محطة التسعين التجمع الخامس',
+      notes: null,
+      holdExpiresAt: null,
+      confirmedAt: new Date().toISOString(),
+      cancelledAt: null,
+      cancellationReason: null,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      seatNumbers: [1],
+      trip: null,
+    };
+
+    const bookingsItems = [
+      { ...baseBooking, id: 'b-upcoming', bookingCode: 'SF-UP01', status: BookingStatus.CONFIRMED },
+      { ...baseBooking, id: 'b-past', bookingCode: 'SF-PAST02', status: BookingStatus.COMPLETED },
+      { ...baseBooking, id: 'b-cancel', bookingCode: 'SF-CANC03', status: BookingStatus.CANCELLED },
+    ];
+
+    const openRequest = {
+      id: REQUEST_UUID,
+      customerId: SAMPLE_CUSTOMER.id,
+      bookingType: BookingType.FULL_VEHICLE,
+      seatCount: 1,
+      status: TripRequestStatus.OPEN,
+      pickupAddress: 'الزمالك',
+      pickupLat: 30.06,
+      pickupLng: 31.22,
+      destinationAddress: 'مطار القاهرة',
+      destinationLat: 30.12,
+      destinationLng: 31.4,
+      requestedPickupAt: new Date().toISOString(),
+      preferredPaymentMethod: PaymentMethod.CASH,
+      quotedPrice: '420.00',
+      currency: 'EGP',
+      notes: null,
+      expiresAt: new Date(Date.now() + 900_000).toISOString(),
+      driverAssigned: false,
+      acceptedAt: null,
+      rejectionReason: null,
+      tripId: null,
+      booking: null,
+      version: 1,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    let cancelledCalls = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/settings/public')) return jsonResponse(SAMPLE_BRANDING);
+      if (url.endsWith('/auth/me')) return jsonResponse({ user: SAMPLE_CUSTOMER });
+      if (url.includes('/bookings/me')) {
+        return jsonResponse({ items: bookingsItems, total: 3, page: 1, limit: 20, totalPages: 1 });
+      }
+      if (url.includes('/trip-requests/me')) {
+        return jsonResponse({ items: [openRequest], total: 1, page: 1, limit: 20, totalPages: 1 });
+      }
+      if (url.endsWith(`/trip-requests/${REQUEST_UUID}/cancel`) && init?.method === 'POST') {
+        cancelledCalls += 1;
+        return jsonResponse({
+          ...openRequest,
+          status: TripRequestStatus.CANCELLED,
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <AuthProvider>
+        <BookingsPage />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('SF-UP01')).toBeInTheDocument();
+      expect(screen.getByText('SF-PAST02')).toBeInTheDocument();
+      expect(screen.getByText('SF-CANC03')).toBeInTheDocument();
+      expect(screen.getByText('الزمالك')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('tab', { name: 'القادمة' }));
+    expect(screen.getByText('SF-UP01')).toBeInTheDocument();
+    expect(screen.queryByText('SF-PAST02')).not.toBeInTheDocument();
+    expect(screen.queryByText('SF-CANC03')).not.toBeInTheDocument();
+    expect(screen.queryByText('الزمالك')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'السابقة' }));
+    expect(screen.getByText('SF-PAST02')).toBeInTheDocument();
+    expect(screen.queryByText('SF-UP01')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'الملغاة' }));
+    expect(screen.getByText('SF-CANC03')).toBeInTheDocument();
+    expect(screen.queryByText('SF-PAST02')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'الطلبات المرنة' }));
+    expect(screen.queryByText('SF-CANC03')).not.toBeInTheDocument();
+    expect(screen.getByText('الزمالك')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /إلغاء الطلب/ }));
+    const dialog = document.querySelector('dialog[open]') as HTMLDialogElement;
+    expect(dialog).not.toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: /تأكيد الإلغاء/ }));
+
+    await waitFor(() => {
+      expect(cancelledCalls).toBe(1);
+      expect(screen.getByText(TRIP_REQUEST_STATUS_META.CANCELLED.labelAr)).toBeInTheDocument();
+    });
+  });
+
+  it('automatically polls GET /payment-status?refresh=true every 4s in PaymentReturnClient while PENDING and stops once PAID', async () => {
+    vi.useFakeTimers();
+    setAccessToken('customer_jwt_token');
+    mockPathname = `/bookings/${BOOKING_UUID}/payment-return`;
+    mockRouteParams = { id: BOOKING_UUID };
+    mockSearchParamsString = 'status=paid';
+
+    let serverStatus: PaymentStatus = PaymentStatus.PENDING;
+    let statusCalls = 0;
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/settings/public')) return jsonResponse(SAMPLE_BRANDING);
+      if (url.endsWith('/auth/me')) return jsonResponse({ user: SAMPLE_CUSTOMER });
+      if (url.includes(`/bookings/${BOOKING_UUID}/payment-status`)) {
+        statusCalls += 1;
+        return jsonResponse({
+          bookingId: BOOKING_UUID,
+          bookingCode: 'SF-POLL01',
+          bookingStatus:
+            serverStatus === PaymentStatus.PAID ? BookingStatus.CONFIRMED : BookingStatus.PENDING,
+          paymentMethod: PaymentMethod.ONLINE,
+          paymentStatus: serverStatus,
+          totalAmount: '85.00',
+          currency: 'EGP',
+          holdExpiresAt: new Date(Date.now() + 300_000).toISOString(),
+          confirmedAt: serverStatus === PaymentStatus.PAID ? new Date().toISOString() : null,
+          latestPayment: null,
+          payments: [],
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <AuthProvider>
+        <PaymentReturnPage />
+      </AuthProvider>,
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(statusCalls).toBe(1);
+    expect(screen.getByText(PAYMENT_STATUS_META.PENDING.labelAr)).toBeInTheDocument();
+
+    serverStatus = PaymentStatus.PAID;
+
+    // Before 4s elapsed, no automatic poll should have fired yet
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3900);
+    });
+    expect(statusCalls).toBe(1);
+
+    // At 4000ms, automatic poll fires and renders PAID state without manual button click
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(statusCalls).toBe(2);
+    expect(screen.getByText(/تم تأكيد الدفع بنجاح/)).toBeInTheDocument();
+
+    // Once PAID, automatic polling stops cleanly
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(8000);
+    });
+    expect(statusCalls).toBe(2);
   });
 });

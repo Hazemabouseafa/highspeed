@@ -21,7 +21,172 @@ const VIEWPORTS = [
   { width: 1440, height: 900 },
 ];
 
-const ROUTES = ['/', '/design-system'];
+const ROUTES = ['/', '/design-system', '/book', '/trips', '/bookings', '/login', '/register'];
+
+const MOCK_PUBLIC_BRANDING = {
+  companyName: 'الأسطول الذكي للنقل',
+  logoUrl: null,
+  contactPhone: '+201099887766',
+  contactEmail: 'care@smartfleet.eg',
+  supportWhatsapp: '+201099887766',
+  currency: 'EGP',
+  timezone: 'Africa/Cairo',
+  defaultLocale: 'ar',
+  holdTtlSeconds: 600,
+  cancellationCutoffMinutes: 60,
+};
+
+const MOCK_PUBLIC_ROUTE = {
+  id: '11111111-1111-4111-8111-111111111111',
+  code: 'CAIRO-MAADI-NC5',
+  nameAr: 'المعادي — التجمع الخامس',
+  nameEn: 'Maadi - 5th Settlement',
+  originNameAr: 'المعادي',
+  originLat: 29.9602,
+  originLng: 31.2569,
+  destinationNameAr: 'التجمع الخامس',
+  destinationLat: 30.0074,
+  destinationLng: 31.4913,
+  encodedPolyline: null,
+  estimatedDistanceMeters: 22400,
+  estimatedDurationMinutes: 35,
+  seatPrice: '85.00',
+  fullVehiclePrice: '720.00',
+  defaultSeatCapacity: 14,
+  scheduleDays: [0, 1, 2, 3, 4, 5, 6],
+  departureTimes: ['08:00', '14:00'],
+  stops: [
+    {
+      id: '44444444-4444-4444-8444-444444444441',
+      routeId: '11111111-1111-4111-8111-111111111111',
+      stopOrder: 1,
+      nameAr: 'محطة المعادي',
+      nameEn: 'Maadi Station',
+      latitude: 29.9602,
+      longitude: 31.2569,
+      estimatedOffsetMinutes: 0,
+      pickupAllowed: true,
+      dropoffAllowed: false,
+    },
+    {
+      id: '44444444-4444-4444-8444-444444444442',
+      routeId: '11111111-1111-4111-8111-111111111111',
+      stopOrder: 2,
+      nameAr: 'محطة التسعين التجمع الخامس',
+      nameEn: '90th St Station',
+      latitude: 30.0074,
+      longitude: 31.4913,
+      estimatedOffsetMinutes: 35,
+      pickupAllowed: false,
+      dropoffAllowed: true,
+    },
+  ],
+};
+
+const MOCK_PUBLIC_TRIP = {
+  id: '22222222-2222-4222-8222-222222222222',
+  tripKind: 'FIXED_ROUTE',
+  status: 'SCHEDULED',
+  routeId: MOCK_PUBLIC_ROUTE.id,
+  originNameAr: 'المعادي',
+  originLat: 29.9602,
+  originLng: 31.2569,
+  destinationNameAr: 'التجمع الخامس',
+  destinationLat: 30.0074,
+  destinationLng: 31.4913,
+  scheduledDepartureAt: '2026-12-10T08:00:00.000Z',
+  scheduledArrivalAt: '2026-12-10T08:35:00.000Z',
+  totalSeatCapacity: 14,
+  availableSeats: 14,
+  seatPrice: '85.00',
+  fullVehiclePrice: '720.00',
+  allowSeatBooking: true,
+  allowFullVehicleBooking: true,
+  route: {
+    id: MOCK_PUBLIC_ROUTE.id,
+    code: MOCK_PUBLIC_ROUTE.code,
+    nameAr: MOCK_PUBLIC_ROUTE.nameAr,
+    nameEn: MOCK_PUBLIC_ROUTE.nameEn,
+    estimatedDurationMinutes: 35,
+  },
+};
+
+async function installPublicApiMocks(context) {
+  await context.route('**/api/v1/**', async (route) => {
+    const url = route.request().url();
+    const json = (body, status = 200) =>
+      route.fulfill({
+        status,
+        contentType: 'application/json',
+        body: JSON.stringify(body),
+      });
+
+    if (url.endsWith('/settings/public')) {
+      await json(MOCK_PUBLIC_BRANDING);
+      return;
+    }
+    if (url.includes('/routes')) {
+      await json({ items: [MOCK_PUBLIC_ROUTE], total: 1, page: 1, limit: 50, totalPages: 1 });
+      return;
+    }
+    if (url.includes('/trips')) {
+      await json({ items: [MOCK_PUBLIC_TRIP], total: 1, page: 1, limit: 50, totalPages: 1 });
+      return;
+    }
+    if (url.endsWith('/matching/search')) {
+      await json({
+        etaSource: 'ESTIMATED_FALLBACK',
+        degradedMode: true,
+        degradedReason: 'MAPS_KEY_MISSING',
+        generatedAtUtc: new Date().toISOString(),
+        totalCandidates: 1,
+        eligibleCount: 1,
+        excludedCount: 0,
+        results: [
+          {
+            vehicleId: '88888888-8888-4888-8888-888888888881',
+            tripId: MOCK_PUBLIC_TRIP.id,
+            tripKind: 'FIXED_ROUTE',
+            tripStatus: 'SCHEDULED',
+            scheduledDepartureAt: MOCK_PUBLIC_TRIP.scheduledDepartureAt,
+            route: MOCK_PUBLIC_ROUTE,
+            vehicle: { make: 'Toyota', model: 'HiAce', vehicleType: 'MICROBUS', seatCapacity: 14 },
+            eligible: true,
+            exclusionReasons: [],
+            score: 0.91,
+            pickupDistanceMeters: 400,
+            detourMeters: 200,
+            etaMinutes: 11,
+            etaSource: 'ESTIMATED_FALLBACK',
+            corridorAlignmentScore: 0.95,
+            availableSeats: 14,
+            quotedPriceEgp: '85.00',
+            locationFreshness: 'LIVE',
+            lastGpsRecordedAt: new Date(Date.now() - 25_000).toISOString(),
+          },
+        ],
+      });
+      return;
+    }
+    if (url.endsWith('/bookings/quote')) {
+      await json({
+        pricingSource: 'FIXED_TRIP',
+        pricingRuleId: null,
+        tripId: MOCK_PUBLIC_TRIP.id,
+        tripKind: 'FIXED_ROUTE',
+        bookingType: 'SEAT',
+        seatCount: 1,
+        unitPrice: '85.00',
+        totalAmount: '85.00',
+        currency: 'EGP',
+        availableSeats: 14,
+        distanceKm: null,
+      });
+      return;
+    }
+    await json({}, 200);
+  });
+}
 
 function resolveChromiumPath() {
   const candidates = [
@@ -116,6 +281,7 @@ async function run() {
           viewport,
           locale: 'ar-EG',
         });
+        await installPublicApiMocks(context);
         const page = await context.newPage();
         const consoleErrors = [];
         const pageErrors = [];
@@ -131,6 +297,10 @@ async function run() {
 
         await page.goto(`${baseUrl}${route}`, { waitUntil: 'load' });
         await page.evaluate(() => document.fonts.ready);
+        if (route === '/book' || route === '/trips') {
+          await page.getByTestId('booking-sticky-cta').waitFor({ state: 'visible', timeout: 5000 });
+          await page.locator('[aria-label="الرحلات الثابتة المتاحة"]').waitFor({ state: 'visible', timeout: 5000 });
+        }
 
         const metrics = await page.evaluate(() => {
           const doc = document.documentElement;
@@ -141,9 +311,15 @@ async function run() {
 
           const touchTargets = Array.from(
             document.querySelectorAll(
-              '[data-testid="driver-bottom-nav"] a, [data-testid="booking-sticky-cta"] button, [data-testid="bottom-sheet-handle"]',
+              'button, header a[href], main a[href], [data-testid="driver-bottom-nav"] a, [data-testid="booking-sticky-cta"] button, [data-testid="bottom-sheet-handle"]',
             ),
-          );
+          ).filter((el) => {
+            if (el.classList.contains('visually-hidden')) return false;
+            const style = getComputedStyle(el);
+            if (style.display === 'none' || style.visibility === 'hidden') return false;
+            const rect = el.getBoundingClientRect();
+            return rect.width > 0 && rect.height > 0;
+          });
           const minTargetHeight = touchTargets.reduce((min, el) => {
             const h = el.getBoundingClientRect().height;
             return h > 0 ? Math.min(min, h) : min;
@@ -170,9 +346,9 @@ async function run() {
             `${route} @ ${viewport.width}x${viewport.height}: horizontal overflow ${metrics.scrollWidth} > ${metrics.clientWidth}`,
           );
         }
-        if (route === '/design-system' && (metrics.minTargetHeight === null || metrics.minTargetHeight < 44)) {
+        if (metrics.minTargetHeight === null || metrics.minTargetHeight < 44) {
           throw new Error(
-            `${route} @ ${viewport.width}x${viewport.height}: minimum Driver/CTA target height ${metrics.minTargetHeight}px < 44px`,
+            `${route} @ ${viewport.width}x${viewport.height}: minimum interactive target height ${metrics.minTargetHeight}px < 44px`,
           );
         }
         if (consoleErrors.length > 0 || pageErrors.length > 0) {

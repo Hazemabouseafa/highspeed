@@ -174,6 +174,12 @@ export function BookingDetailClient() {
                 }
               : prev,
           );
+        } else if (
+          Array.isArray(snapshot.bookings) &&
+          booking &&
+          (booking.status === BookingStatus.PENDING || booking.status === BookingStatus.CONFIRMED)
+        ) {
+          void refreshBookingAndPayment().catch(() => undefined);
         }
         const trackedList = snapshot.trackedTrips ?? [];
         if (trackedList.length > 0) {

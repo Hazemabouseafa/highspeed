@@ -26,13 +26,31 @@ const EGYPT_WALLET_PATTERN = /^(?:\+20|0020|0)1[0125]\d{8}$/;
 function isSafeHttpUrl(rawUrl: string): boolean {
   const trimmed = rawUrl.trim();
   if (!trimmed) return false;
-  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return true;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//') && !trimmed.startsWith('/\\')) {
+    return true;
+  }
   try {
     const parsed = new URL(trimmed);
     return parsed.protocol === 'https:' || parsed.protocol === 'http:';
   } catch {
     return false;
   }
+}
+
+function UnsafePaymentUrlAlert() {
+  return (
+    <div
+      role="alert"
+      className="w-full rounded-control border border-hairline px-3.5 py-2.5 text-sm font-medium"
+      style={{
+        backgroundColor: 'var(--status-danger-bg)',
+        color: 'var(--status-danger)',
+      }}
+    >
+      تعذر فتح رابط الدفع لأن عنوان التحويل الوارد من مزود الخدمة غير صالح أو غير آمن، يمكنك إعادة
+      المحاولة أو التحويل إلى الدفع نقداً.
+    </div>
+  );
 }
 
 export interface BookingPaymentPanelProps {
@@ -390,7 +408,9 @@ export function BookingPaymentPanel({
                     <span>فتح رابط الدفع الإلكتروني</span>
                     <DirectionalIcon icon={ExternalLink} size={16} />
                   </a>
-                ) : null}
+                ) : (
+                  <UnsafePaymentUrlAlert />
+                )}
                 <Link
                   href={`/bookings/${booking.id}/payment-return`}
                   className="inline-flex min-h-[44px] items-center rounded-control border border-hairline bg-card px-4 text-sm font-medium text-primary hover:bg-raised"
@@ -423,7 +443,9 @@ export function BookingPaymentPanel({
                     <DirectionalIcon icon={ExternalLink} size={16} />
                   </a>
                 )
-              ) : null}
+              ) : (
+                <UnsafePaymentUrlAlert />
+              )}
             </div>
           ) : null}
 
