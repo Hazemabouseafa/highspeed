@@ -188,14 +188,31 @@ Legend: `Yes` = granted by default in `DEFAULT_ROLE_PERMISSIONS`; `No` = denied 
 | `POST /api/v1/admin/trip-requests/:id/assign` | JWT Required | `ADMIN` | `trip_requests:manage` | Admin supplies `{ driverId, vehicleId }`, locks `vehicles -> drivers -> trip_requests`, validates active driver (`isAvailableForFlexible = true`), active vehicle, capacity & schedule window, executes atomic claim + `Trip` + `Booking` creation, logs `TRIP_REQUEST_ADMIN_ASSIGNED`, emits post-commit events |
 | `POST /api/v1/admin/trip-requests/:id/reject` | JWT Required | `ADMIN` | `trip_requests:manage` | Requires non-empty `reason`, row-locked `OPEN -> REJECTED` transition (`409` on expired/non-`OPEN`), logs `TRIP_REQUEST_REJECTED`, emits post-commit `trip_request.updated` |
 
-### 4.5 Planned Phase 3–4 Domain Endpoints (Locked Authorization Contract)
+### 4.5 Implemented in Phase 4 (Task 4.3 — Payments Engine & Notifications)
+
+| Method & Path | Auth / Public | `@Roles` | `@RequirePermissions` | Ownership / Extra Security Controls |
+|---|---|---|---|---|
+| `POST /api/v1/bookings/:bookingId/payments` | JWT Required | `CUSTOMER`, `ADMIN` | `payments:initiate` | Enforced via `OwnershipService.assertCustomerOwns`; requires `Idempotency-Key` header; `.strict()` Zod rejects client `amount`/`currency`; server computes `EGP` total & `SFP-<bookingCode>-<seq>` `merchantOrderId`; defaults online to `503 PAYMENT_PROVIDER_UNCONFIGURED` when `ONLINE_PAYMENT_PROVIDER=none`, while `CASH` creates `UNPAID` `CASH_COLLECTION_PENDING` intent |
+| `GET /api/v1/bookings/:bookingId/payment-status` | JWT Required | `CUSTOMER`, `ADMIN` | `payments:read_own` | Enforced via `OwnershipService.assertCustomerOwns`; returns authoritative PostgreSQL payment status (optional `?refresh=true` server-to-server `fetchPaymentStatus` reconciliation with `EGP` + piaster validation); ignores all URL confirmation query parameters |
+| `POST /api/v1/payments/:id/confirm` | JWT Required | `CUSTOMER`, `ADMIN` | `payments:initiate` | Enforced via `OwnershipService.assertCustomerOwns`; executes `DIRECT_WALLET_CONFIRM` (`confirmIntent`) with `EGP` + piaster validation, `bookings -> payments` lock order, `assertPaymentTransition`, and post-commit realtime + notification |
+| `POST /api/v1/webhooks/payments/:providerKey` | `@Public()` | — | — | Requires non-empty raw `Buffer` (`req.rawBody` from `rawBody: true`, `400` if absent); looks up `providerKey` in `OnlinePaymentProviderRegistry` (`404` if unknown); constant-time `HMAC-SHA256` (`crypto.timingSafeEqual`) + timestamp skew (`401` + `PAYMENT_WEBHOOK_INVALID`); verifies `currency === 'EGP'` & exact integer piasters (`409` + `PAYMENT_AMOUNT_MISMATCH`); idempotent replay suppression on `(providerKey, deliveryId)` & `(providerKey, providerTransactionId)` (`200 { status: 'duplicate_ignored' }`) |
+| `POST /api/v1/driver/payments/:bookingId/collect-cash` | JWT Required | `DRIVER` | `payments:collect_cash` | Live active `Driver` + `User` status check (`403 DRIVER_ACCOUNT_NOT_ACTIVE`), `OwnershipService.assertDriverOwns(user, trip.driverId, { allowAdmin: false })`, strict `trips -> bookings -> payments` lock order, exact integer-piaster equality check, atomic `PAID` + awaiting booking `CONFIRMED` + `PAYMENT_CASH_COLLECTED` audit |
+| `POST /api/v1/admin/payments/:bookingId/collect-cash` | JWT Required | `ADMIN` | `payments:manage` | Strict `trips -> bookings -> payments` lock order, exact integer-piaster equality check, atomic `PAID` + awaiting booking `CONFIRMED` + `PAYMENT_CASH_COLLECTED` audit |
+| `GET /api/v1/admin/payments` | JWT Required | `ADMIN` | `payments:manage` | Paginated & filterable (`status`, `method`, `providerKey`, `bookingId`, `search`, `from`/`to`) without credential leakage |
+| `GET /api/v1/admin/payments/:id` | JWT Required | `ADMIN` | `payments:manage` | Full payment detail with `booking`, `collectedByUser`, ordered `transactions`, and `refunds` |
+| `POST /api/v1/admin/payments/:paymentId/refund` | JWT Required | `ADMIN` | `payments:manage` | Row-locked `bookings -> payments`, validates `0 < amount <= (amount - refundedAmount)` in integer piasters, invokes `provider.refundPayment` (or offline cash refund), creates `Refund` + `PaymentTransaction`, transitions `PARTIALLY_REFUNDED` \| `REFUNDED`, updates `Booking.paymentStatus` + `PAYMENT_REFUNDED` audit |
+| `GET /api/v1/notifications/me` | JWT Required | `CUSTOMER`, `DRIVER`, `ADMIN` | `notifications:read_own` | Strictly scoped to `@CurrentUser().id` (`unreadOnly`, `channel`, `type`, `page`, `limit`), includes `unreadCount` |
+| `PATCH /api/v1/notifications/:id/read` | JWT Required | `CUSTOMER`, `DRIVER`, `ADMIN` | `notifications:read_own` | Strictly enforced via `OwnershipService.assertCustomerOwns(user, notification.userId, { allowAdmin: false })` |
+| `POST /api/v1/notifications/read-all` | JWT Required | `CUSTOMER`, `DRIVER`, `ADMIN` | `notifications:read_own` | Marks all unread notifications belonging strictly to `@CurrentUser().id` as read |
+| `GET /api/v1/admin/notifications` | JWT Required | `ADMIN` | `notifications:manage` | Paginated operational notification inspection across users/channels/delivery statuses (omits `passwordHash`) |
+| `POST /api/v1/admin/notifications/:id/retry` | JWT Required | `ADMIN` | `notifications:manage` | Re-attempts delivery via `NotificationDispatcherService` with sanitized error & `retryCount` tracking |
+
+### 4.6 Planned Phase 3–4 Domain Endpoints (Locked Authorization Contract)
 
 | Domain Module | Planned Endpoints | Required Roles | Required Permissions | Ownership Enforcement |
 |---|---|---|---|---|
 | **GPS Telemetry (Webhooks)** | `/api/v1/webhooks/gps/:provider` | HMAC/token-verified provider | — | Provider webhooks verify shared secret/signature before ingestion (gated on `docs/ITRACK_INTEGRATION_CONTRACT.md` §5) |
 | **Fixed Routes & Trips (Worker & Extensions)** | Phase 3 rolling trip-generator worker job (`TripGeneratorService`) | Background Worker (internal) | — | Reuses `TripGeneratorService.generateTripsForRoute` idempotently (`@@unique([routeId, scheduledDepartureAt])`) |
-| **Payments & Webhooks** | `/api/v1/bookings/:id/payments`, `/api/v1/payments/:id/collect-cash`, `/api/v1/admin/payments/*`, `/api/v1/webhooks/payments/:provider` | `CUSTOMER` (initiate/own), `DRIVER` (cash), `ADMIN` (manage/refund), Provider HMAC (webhook) | `payments:initiate`, `read_own`, `collect_cash`, `manage` | Cash collection requires `ADMIN` or assigned `DRIVER` (`assertDriverOwns`); webhook uses raw-body `HMAC-SHA256` + anti-replay |
-| **Notifications** | `/api/v1/notifications/*`, `/api/v1/admin/notifications/*` | All authenticated (`own`), `ADMIN` (`manage`) | `notifications:read_own`, `notifications:manage` | `assertCustomerOwns(user, notification.userId)` |
 
 ---
 
@@ -249,6 +266,15 @@ Every authorization failure in `RolesGuard`, `PermissionsGuard`, or `OwnershipSe
 - `TRIP_REQUEST_DRIVER_DECLINED`
 - `TRIP_REQUEST_ADMIN_ASSIGNED`
 - `TRIP_REQUEST_REJECTED`
+- `PAYMENT_INITIATED`
+- `PAYMENT_SUCCEEDED`
+- `PAYMENT_FAILED`
+- `PAYMENT_CASH_COLLECTED`
+- `PAYMENT_REFUNDED`
+- `PAYMENT_WEBHOOK_INVALID`
+- `PAYMENT_WEBHOOK_ORDER_NOT_FOUND`
+- `PAYMENT_AMOUNT_MISMATCH`
+- `LATE_PAYMENT_NEEDS_RECONCILIATION`
 
 ---
 

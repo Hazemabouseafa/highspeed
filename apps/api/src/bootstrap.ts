@@ -63,6 +63,31 @@ export function configureApp(app: INestApplication, options?: BootstrapOptions):
     instance.set('trust proxy', 1);
   }
 
+  // Ensure exact raw wire bytes (req.rawBody Buffer) are captured for HMAC payment webhooks
+  // even in test harnesses where NestFactory.create(..., { rawBody: true }) was not used.
+  const rawBodyAdapter = httpAdapter as
+    | {
+        isMiddlewareApplied?: (name: string) => boolean;
+        useBodyParser?: (
+          type: 'json' | 'urlencoded',
+          rawBody?: boolean,
+          options?: Record<string, unknown>,
+        ) => unknown;
+      }
+    | undefined;
+  if (
+    rawBodyAdapter &&
+    typeof rawBodyAdapter.useBodyParser === 'function' &&
+    typeof rawBodyAdapter.isMiddlewareApplied === 'function'
+  ) {
+    if (!rawBodyAdapter.isMiddlewareApplied('jsonParser')) {
+      rawBodyAdapter.useBodyParser('json', true);
+    }
+    if (!rawBodyAdapter.isMiddlewareApplied('urlencodedParser')) {
+      rawBodyAdapter.useBodyParser('urlencoded', true, { extended: true });
+    }
+  }
+
   app.setGlobalPrefix('api/v1');
   app.use(helmet());
   app.use(cookieParser());

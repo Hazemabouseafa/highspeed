@@ -318,6 +318,7 @@ export class RealtimePublisherService implements OnModuleDestroy {
       read('itrackUsername', 'ITRACK_USERNAME'),
       read('itrackPassword', 'ITRACK_PASSWORD'),
       read('itrackWebhookSecret', 'ITRACK_WEBHOOK_SECRET'),
+      read('paymentWebhookSecret', 'PAYMENT_WEBHOOK_SECRET'),
     ];
   }
 }

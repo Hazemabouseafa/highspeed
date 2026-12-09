@@ -137,6 +137,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
       read('itrackApiKey', 'ITRACK_API_KEY'),
       read('itrackPassword', 'ITRACK_PASSWORD'),
       read('itrackWebhookSecret', 'ITRACK_WEBHOOK_SECRET'),
+      read('paymentWebhookSecret', 'PAYMENT_WEBHOOK_SECRET'),
     ];
   }
 }

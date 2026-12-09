@@ -32,6 +32,10 @@ export interface AppEnv {
   itrackPassword?: string;
   itrackWebhookSecret?: string;
   googleMapsServerApiKey?: string;
+  onlinePaymentProvider: string;
+  paymentWebhookSecret?: string;
+  paymentSuccessUrl: string;
+  paymentFailUrl: string;
 }
 
 const DURATION_PATTERN = /^(\d+)(ms|s|m|h|d)?$/i;
@@ -152,6 +156,10 @@ const rawEnvSchema = z.object({
   ITRACK_PASSWORD: z.string().optional(),
   ITRACK_WEBHOOK_SECRET: z.string().optional(),
   GOOGLE_MAPS_SERVER_API_KEY: z.string().optional(),
+  ONLINE_PAYMENT_PROVIDER: z.string().optional(),
+  PAYMENT_WEBHOOK_SECRET: z.string().optional(),
+  PAYMENT_SUCCESS_URL: z.string().optional(),
+  PAYMENT_FAIL_URL: z.string().optional(),
 });
 
 function parsePositiveInt(raw: string | undefined, defaultValue: number, name: string): number {
@@ -270,6 +278,18 @@ export function validateEnv(rawEnv: Record<string, unknown>): AppEnv {
   const jwtAccessTtlMs = parseDurationToMs(parsedRaw.JWT_ACCESS_TTL, 'JWT_ACCESS_TTL');
   const jwtRefreshTtlMs = parseDurationToMs(parsedRaw.JWT_REFRESH_TTL, 'JWT_REFRESH_TTL');
 
+  const rawPaymentProvider = optionalNonEmpty(parsedRaw.ONLINE_PAYMENT_PROVIDER)?.toLowerCase() ?? 'none';
+  if (!/^[a-z0-9_-]{1,40}$/.test(rawPaymentProvider)) {
+    throw new Error('ONLINE_PAYMENT_PROVIDER must be a valid provider key or "none"');
+  }
+
+  const paymentSuccessUrl =
+    optionalNonEmpty(parsedRaw.PAYMENT_SUCCESS_URL) ??
+    'http://localhost:3000/bookings/payment-return?status=success';
+  const paymentFailUrl =
+    optionalNonEmpty(parsedRaw.PAYMENT_FAIL_URL) ??
+    'http://localhost:3000/bookings/payment-return?status=failed';
+
   const env: AppEnv = {
     nodeEnv,
     port,
@@ -299,6 +319,10 @@ export function validateEnv(rawEnv: Record<string, unknown>): AppEnv {
     itrackPassword: optionalNonEmpty(parsedRaw.ITRACK_PASSWORD),
     itrackWebhookSecret: optionalNonEmpty(parsedRaw.ITRACK_WEBHOOK_SECRET),
     googleMapsServerApiKey: optionalNonEmpty(parsedRaw.GOOGLE_MAPS_SERVER_API_KEY),
+    onlinePaymentProvider: rawPaymentProvider,
+    paymentWebhookSecret: optionalNonEmpty(parsedRaw.PAYMENT_WEBHOOK_SECRET),
+    paymentSuccessUrl,
+    paymentFailUrl,
   };
 
   assertProductionSafety(env);

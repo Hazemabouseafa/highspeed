@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { AuditModule } from '../audit/audit.module';
+import { NotificationsModule } from '../notifications/notifications.module';
 import { PrismaModule } from '../prisma/prisma.module';
 import { RbacModule } from '../rbac/rbac.module';
 import { RealtimeModule } from '../realtime/realtime.module';
@@ -13,7 +14,14 @@ import { IdempotencyService } from './idempotency.service';
 import { PricingService } from './pricing.service';
 
 @Module({
-  imports: [PrismaModule, AuditModule, RbacModule, SettingsModule, RealtimeModule],
+  imports: [
+    PrismaModule,
+    AuditModule,
+    RbacModule,
+    SettingsModule,
+    RealtimeModule,
+    NotificationsModule,
+  ],
   controllers: [
     CustomerBookingsController,
     DriverBookingsController,

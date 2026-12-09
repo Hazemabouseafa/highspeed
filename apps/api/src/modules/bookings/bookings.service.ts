@@ -24,6 +24,7 @@ import { CANCELLABLE_BOOKING_STATUSES } from '../../common/utils/booking-cancell
 import { isBookingConcurrencyConstraintError } from '../../common/utils/prisma-errors';
 import { lockRowForUpdate } from '../../common/utils/prisma-locks';
 import { AuditService } from '../audit/audit.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { OwnershipService } from '../rbac/ownership.service';
 import type { AuthenticatedUser } from '../rbac/rbac.decorators';
@@ -171,6 +172,9 @@ export class BookingsService {
     @Optional()
     @Inject(RealtimePublisherService)
     private readonly realtimePublisher?: RealtimePublisherService,
+    @Optional()
+    @Inject(NotificationsService)
+    private readonly notificationsService?: NotificationsService,
   ) {}
 
   async createBooking(
@@ -611,6 +615,14 @@ export class BookingsService {
 
     if (!result.replayed && postCommitEvent) {
       this.realtimePublisher?.publishBookingUpdated(postCommitEvent);
+      void this.notificationsService?.notifyBookingCreated({
+        bookingId: result.body.id,
+        bookingCode: result.body.bookingCode,
+        customerId: result.body.customerId,
+        status: result.body.status,
+        totalAmount: result.body.totalAmount,
+        currency: result.body.currency,
+      });
     }
 
     return {
@@ -1162,6 +1174,12 @@ export class BookingsService {
 
       if (!txResult.retry) {
         this.realtimePublisher?.publishBookingUpdated(txResult.event);
+        void this.notificationsService?.notifyBookingCancelled({
+          bookingId: txResult.event.bookingId,
+          bookingCode: txResult.event.bookingCode,
+          customerId: txResult.event.customerId,
+          reason: params.reason,
+        });
         return txResult.outcome;
       }
     }

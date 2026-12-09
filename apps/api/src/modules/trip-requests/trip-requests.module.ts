@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { AuditModule } from '../audit/audit.module';
 import { BookingsModule } from '../bookings/bookings.module';
 import { MatchingModule } from '../matching/matching.module';
+import { NotificationsModule } from '../notifications/notifications.module';
 import { PrismaModule } from '../prisma/prisma.module';
 import { RbacModule } from '../rbac/rbac.module';
 import { RealtimeModule } from '../realtime/realtime.module';
@@ -23,6 +24,7 @@ import { TripRequestsSqlRepository } from './trip-requests.sql';
     TripsModule,
     MatchingModule,
     RealtimeModule,
+    NotificationsModule,
   ],
   controllers: [
     CustomerTripRequestsController,

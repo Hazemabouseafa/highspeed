@@ -16,11 +16,11 @@ import {
 import { cascadeCancelTripBookingsInTx } from '../../common/utils/booking-cancellation-tx';
 import { lockRowForUpdate } from '../../common/utils/prisma-locks';
 import { AuditService } from '../audit/audit.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { OwnershipService } from '../rbac/ownership.service';
 import type { AuthenticatedUser } from '../rbac/rbac.decorators';
 import { RealtimePublisherService } from '../realtime/realtime-publisher.service';
-import type { BookingUpdatedPayload } from '../realtime/realtime.types';
 import { SAFE_VEHICLE_SELECT } from '../vehicles/vehicles.schemas';
 import {
   ADMIN_TRIP_SELECT,
@@ -92,6 +92,9 @@ export class TripsService {
     @Optional()
     @Inject(RealtimePublisherService)
     private readonly realtimePublisher?: RealtimePublisherService,
+    @Optional()
+    @Inject(NotificationsService)
+    private readonly notificationsService?: NotificationsService,
   ) {}
 
   async listAdminTrips(query: ListAdminTripsQuery): Promise<PaginatedAdminTripsResponse> {
@@ -304,19 +307,11 @@ export class TripsService {
     }
 
     const nowUtc = new Date();
-    let cascadedBookingEvents: BookingUpdatedPayload[] = [];
-    let tripStatusEvent: {
-      tripId: string;
-      driverId: string | null;
-      previousStatus: TripStatus;
-      status: TripStatus;
-      actualDepartureAt: string | null;
-      actualArrivalAt: string | null;
-      cancellationReason: string | null;
-      updatedAt: string;
-    } | null = null;
-
-    const updated = await this.prisma.$transaction(async (tx) => {
+    const {
+      nextTrip: updated,
+      tripStatusEvent,
+      cascadedBookingEvents,
+    } = await this.prisma.$transaction(async (tx) => {
       await lockRowForUpdate(tx, 'trips', tripId);
 
       const existing = await tx.trip.findUnique({
@@ -359,17 +354,18 @@ export class TripsService {
         });
       }
 
-      if (input.status === 'CANCELLED') {
-        cascadedBookingEvents = await cascadeCancelTripBookingsInTx({
-          tx,
-          auditService: this.auditService,
-          tripId,
-          driverId: existing.driverId ?? null,
-          reason: input.reason!.trim(),
-          nowUtc,
-          actor,
-        });
-      }
+      const cascadedBookings =
+        input.status === 'CANCELLED'
+          ? await cascadeCancelTripBookingsInTx({
+              tx,
+              auditService: this.auditService,
+              tripId,
+              driverId: existing.driverId ?? null,
+              reason: input.reason!.trim(),
+              nowUtc,
+              actor,
+            })
+          : [];
 
       const nextTrip = await tx.trip.update({
         where: { id: tripId },
@@ -403,7 +399,7 @@ export class TripsService {
             status: nextTrip.status,
             ...(input.reason ? { reason: input.reason.trim() } : {}),
             ...(input.status === 'CANCELLED'
-              ? { cascadedCancelledBookings: cascadedBookingEvents.length }
+              ? { cascadedCancelledBookings: cascadedBookings.length }
               : {}),
           },
           ipAddress: actor.ipAddress ?? null,
@@ -413,27 +409,39 @@ export class TripsService {
         tx,
       );
 
-      tripStatusEvent = {
-        tripId: nextTrip.id,
-        driverId: nextTrip.driverId ?? null,
-        previousStatus: existing.status,
-        status: nextTrip.status,
-        actualDepartureAt: nextTrip.actualDepartureAt
-          ? nextTrip.actualDepartureAt.toISOString()
-          : null,
-        actualArrivalAt: nextTrip.actualArrivalAt ? nextTrip.actualArrivalAt.toISOString() : null,
-        cancellationReason: nextTrip.cancellationReason ?? null,
-        updatedAt: nowUtc.toISOString(),
+      return {
+        nextTrip,
+        cascadedBookingEvents: cascadedBookings,
+        tripStatusEvent: {
+          tripId: nextTrip.id,
+          driverId: nextTrip.driverId ?? null,
+          previousStatus: existing.status,
+          status: nextTrip.status,
+          actualDepartureAt: nextTrip.actualDepartureAt
+            ? nextTrip.actualDepartureAt.toISOString()
+            : null,
+          actualArrivalAt: nextTrip.actualArrivalAt ? nextTrip.actualArrivalAt.toISOString() : null,
+          cancellationReason: nextTrip.cancellationReason ?? null,
+          updatedAt: nowUtc.toISOString(),
+        },
       };
-
-      return nextTrip;
     });
 
-    if (tripStatusEvent) {
-      this.realtimePublisher?.publishTripStatusUpdated(tripStatusEvent);
-    }
+    this.realtimePublisher?.publishTripStatusUpdated(tripStatusEvent);
+    void this.notificationsService?.notifyTripStatusChanged({
+      tripId: tripStatusEvent.tripId,
+      status: tripStatusEvent.status,
+      previousStatus: tripStatusEvent.previousStatus,
+      cancellationReason: tripStatusEvent.cancellationReason,
+    });
     for (const evt of cascadedBookingEvents) {
       this.realtimePublisher?.publishBookingUpdated(evt);
+      void this.notificationsService?.notifyBookingCancelled({
+        bookingId: evt.bookingId,
+        bookingCode: evt.bookingCode,
+        customerId: evt.customerId,
+        reason: input.reason?.trim() ?? null,
+      });
     }
 
     return toAdminTripDto(updated as unknown as TripRowForDto);
@@ -614,6 +622,11 @@ export class TripsService {
       );
 
       return nextTrip;
+    });
+
+    void this.notificationsService?.notifyTripStatusChanged({
+      tripId: updated.id,
+      status: updated.status,
     });
 
     return toDriverTripDto(updated as unknown as TripRowForDto);

@@ -35,6 +35,7 @@ import { isBookingConcurrencyConstraintError } from '../../common/utils/prisma-e
 import { lockRowForUpdate } from '../../common/utils/prisma-locks';
 import { AuditService } from '../audit/audit.service';
 import { PricingService } from '../bookings/pricing.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import {
   GoogleMapsService,
   estimateFallbackRoadLeg,
@@ -179,6 +180,9 @@ export class TripRequestsService {
     @Optional()
     @Inject(RealtimePublisherService)
     private readonly realtimePublisher?: RealtimePublisherService,
+    @Optional()
+    @Inject(NotificationsService)
+    private readonly notificationsService?: NotificationsService,
   ) {}
 
   async createTripRequest(
@@ -294,6 +298,12 @@ export class TripRequestsService {
         input.bookingType as BookingType,
         persistedSeatCount,
       ),
+    });
+    void this.notificationsService?.notifyTripRequestCreated({
+      tripRequestId: dto.id,
+      customerId: dto.customerId,
+      quotedPrice: dto.quotedPrice,
+      currency: dto.currency,
     });
     return dto;
   }
@@ -489,6 +499,10 @@ export class TripRequestsService {
     });
 
     this.realtimePublisher?.publishTripRequestUpdated(event);
+    void this.notificationsService?.notifyTripRequestCancelled({
+      tripRequestId: dto.id,
+      customerId: dto.customerId,
+    });
     return dto;
   }
 
@@ -1066,6 +1080,11 @@ export class TripRequestsService {
     });
 
     this.realtimePublisher?.publishTripRequestUpdated(event);
+    void this.notificationsService?.notifyTripRequestRejected({
+      tripRequestId: dto.id,
+      customerId: dto.customerId,
+      reason: trimmedReason,
+    });
     return dto;
   }
 
@@ -1485,6 +1504,13 @@ export class TripRequestsService {
     this.realtimePublisher?.publishTripRequestUpdated(events.tripRequestEvent);
     this.realtimePublisher?.publishTripStatusUpdated(events.tripEvent);
     this.realtimePublisher?.publishBookingUpdated(events.bookingEvent);
+    void this.notificationsService?.notifyTripRequestClaimed({
+      tripRequestId: events.tripRequestEvent.tripRequestId,
+      customerId: events.tripRequestEvent.customerId,
+      tripId: events.tripEvent.tripId,
+      bookingId: events.bookingEvent.bookingId,
+      bookingCode: events.bookingEvent.bookingCode,
+    });
   }
 
   private requireDriverId(user: AuthenticatedUser): string {
