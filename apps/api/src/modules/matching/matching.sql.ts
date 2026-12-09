@@ -167,6 +167,7 @@ export class MatchingSqlRepository {
           FROM "booking_vehicles" bv
           WHERE bv."vehicle_id" = v."id"
             AND bv."is_active" = true
+            AND bv."reserved_from" < (${params.nowUtc}::timestamptz + interval '2 hours')
             AND bv."reserved_to" > ${params.nowUtc}::timestamptz
         ) AS "hasFullVehicleLock",
         COALESCE(

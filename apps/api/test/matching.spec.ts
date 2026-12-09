@@ -435,6 +435,7 @@ function createInMemoryMatchingPrisma() {
       const [
         pickupLngRaw,
         pickupLatRaw,
+        _reservedWindowNowUtcRaw,
         nowUtcRaw,
         includeExcludedRaw,
         _dWithinLngRaw,
@@ -457,10 +458,12 @@ function createInMemoryMatchingPrisma() {
           const driver = va ? (drivers.find((d) => d.id === va.driverId) ?? null) : null;
           const user = driver ? (users.find((u) => u.id === driver.userId) ?? null) : null;
 
+          const windowEndMs = nowUtc.getTime() + 2 * 3_600_000;
           const hasFullVehicleLock = bookingVehicles.some(
             (bv) =>
               bv.vehicleId === v.id &&
               bv.isActive &&
+              bv.reservedFrom.getTime() < windowEndMs &&
               bv.reservedTo.getTime() > nowUtc.getTime(),
           );
           const activeBookedSeats = trips
@@ -2083,5 +2086,66 @@ describe('Task 3.4 — MatchingModule, PostGIS Spatial Scoring, Google Maps Fall
       .toNumber();
     const expectedStr = `${Math.trunc(expectedFull / 100)}.${String(expectedFull % 100).padStart(2, '0')}`;
     expect(publicRes.body.results[0].quotedPriceEgp).toBe(expectedStr);
+  });
+
+  it('bounds reserved_from in flexible BookingVehicle overlap check so far-future locks do not exclude immediate rides', async () => {
+    const { MatchingSqlRepository } = await import('../src/modules/matching/matching.sql');
+    const repo = new MatchingSqlRepository();
+    let capturedSql = '';
+    const spyPrisma = {
+      $queryRaw: vi.fn(async (strings: TemplateStringsArray) => {
+        capturedSql = strings.join(' ? ');
+        return [];
+      }),
+    };
+
+    const nowUtc = new Date();
+    await repo.findFlexibleVehicleCandidates(spyPrisma as never, {
+      pickupLat: 30.0444,
+      pickupLng: 31.2357,
+      maxPickupDistanceMeters: 15_000,
+      includeExcluded: true,
+      nowUtc,
+      limit: 10,
+    });
+
+    expect(capturedSql).toContain('bv."reserved_from" <');
+    expect(capturedSql).toContain('bv."reserved_to" >');
+
+    await bootApp();
+    const futureVeh = seedDriverVehicle({
+      idPrefix: 'futurelock',
+      lat: 30.0446,
+      lng: 31.236,
+      recordedAt: new Date(baseNow.getTime() - 10_000),
+    });
+    prisma.bookingVehicles.push({
+      id: randomUUID(),
+      bookingId: randomUUID(),
+      tripId: randomUUID(),
+      vehicleId: futureVeh.vehicleId,
+      reservedFrom: new Date(Date.now() + 24 * 3_600_000),
+      reservedTo: new Date(Date.now() + 26 * 3_600_000),
+      isActive: true,
+      releasedAt: null,
+      createdAt: new Date(),
+    });
+
+    const res = await request(app!.getHttpServer())
+      .post('/api/v1/matching/search')
+      .send({
+        pickup: { latitude: 30.0444, longitude: 31.2357 },
+        destination: { latitude: 30.0561, longitude: 31.3301 },
+        bookingType: 'SEAT',
+        passengerCount: 1,
+        tripKind: 'FLEXIBLE_TRIP',
+        includeExcluded: true,
+      })
+      .expect(200);
+
+    const candidate = res.body.results.find((r: { vehicleId: string }) => r.vehicleId === futureVeh.vehicleId);
+    expect(candidate).toBeDefined();
+    expect(candidate.eligible).toBe(true);
+    expect(candidate.exclusionReasons).toEqual([]);
   });
 });

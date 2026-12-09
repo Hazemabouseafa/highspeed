@@ -81,7 +81,7 @@ function DriverPaymentsContent() {
       let firstFailureMessage: string | null = null;
 
       for (let i = 0; i < eligibleTrips.length; i += MANIFEST_FETCH_CHUNK_SIZE) {
-        if (signal.aborted) return;
+        if (signal.aborted || suspended) break;
         const batch = eligibleTrips.slice(i, i + MANIFEST_FETCH_CHUNK_SIZE);
         const manifests = await Promise.allSettled(
           batch.map((trip) =>
@@ -113,6 +113,8 @@ function DriverPaymentsContent() {
             }
           }
         }
+
+        if (suspended) break;
       }
 
       if (signal.aborted) return;

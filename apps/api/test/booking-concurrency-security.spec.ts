@@ -3104,6 +3104,14 @@ describe('Phase 4 Critical Concurrency, Invariant & Security Stress Suite (TDD)'
       .set('Authorization', `Bearer ${admin.token}`)
       .send({ amount: '-10.00', reason: 'محاولة سالبة' });
     expect(negRefund.status).toBe(400);
+    expect(negRefund.body.errorCode).toBe('PAYMENT_VALIDATION_ERROR');
+
+    const zeroRefund = await request(app!.getHttpServer())
+      .post(`/api/v1/admin/payments/${cashPayId}/refund`)
+      .set('Authorization', `Bearer ${admin.token}`)
+      .send({ amount: '0.00', reason: 'محاولة صفرية' });
+    expect(zeroRefund.status).toBe(400);
+    expect(zeroRefund.body.errorCode).toBe('PAYMENT_VALIDATION_ERROR');
 
     const overRefund = await request(app!.getHttpServer())
       .post(`/api/v1/admin/payments/${cashPayId}/refund`)

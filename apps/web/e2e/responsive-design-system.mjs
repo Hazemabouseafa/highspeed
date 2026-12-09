@@ -8,7 +8,7 @@ import { chromium } from 'playwright-core';
 const e2eDir = path.dirname(fileURLToPath(import.meta.url));
 const webRoot = path.resolve(e2eDir, '..');
 
-const VIEWPORTS = [
+const PORTRAIT_VIEWPORTS = [
   { width: 320, height: 640 },
   { width: 360, height: 780 },
   { width: 375, height: 812 },
@@ -21,33 +21,33 @@ const VIEWPORTS = [
   { width: 1440, height: 900 },
 ];
 
+const LANDSCAPE_VIEWPORT = { width: 844, height: 390 };
+
+const VIEWPORTS = [...PORTRAIT_VIEWPORTS, LANDSCAPE_VIEWPORT];
+
 const ROUTES = ['/', '/design-system', '/book', '/trips', '/bookings', '/login', '/register'];
 
 const DRIVER_ROUTES = ['/driver', '/driver/requests', '/driver/payments', '/driver/profile'];
-const DRIVER_VIEWPORTS = [
-  { width: 320, height: 640 },
-  { width: 375, height: 812 },
-  { width: 1280, height: 800 },
-];
+const DRIVER_VIEWPORTS = VIEWPORTS;
 
 const ADMIN_CORE_ROUTES = [
   '/admin',
   '/admin/map',
-  '/admin/trips',
   '/admin/vehicles',
-  '/admin/route-stops',
-  '/admin/pricing',
-  '/admin/roles',
+  '/admin/bookings',
+  '/admin/payments',
   '/admin/settings',
 ];
 
 const ADMIN_SECONDARY_ROUTES = [
-  '/admin/bookings',
+  '/admin/trips',
+  '/admin/route-stops',
+  '/admin/pricing',
+  '/admin/roles',
   '/admin/trip-requests',
   '/admin/drivers',
   '/admin/routes',
   '/admin/customers',
-  '/admin/payments',
   '/admin/reports',
   '/admin/notifications',
   '/admin/gps-integration',
@@ -55,11 +55,10 @@ const ADMIN_SECONDARY_ROUTES = [
   '/admin/audit-logs',
 ];
 
-const ADMIN_VIEWPORTS = [
+const ADMIN_VIEWPORTS = VIEWPORTS;
+const ADMIN_SECONDARY_VIEWPORTS = [
   { width: 320, height: 640 },
-  { width: 375, height: 812 },
   { width: 768, height: 1024 },
-  { width: 1280, height: 800 },
   { width: 1440, height: 900 },
 ];
 
@@ -512,6 +511,31 @@ async function installAdminApiMocks(context, baseUrl) {
     }
     if (pathname === '/admin/bookings') {
       await json(pageOf([MOCK_ADMIN_BOOKING]));
+      return;
+    }
+    if (/^\/admin\/bookings\/[^/]+\/cancel$/.test(pathname) && method === 'POST') {
+      await json({
+        booking: { ...MOCK_ADMIN_BOOKING, status: 'CANCELLED', cancellationReason: 'إلغاء تشغيلي' },
+        cancellation: {
+          penaltyPercent: 0,
+          penaltyEgp: '0.00',
+          refundEligibleEgp: '170.00',
+          policyHoursBeforeDeparture: 24,
+        },
+      });
+      return;
+    }
+    if (/^\/admin\/vehicles\/[^/]+\/assign-driver$/.test(pathname) && method === 'POST') {
+      await json({
+        id: 'assign-e2e-2',
+        vehicleId: MOCK_ADMIN_VEHICLE.id,
+        driverId: MOCK_ADMIN_DRIVER.id,
+        assignedAt: new Date().toISOString(),
+        unassignedAt: null,
+        isCurrent: true,
+        notes: 'تعيين E2E',
+        createdAt: new Date().toISOString(),
+      });
       return;
     }
     if (pathname === '/admin/trip-requests') {
@@ -1238,6 +1262,206 @@ async function installDriverApiMocks(context, baseUrl) {
   });
 }
 
+const MOCK_CUSTOMER_USER = {
+  id: '01950000-0000-7000-8000-000000000003',
+  email: 'sara@example.com',
+  phone: '+201012345678',
+  fullName: 'سارة محمود',
+  primaryRole: 'CUSTOMER',
+  status: 'ACTIVE',
+  preferredLocale: 'ar',
+  driverId: null,
+  permissions: [
+    'profile:read',
+    'bookings:create',
+    'bookings:read_own',
+    'trip_requests:create',
+    'trip_requests:read_own',
+    'payments:initiate',
+    'payments:read_own',
+    'notifications:read_own',
+  ],
+};
+
+const MOCK_CUSTOMER_BOOKING_DETAIL = {
+  ...MOCK_ADMIN_BOOKING,
+  id: '99999999-9999-4999-8999-999999999901',
+  bookingCode: 'SF-CUST-E2E-1',
+  paymentMethod: 'CASH',
+  paymentStatus: 'UNPAID',
+  seatCount: 1,
+  totalAmount: '85.00',
+  seatNumbers: [1],
+  trip: {
+    ...MOCK_PUBLIC_TRIP,
+    bookedSeatsCount: 1,
+    availableSeats: 13,
+  },
+  pickupStop: MOCK_PUBLIC_ROUTE.stops[0],
+  dropoffStop: MOCK_PUBLIC_ROUTE.stops[1],
+  statusHistory: [
+    {
+      id: 'hist-1',
+      fromStatus: null,
+      toStatus: 'CONFIRMED',
+      reason: 'تم تأكيد الحجز النقدي',
+      createdAt: new Date().toISOString(),
+    },
+  ],
+  cancellationQuote: {
+    penaltyPercent: 0,
+    penaltyEgp: '0.00',
+    refundEligibleEgp: '0.00',
+    policyHoursBeforeDeparture: 24,
+  },
+};
+
+async function installCustomerApiMocks(context, baseUrl) {
+  await context.addCookies([
+    {
+      name: 'sf_csrf_token',
+      value: 'e2e-cust-csrf',
+      url: baseUrl,
+    },
+  ]);
+
+  await context.route('**/api/v1/**', async (route) => {
+    const url = route.request().url();
+    const pathname = new URL(url).pathname.replace(/^\/api\/v1/, '');
+    const method = route.request().method().toUpperCase();
+    const json = (body, status = 200) =>
+      route.fulfill({
+        status,
+        contentType: 'application/json',
+        body: JSON.stringify(body),
+      });
+
+    if (pathname === '/settings/public') {
+      await json(MOCK_PUBLIC_BRANDING);
+      return;
+    }
+    if (pathname === '/auth/me') {
+      await json({ user: MOCK_CUSTOMER_USER });
+      return;
+    }
+    if (pathname === '/realtime/snapshot') {
+      await json({
+        role: 'CUSTOMER',
+        generatedAtUtc: new Date().toISOString(),
+        activeBookings: [MOCK_CUSTOMER_BOOKING_DETAIL],
+      });
+      return;
+    }
+    if (pathname === '/routes') {
+      await json({ items: [MOCK_PUBLIC_ROUTE], total: 1, page: 1, limit: 50, totalPages: 1 });
+      return;
+    }
+    if (pathname === '/trips') {
+      await json({ items: [MOCK_PUBLIC_TRIP], total: 1, page: 1, limit: 50, totalPages: 1 });
+      return;
+    }
+    if (pathname === '/matching/search') {
+      await json({
+        etaSource: 'ESTIMATED_FALLBACK',
+        degradedMode: true,
+        degradedReason: 'MAPS_KEY_MISSING',
+        generatedAtUtc: new Date().toISOString(),
+        totalCandidates: 1,
+        eligibleCount: 1,
+        excludedCount: 0,
+        results: [
+          {
+            vehicleId: '88888888-8888-4888-8888-888888888881',
+            tripId: MOCK_PUBLIC_TRIP.id,
+            tripKind: 'FIXED_ROUTE',
+            tripStatus: 'SCHEDULED',
+            scheduledDepartureAt: MOCK_PUBLIC_TRIP.scheduledDepartureAt,
+            route: MOCK_PUBLIC_ROUTE,
+            vehicle: { make: 'Toyota', model: 'HiAce', vehicleType: 'MICROBUS', seatCapacity: 14 },
+            eligible: true,
+            exclusionReasons: [],
+            score: 0.91,
+            pickupDistanceMeters: 400,
+            detourMeters: 200,
+            etaMinutes: 11,
+            etaSource: 'ESTIMATED_FALLBACK',
+            corridorAlignmentScore: 0.95,
+            availableSeats: 14,
+            quotedPriceEgp: '85.00',
+            locationFreshness: 'LIVE',
+            lastGpsRecordedAt: new Date(Date.now() - 25_000).toISOString(),
+          },
+        ],
+      });
+      return;
+    }
+    if (pathname === '/bookings/quote') {
+      await json({
+        pricingSource: 'FIXED_TRIP',
+        pricingRuleId: null,
+        tripId: MOCK_PUBLIC_TRIP.id,
+        tripKind: 'FIXED_ROUTE',
+        bookingType: 'SEAT',
+        seatCount: 1,
+        unitPrice: '85.00',
+        totalAmount: '85.00',
+        currency: 'EGP',
+        availableSeats: 14,
+        distanceKm: null,
+      });
+      return;
+    }
+    if (pathname === '/bookings' && method === 'POST') {
+      const idemp = route.request().headers()['idempotency-key'];
+      if (!idemp) {
+        await json({ statusCode: 400, message: 'Idempotency-Key header required' }, 400);
+        return;
+      }
+      await json(MOCK_CUSTOMER_BOOKING_DETAIL, 201);
+      return;
+    }
+    if (pathname === '/bookings/me') {
+      await json({
+        items: [MOCK_CUSTOMER_BOOKING_DETAIL],
+        total: 1,
+        page: 1,
+        limit: 50,
+        totalPages: 1,
+      });
+      return;
+    }
+    if (pathname === `/bookings/${MOCK_CUSTOMER_BOOKING_DETAIL.id}`) {
+      await json(MOCK_CUSTOMER_BOOKING_DETAIL);
+      return;
+    }
+    if (pathname === `/bookings/${MOCK_CUSTOMER_BOOKING_DETAIL.id}/payment-status`) {
+      await json({
+        bookingId: MOCK_CUSTOMER_BOOKING_DETAIL.id,
+        bookingCode: MOCK_CUSTOMER_BOOKING_DETAIL.bookingCode,
+        bookingStatus: 'CONFIRMED',
+        paymentMethod: 'CASH',
+        paymentStatus: 'UNPAID',
+        totalAmount: '85.00',
+        currency: 'EGP',
+        holdExpiresAt: null,
+        confirmedAt: MOCK_CUSTOMER_BOOKING_DETAIL.confirmedAt,
+        latestPayment: null,
+        payments: [],
+      });
+      return;
+    }
+    if (pathname === '/trip-requests/me') {
+      await json({ items: [], total: 0, page: 1, limit: 50, totalPages: 1 });
+      return;
+    }
+    if (pathname === '/notifications/me') {
+      await json({ items: [], total: 0, unreadCount: 0, page: 1, limit: 20, totalPages: 1 });
+      return;
+    }
+    await json({}, 200);
+  });
+}
+
 function resolveChromiumPath() {
   const candidates = [
     process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
@@ -1462,7 +1686,82 @@ async function run() {
       }
     }
 
-    // Authenticated Driver Mobile-First Portal checks across 320x640, 375x812, 1280x800
+    // Authenticated Customer Interactive Booking & Detail Flow (mobile 390x844, landscape 844x390, desktop 1280x800)
+    for (const viewport of [
+      { width: 390, height: 844 },
+      LANDSCAPE_VIEWPORT,
+      { width: 1280, height: 800 },
+    ]) {
+      const context = await browser.newContext({
+        viewport,
+        locale: 'ar-EG',
+      });
+      await installCustomerApiMocks(context, baseUrl);
+      const page = await context.newPage();
+      const consoleErrors = [];
+      const pageErrors = [];
+      page.on('console', (msg) => {
+        if (msg.type() === 'error') consoleErrors.push(msg.text());
+      });
+      page.on('pageerror', (err) => pageErrors.push(err.message));
+
+      await page.goto(`${baseUrl}/book`, { waitUntil: 'load' });
+      await page.evaluate(() => document.fonts.ready);
+      const ctaBtn = page.getByRole('button', { name: 'تأكيد الحجز' });
+      await ctaBtn.waitFor({ state: 'visible', timeout: 7000 });
+      const ctaBox = await ctaBtn.boundingBox();
+      if (!ctaBox || ctaBox.height < 48) {
+        throw new Error(`/book authenticated CTA height ${ctaBox?.height}px < 48px at ${viewport.width}x${viewport.height}`);
+      }
+
+      if (viewport.width < 768) {
+        const handle = page.getByTestId('bottom-sheet-handle');
+        await handle.click();
+        const expandedOverflow = await page.evaluate(
+          () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+        );
+        if (expandedOverflow) {
+          throw new Error(`/book @ ${viewport.width}x${viewport.height}: horizontal overflow with expanded BottomSheet`);
+        }
+      }
+
+      await ctaBtn.click();
+      await page.waitForURL(`**/bookings/${MOCK_CUSTOMER_BOOKING_DETAIL.id}`, { timeout: 7000 });
+      await page.getByText(MOCK_CUSTOMER_BOOKING_DETAIL.bookingCode).waitFor({ state: 'visible', timeout: 7000 });
+      const detailMetrics = await page.evaluate(() => ({
+        lang: document.documentElement.getAttribute('lang'),
+        dir: document.documentElement.getAttribute('dir'),
+        scrollWidth: document.documentElement.scrollWidth,
+        clientWidth: document.documentElement.clientWidth,
+      }));
+      if (detailMetrics.lang !== 'ar' || detailMetrics.dir !== 'rtl') {
+        throw new Error(`Customer booking detail @ ${viewport.width}x${viewport.height}: bad RTL`);
+      }
+      if (detailMetrics.scrollWidth > detailMetrics.clientWidth) {
+        throw new Error(
+          `Customer booking detail @ ${viewport.width}x${viewport.height}: horizontal overflow ${detailMetrics.scrollWidth} > ${detailMetrics.clientWidth}`,
+        );
+      }
+      if (consoleErrors.length > 0 || pageErrors.length > 0) {
+        throw new Error(
+          `Customer booking flow @ ${viewport.width}x${viewport.height}: errors: ${[...consoleErrors, ...pageErrors].join('; ')}`,
+        );
+      }
+
+      results.push({
+        route: '/book -> /bookings/[id] (interactive)',
+        viewport: `${viewport.width}x${viewport.height}`,
+        lang: detailMetrics.lang,
+        dir: detailMetrics.dir,
+        scrollWidth: detailMetrics.scrollWidth,
+        clientWidth: detailMetrics.clientWidth,
+        minTargetHeight: Math.round(ctaBox.height * 10) / 10,
+        errors: 0,
+      });
+      await context.close();
+    }
+
+    // Authenticated Driver Mobile-First Portal checks across all 10 viewports + landscape (844x390)
     for (const route of DRIVER_ROUTES) {
       for (const viewport of DRIVER_VIEWPORTS) {
         const context = await browser.newContext({
@@ -1601,14 +1900,11 @@ async function run() {
       }
     }
 
-    // Authenticated Admin Dashboard verification across all 19 routes and viewports (320px -> 1440px)
+    // Authenticated Admin Dashboard verification across all 19 routes and 10 viewports + landscape (844x390)
     const adminChecks = [
       ...ADMIN_CORE_ROUTES.flatMap((route) => ADMIN_VIEWPORTS.map((viewport) => ({ route, viewport }))),
       ...ADMIN_SECONDARY_ROUTES.flatMap((route) =>
-        [
-          { width: 320, height: 640 },
-          { width: 1440, height: 900 },
-        ].map((viewport) => ({ route, viewport })),
+        ADMIN_SECONDARY_VIEWPORTS.map((viewport) => ({ route, viewport })),
       ),
     ];
 
@@ -1633,17 +1929,16 @@ async function run() {
 
       await page.goto(`${baseUrl}${route}`, { waitUntil: 'load' });
       await page.evaluate(() => document.fonts.ready);
-      await page.waitForTimeout(300);
-      if (consoleErrors.length > 0 || pageErrors.length > 0) {
-        throw new Error(
-          `${route} @ ${viewport.width}x${viewport.height}: console/page errors: ${[...consoleErrors, ...pageErrors].join('; ')}`,
-        );
-      }
       await page.locator('[data-surface="admin"]').waitFor({ state: 'visible', timeout: 7000 });
       await page.locator('h1').first().waitFor({ state: 'visible', timeout: 7000 });
       await page.waitForFunction(() => !document.body.textContent?.includes('جارٍ تحميل'), {
         timeout: 7000,
       });
+      if (consoleErrors.length > 0 || pageErrors.length > 0) {
+        throw new Error(
+          `${route} @ ${viewport.width}x${viewport.height}: console/page errors: ${[...consoleErrors, ...pageErrors].join('; ')}`,
+        );
+      }
 
       if (route === '/admin' && (viewport.width === 320 || viewport.width === 768)) {
         const drawerBtn = page.getByRole('button', { name: 'فتح قائمة الإدارة' });
@@ -1790,6 +2085,89 @@ async function run() {
         errors: 0,
       });
 
+      await context.close();
+    }
+
+    // Interactive Admin Filter & Native <dialog> Modal Flows (Mobile 375x812 + Desktop 1280x800)
+    for (const viewport of [
+      { width: 375, height: 812 },
+      { width: 1280, height: 800 },
+    ]) {
+      const context = await browser.newContext({
+        viewport,
+        locale: 'ar-EG',
+      });
+      await installAdminApiMocks(context, baseUrl);
+      const page = await context.newPage();
+      const consoleErrors = [];
+      const pageErrors = [];
+      page.on('console', (msg) => {
+        if (msg.type() === 'error') consoleErrors.push(msg.text());
+      });
+      page.on('pageerror', (err) => pageErrors.push(err.message));
+
+      // 1. /admin/bookings filter + cancel modal flow
+      await page.goto(`${baseUrl}/admin/bookings`, { waitUntil: 'load' });
+      await page.evaluate(() => document.fonts.ready);
+      await page.getByText(MOCK_ADMIN_BOOKING.bookingCode).waitFor({ state: 'visible', timeout: 7000 });
+
+      await page.locator('#bookings-status').selectOption('CONFIRMED');
+      await page.getByRole('button', { name: 'تطبيق التصفية' }).click();
+      await page.getByText(MOCK_ADMIN_BOOKING.bookingCode).waitFor({ state: 'visible', timeout: 7000 });
+
+      await page.getByRole('button', { name: 'إلغاء الحجز' }).click();
+      const cancelDialog = page.locator('dialog[open]');
+      await cancelDialog.waitFor({ state: 'visible', timeout: 3000 });
+
+      const modalOverflow = await page.evaluate(
+        () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      );
+      if (modalOverflow) {
+        throw new Error(`/admin/bookings @ ${viewport.width}x${viewport.height}: overflow with open <dialog>`);
+      }
+
+      await cancelDialog.getByLabel(/سبب الإلغاء/).fill('إلغاء تشغيلي للتحقق');
+      const confirmCancelBtn = cancelDialog.getByRole('button', { name: 'تأكيد إلغاء الحجز' });
+      const confirmBox = await confirmCancelBtn.boundingBox();
+      if (!confirmBox || confirmBox.height < 44) {
+        throw new Error(`/admin/bookings dialog CTA height ${confirmBox?.height}px < 44px`);
+      }
+      await confirmCancelBtn.click();
+      await cancelDialog.waitFor({ state: 'hidden', timeout: 3000 });
+      await page.getByText('تم إلغاء الحجز وتحديث المقاعد بنجاح').waitFor({ state: 'visible', timeout: 3000 });
+
+      // 2. /admin/vehicles assign-driver <dialog> flow
+      await page.goto(`${baseUrl}/admin/vehicles`, { waitUntil: 'load' });
+      await page.evaluate(() => document.fonts.ready);
+      await page.getByText(MOCK_ADMIN_VEHICLE.plateNumber).waitFor({ state: 'visible', timeout: 7000 });
+      await page.getByRole('button', { name: 'تعيين سائق' }).click();
+      const assignDialog = page.locator('dialog[open]');
+      await assignDialog.waitFor({ state: 'visible', timeout: 3000 });
+      const assignOverflow = await page.evaluate(
+        () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      );
+      if (assignOverflow) {
+        throw new Error(`/admin/vehicles @ ${viewport.width}x${viewport.height}: overflow with open <dialog>`);
+      }
+      await assignDialog.getByRole('button', { name: 'إلغاء' }).click();
+      await assignDialog.waitFor({ state: 'hidden', timeout: 3000 });
+
+      if (consoleErrors.length > 0 || pageErrors.length > 0) {
+        throw new Error(
+          `Admin interactive flow @ ${viewport.width}x${viewport.height}: errors: ${[...consoleErrors, ...pageErrors].join('; ')}`,
+        );
+      }
+
+      results.push({
+        route: '/admin/bookings & /admin/vehicles (interactive)',
+        viewport: `${viewport.width}x${viewport.height}`,
+        lang: 'ar',
+        dir: 'rtl',
+        scrollWidth: viewport.width,
+        clientWidth: viewport.width,
+        minTargetHeight: Math.round(confirmBox.height * 10) / 10,
+        errors: 0,
+      });
       await context.close();
     }
 

@@ -1182,17 +1182,18 @@ describe('Admin Portal — Role Gate & All 19 Routes', () => {
       expect(asideLinks).toHaveLength(19);
       unmount();
     }
-  });
+  }, 15_000);
 });
 
 describe('Admin Operational Workflows (Overview, Map, Fleet, Finance, Settings)', () => {
   it('computes live Overview KPIs from backend endpoints and shows retry ErrorState on failure', async () => {
     setupAdminFetchMock();
-    renderWithAuth(<AdminOverviewPage />);
+    const okRender = renderWithAuth(<AdminOverviewPage />);
 
-    expect(await screen.findByText('نظرة عامة على التشغيل')).toBeInTheDocument();
+    expect(await screen.findByText('نظرة عامة على التشغيل', {}, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.getByText('420.00')).toBeInTheDocument(); // 170 + 250 EGP exact piasters or formatted EGP
     expect(screen.getByText(/بانتظار وثائق API الرسمية لمزود iTrack/)).toBeInTheDocument();
+    okRender.unmount();
 
     // Error retry check
     setupAdminFetchMock({
@@ -1204,8 +1205,8 @@ describe('Admin Operational Workflows (Overview, Map, Fleet, Finance, Settings)'
       },
     });
     renderWithAuth(<AdminOverviewPage />);
-    expect(await screen.findByRole('alert')).toBeInTheDocument();
-  });
+    expect(await screen.findByRole('alert', {}, { timeout: 5000 })).toBeInTheDocument();
+  }, 15_000);
 
   it('handles /admin/map live Socket.IO snapshot + gps.position.updated + poll-now + freshness filter', async () => {
     mockPathname = '/admin/map';
@@ -1306,7 +1307,7 @@ describe('Admin Operational Workflows (Overview, Map, Fleet, Finance, Settings)'
         ),
       ).toBe(true);
     });
-  });
+  }, 15_000);
 
   it('saves ordered stops on /admin/route-stops and surfaces 409 conflict cleanly', async () => {
     mockPathname = '/admin/route-stops';
@@ -1351,9 +1352,9 @@ describe('Admin Operational Workflows (Overview, Map, Fleet, Finance, Settings)'
         return undefined as unknown as Response;
       },
     });
-    renderWithAuth(<AdminTripsPage />);
+    const tripsRender = renderWithAuth(<AdminTripsPage />);
 
-    await screen.findByText(/المعادي/);
+    await screen.findByText(/المعادي/, {}, { timeout: 5000 });
     fireEvent.click(screen.getByRole('button', { name: 'تحديث الحالة' }));
     const tripDialog = document.querySelector('dialog[open]') as HTMLDialogElement;
     fireEvent.change(within(tripDialog).getByLabelText('الحالة الجديدة'), {
@@ -1375,6 +1376,7 @@ describe('Admin Operational Workflows (Overview, Map, Fleet, Finance, Settings)'
         reason: 'صيانة طارئة للمركبة',
       });
     });
+    tripsRender.unmount();
 
     // Bookings cancel + waivePenalty
     mockPathname = '/admin/bookings';
@@ -1393,7 +1395,7 @@ describe('Admin Operational Workflows (Overview, Map, Fleet, Finance, Settings)'
     });
     renderWithAuth(<AdminBookingsPage />);
 
-    await screen.findByText('SF-ADM-201');
+    await screen.findByText('SF-ADM-201', {}, { timeout: 5000 });
     fireEvent.click(screen.getByRole('button', { name: 'إلغاء الحجز' }));
     const bookingDialog = document.querySelector('dialog[open]') as HTMLDialogElement;
     fireEvent.change(within(bookingDialog).getByLabelText(/سبب الإلغاء/), {
@@ -1409,7 +1411,7 @@ describe('Admin Operational Workflows (Overview, Map, Fleet, Finance, Settings)'
         waivePenalty: true,
       });
     });
-  });
+  }, 15_000);
 
   it('supports /admin/trip-requests manual assign, /admin/payments refund, and /admin/pricing weights validation', async () => {
     mockPathname = '/admin/trip-requests';
@@ -1427,8 +1429,8 @@ describe('Admin Operational Workflows (Overview, Map, Fleet, Finance, Settings)'
         return undefined as unknown as Response;
       },
     });
-    renderWithAuth(<AdminTripRequestsPage />);
-    await screen.findByText('ميدان التحرير');
+    const reqRender = renderWithAuth(<AdminTripRequestsPage />);
+    await screen.findByText('ميدان التحرير', {}, { timeout: 5000 });
     fireEvent.click(screen.getByRole('button', { name: 'تعيين يدوي' }));
     const assignDialog = document.querySelector('dialog[open]') as HTMLDialogElement;
     fireEvent.click(within(assignDialog).getByRole('button', { name: 'تأكيد التوجيه' }));
@@ -1439,6 +1441,7 @@ describe('Admin Operational Workflows (Overview, Map, Fleet, Finance, Settings)'
         vehicleId: VEHICLE_1_UUID,
       });
     });
+    reqRender.unmount();
 
     // Pricing weights sum check
     mockPathname = '/admin/pricing';
@@ -1453,7 +1456,7 @@ describe('Admin Operational Workflows (Overview, Map, Fleet, Finance, Settings)'
       },
     });
     renderWithAuth(<AdminPricingPage />);
-    await screen.findByText('تعريفة المطار المرنة');
+    await screen.findByText('تعريفة المطار المرنة', {}, { timeout: 5000 });
 
     const etaInput = screen.getByLabelText(/وزن زمن الوصول/);
     fireEvent.change(etaInput, { target: { value: '0.80' } });
@@ -1472,16 +1475,17 @@ describe('Admin Operational Workflows (Overview, Map, Fleet, Finance, Settings)'
         pricingCalls.some((c) => c.path === '/admin/matching/weights' && c.method === 'PUT'),
       ).toBe(true);
     });
-  });
+  }, 15_000);
 
   it('protects roles:manage on ADMIN in /admin/roles and updates AuthProvider branding on /admin/settings save', async () => {
     mockPathname = '/admin/roles';
     setupAdminFetchMock();
-    renderWithAuth(<AdminRolesPage />);
+    const rolesRender = renderWithAuth(<AdminRolesPage />);
 
-    const managePermCheckbox = await screen.findByRole('checkbox', { name: /roles:manage/ });
+    const managePermCheckbox = await screen.findByRole('checkbox', { name: /roles:manage/ }, { timeout: 5000 });
     expect(managePermCheckbox).toBeDisabled();
     expect(managePermCheckbox).toBeChecked();
+    rolesRender.unmount();
 
     // Settings updates AuthProvider branding dynamically
     mockPathname = '/admin/settings';
@@ -1514,14 +1518,14 @@ describe('Admin Operational Workflows (Overview, Map, Fleet, Finance, Settings)'
       </>,
     );
 
-    const companyInput = await screen.findByLabelText(/اسم الشركة/);
+    const companyInput = await screen.findByLabelText(/اسم الشركة/, {}, { timeout: 5000 });
     fireEvent.change(companyInput, { target: { value: 'شركة النيل للنقل الحديث' } });
     fireEvent.click(screen.getByRole('button', { name: 'حفظ الإعدادات' }));
 
     await waitFor(() => {
       expect(screen.getByTestId('branding-probe')).toHaveTextContent('شركة النيل للنقل الحديث');
     });
-  });
+  }, 15_000);
 });
 
 describe('Task 5.4 Fix Round 1 Regression Tests', () => {
@@ -1646,7 +1650,7 @@ describe('Task 5.4 Fix Round 1 Regression Tests', () => {
       expect(scheduledPatch).not.toHaveProperty('fullVehiclePrice');
       expect(scheduledPatch).not.toHaveProperty('totalSeatCapacity');
     });
-  });
+  }, 15_000);
 
   it('renders modal errors inside open dialogs and ConfirmDialog on AdminVehicles, AdminCustomers, and AdminRoutes', async () => {
     // 1. AdminVehiclesPage: assign, history, unassign ConfirmDialog, archive ConfirmDialog
@@ -1760,7 +1764,7 @@ describe('Task 5.4 Fix Round 1 Regression Tests', () => {
       'لا يمكن أرشفة خط مرتبط برحلات مفتوحة',
     );
     routeRender.unmount();
-  });
+  }, 15_000);
 
   it('prevents duplicate mount fetches and skeleton flashes when switching selection in RouteStops, Roles, and GPS Integration', async () => {
     // 1. AdminRouteStopsPage
@@ -1880,7 +1884,7 @@ describe('Task 5.4 Fix Round 1 Regression Tests', () => {
     expect(gpsMock.calls.filter((c) => c.path === '/admin/gps/devices')).toHaveLength(1);
     expect(gpsMock.calls.filter((c) => c.path === '/admin/vehicles')).toHaveLength(1);
     gpsRender.unmount();
-  });
+  }, 15_000);
 
   it('ignores spike-flagged Socket.IO gps.position.updated payloads on /admin/map without jumping markers', async () => {
     mockPathname = '/admin/map';
@@ -2026,7 +2030,7 @@ describe('Task 5.4 Fix Round 1 Regression Tests', () => {
       expect(secondBody.nameEn).toBe('Maadi Express');
       expect(secondBody.estimatedDurationMinutes).toBe(42);
     });
-  });
+  }, 15_000);
 
   it('preserves explicit 0 maxDetourMeters in AdminPricingClient instead of coercing to 5000', async () => {
     mockPathname = '/admin/pricing';

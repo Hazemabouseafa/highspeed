@@ -2402,4 +2402,87 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
     });
     expect(statusCalls).toBe(2);
   });
+
+  it('disables BookingStickyCta immediately when !selectedTripAvailable while a catalog reload is still in flight', async () => {
+    setAccessToken('customer_jwt_token');
+    mockPathname = '/book';
+    let tripsCallCount = 0;
+    let resolveSecondTrips: ((res: Response) => void) | null = null;
+
+    const limitedTrip = {
+      ...SAMPLE_TRIPS[0],
+      availableSeats: 2,
+    };
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/settings/public')) return jsonResponse(SAMPLE_BRANDING);
+      if (url.endsWith('/auth/me')) return jsonResponse({ user: SAMPLE_CUSTOMER });
+      if (url.includes('/routes')) {
+        return jsonResponse({ items: SAMPLE_ROUTES, total: 1, page: 1, limit: 20, totalPages: 1 });
+      }
+      if (url.includes('/trips')) {
+        tripsCallCount += 1;
+        if (tripsCallCount === 1) {
+          return jsonResponse({ items: [limitedTrip], total: 1, page: 1, limit: 20, totalPages: 1 });
+        }
+        return new Promise<Response>((resolve) => {
+          resolveSecondTrips = resolve;
+        });
+      }
+      if (url.endsWith('/matching/search')) {
+        return jsonResponse({
+          etaSource: 'ESTIMATED_FALLBACK',
+          degradedMode: true,
+          degradedReason: 'MAPS_KEY_MISSING',
+          generatedAtUtc: new Date().toISOString(),
+          totalCandidates: 0,
+          eligibleCount: 0,
+          excludedCount: 0,
+          results: [],
+        });
+      }
+      if (url.endsWith('/bookings/quote')) {
+        return jsonResponse({
+          pricingSource: 'FIXED_TRIP',
+          pricingRuleId: null,
+          tripId: TRIP_OPEN_UUID,
+          tripKind: TripKind.FIXED_ROUTE,
+          bookingType: BookingType.SEAT,
+          seatCount: 1,
+          unitPrice: '85.00',
+          totalAmount: '85.00',
+          currency: 'EGP',
+          availableSeats: 2,
+          distanceKm: null,
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <AuthProvider>
+        <BookPage />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'تأكيد الحجز' })).toBeEnabled();
+    });
+
+    // Increase seats from 1 -> 2 (still available) -> 3 (exceeds availableSeats: 2 while reload is in flight)
+    const plusBtn = screen.getByRole('button', { name: 'زيادة عدد المقاعد' });
+    fireEvent.click(plusBtn);
+    fireEvent.click(plusBtn);
+
+    expect(screen.getByRole('button', { name: 'تأكيد الحجز' })).toBeDisabled();
+
+    // Cleanly settle in-flight promise
+    if (resolveSecondTrips) {
+      await act(async () => {
+        resolveSecondTrips!(jsonResponse({ items: [], total: 0, page: 1, limit: 20, totalPages: 1 }));
+      });
+    }
+  });
 });

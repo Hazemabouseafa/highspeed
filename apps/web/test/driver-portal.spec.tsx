@@ -1804,4 +1804,63 @@ describe('Task 5.3 — Driver Mobile-First Portal (/driver/*)', () => {
     unmount();
     expect(refreshSignal.aborted).toBe(true);
   });
+
+  it('breaks early out of manifest chunk loop on /driver/payments once suspended triggers so subsequent chunks do not fire', async () => {
+    mockPathname = '/driver/payments';
+    setAccessToken('driver-token');
+
+    const manyTrips = Array.from({ length: 15 }, (_, idx) =>
+      makeTrip(TripStatus.IN_PROGRESS, {
+        id: `50505050-5050-4050-8050-5050505050${String(idx + 10).padStart(2, '0')}`,
+      }),
+    );
+
+    let manifestRequests = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/settings/public')) return jsonResponse(SAMPLE_BRANDING);
+      if (url.endsWith('/auth/me')) return jsonResponse({ user: SAMPLE_DRIVER_USER });
+      if (url.includes('/driver/trip-requests/open')) {
+        return jsonResponse({ eligible: true, ineligibilityReason: null, items: [], total: 0, page: 1, limit: 50, totalPages: 1 });
+      }
+      if (url.includes('/notifications/me')) {
+        return jsonResponse({ items: [], total: 0, unreadCount: 0, page: 1, limit: 20, totalPages: 1 });
+      }
+      if (url.includes('/driver/trips/') && url.includes('/bookings')) {
+        manifestRequests += 1;
+        return jsonResponse(
+          {
+            statusCode: 403,
+            errorCode: 'DRIVER_ACCOUNT_NOT_ACTIVE',
+            message: 'حساب السائق موقوف ولا يمكنه الاطلاع على التحصيل النقدي',
+          },
+          403,
+        );
+      }
+      if (url.includes('/driver/trips')) {
+        return jsonResponse({
+          items: manyTrips,
+          total: manyTrips.length,
+          page: 1,
+          limit: 100,
+          totalPages: 1,
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <AuthProvider>
+        <DriverPaymentsPage />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/موقوف/);
+    });
+
+    // Chunk 0 has size 10; once suspended triggers on chunk 0, chunk 1 (trips 11..15) must never fire
+    expect(manifestRequests).toBe(10);
+  });
 });

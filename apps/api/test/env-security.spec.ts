@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { validateEnv } from '../src/config/env';
 
@@ -144,5 +146,148 @@ describe('Environment & Production Security Guards (env.ts)', () => {
     });
 
     expect(parsed.corsOrigins).toEqual(['https://fleet.example.com', 'http://localhost:3000']);
+  });
+});
+
+function walkSourceFiles(
+  dir: string,
+  extensions = ['.ts', '.tsx', '.js', '.jsx', '.mjs'],
+): string[] {
+  if (!fs.existsSync(dir)) return [];
+  const results: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === 'node_modules' || entry.name === '.next' || entry.name === 'dist') continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...walkSourceFiles(full, extensions));
+    } else if (extensions.some((ext) => entry.name.endsWith(ext))) {
+      results.push(full);
+    }
+  }
+  return results.sort();
+}
+
+describe('Phase 6 Static Security & Controller RBAC Audit', () => {
+  const repoRoot = path.resolve(__dirname, '../../..');
+
+  it('guarantees zero $queryRawUnsafe/$executeRawUnsafe in apps/api/src and zero unparameterized SQL interpolation in apps/worker/src', () => {
+    const apiFiles = walkSourceFiles(path.join(repoRoot, 'apps/api/src'));
+    expect(apiFiles.length).toBeGreaterThan(20);
+    for (const file of apiFiles) {
+      const content = fs.readFileSync(file, 'utf8');
+      expect(content, `Unsafe Prisma raw SQL in ${file}`).not.toMatch(
+        /\$queryRawUnsafe|\$executeRawUnsafe/,
+      );
+    }
+
+    const workerFiles = walkSourceFiles(path.join(repoRoot, 'apps/worker/src'));
+    expect(workerFiles.length).toBeGreaterThan(5);
+    for (const file of workerFiles) {
+      const content = fs.readFileSync(file, 'utf8');
+      for (const match of content.matchAll(/\.query\(\s*(`[^`]*`|'[^']*'|"[^"]*")/g)) {
+        expect(match[1], `Unparameterized template SQL interpolation in ${file}`).not.toContain(
+          '${',
+        );
+      }
+    }
+  });
+
+  it('guarantees zero localStorage token/secret writes and zero server secret references in apps/web/src', () => {
+    const webFiles = walkSourceFiles(path.join(repoRoot, 'apps/web/src'));
+    expect(webFiles.length).toBeGreaterThan(20);
+
+    const forbiddenServerSecrets =
+      /ITRACK_API_KEY|ITRACK_PASSWORD|PAYMENT_WEBHOOK_SECRET|GOOGLE_MAPS_SERVER_API_KEY|JWT_SECRET|JWT_REFRESH_SECRET|JWT_ACCESS_SECRET/;
+
+    for (const file of webFiles) {
+      const content = fs.readFileSync(file, 'utf8');
+      expect(content, `localStorage reference found in ${file}`).not.toMatch(/\blocalStorage\b/);
+      expect(content, `Server secret reference found in ${file}`).not.toMatch(
+        forbiddenServerSecrets,
+      );
+    }
+  });
+
+  it('guarantees zero legacy vendor branding or adapter leakage across apps/ and packages/', () => {
+    const allSourceFiles = [
+      ...walkSourceFiles(path.join(repoRoot, 'apps')),
+      ...walkSourceFiles(path.join(repoRoot, 'packages')),
+    ];
+    expect(allSourceFiles.length).toBeGreaterThan(50);
+
+    const legacyVendorPattern = new RegExp(['sha', '7nawy'].join(''), 'i');
+    for (const file of allSourceFiles) {
+      const content = fs.readFileSync(file, 'utf8');
+      expect(content, `Legacy vendor reference found in ${file}`).not.toMatch(legacyVendorPattern);
+    }
+  });
+
+  it('verifies every NestJS controller route under apps/api/src/modules carries @Public() or explicit @Roles/@RequirePermissions', () => {
+    const controllerFiles = walkSourceFiles(path.join(repoRoot, 'apps/api/src/modules')).filter(
+      (f) => f.endsWith('.controller.ts'),
+    );
+    expect(controllerFiles.length).toBe(31);
+
+    const publicRoutes: string[] = [];
+    const unprotectedRoutes: string[] = [];
+    let totalRoutes = 0;
+
+    for (const file of controllerFiles) {
+      const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/);
+      let currentCtrl = '/';
+      let ctrlPublic = false;
+      let ctrlHasRoles = false;
+      let ctrlHasPerms = false;
+
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i]!;
+        const ctrlMatch = line.match(/@Controller\(([^)]*)\)/);
+        if (ctrlMatch) {
+          let endIdx = i;
+          while (endIdx < lines.length && !lines[endIdx]!.includes('export class ')) endIdx++;
+          const block = lines.slice(Math.max(0, i - 5), endIdx + 1).join(' ');
+          currentCtrl = ctrlMatch[1]!.replace(/['"]/g, '').trim() || '/';
+          ctrlPublic = /@Public\(/.test(block);
+          ctrlHasRoles = /@Roles\(/.test(block);
+          ctrlHasPerms = /@RequirePermissions\(/.test(block);
+        }
+
+        const methodMatch = line.match(/@(Get|Post|Patch|Put|Delete)\(([^)]*)\)/);
+        if (methodMatch) {
+          totalRoutes += 1;
+          const mBlock = lines.slice(Math.max(0, i - 4), Math.min(lines.length, i + 6)).join(' ');
+          const isPublic = ctrlPublic || /@Public\(/.test(mBlock);
+          const hasRoles = ctrlHasRoles || /@Roles\(/.test(mBlock);
+          const hasPerms = ctrlHasPerms || /@RequirePermissions\(/.test(mBlock);
+          const routeKey = `${methodMatch[1]!.toUpperCase()} /${currentCtrl}/${methodMatch[2]!.replace(/['"]/g, '').trim()}`
+            .replace(/\/+/g, '/')
+            .replace(/\/$/, '');
+
+          if (isPublic) {
+            publicRoutes.push(routeKey);
+          } else if (!hasRoles || !hasPerms) {
+            unprotectedRoutes.push(routeKey);
+          }
+        }
+      }
+    }
+
+    expect(totalRoutes).toBe(96);
+    expect(unprotectedRoutes).toEqual([]);
+    expect(publicRoutes.sort()).toEqual([
+      'GET /health',
+      'GET /ready',
+      'GET /routes',
+      'GET /routes/:id',
+      'GET /settings/public',
+      'GET /trips',
+      'POST /auth/login',
+      'POST /auth/logout',
+      'POST /auth/refresh',
+      'POST /auth/register',
+      'POST /bookings/quote',
+      'POST /matching/search',
+      'POST /webhooks/payments/:providerKey',
+    ]);
   });
 });

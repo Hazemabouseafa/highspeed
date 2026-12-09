@@ -515,7 +515,7 @@ export function CustomerBookingPortal({
     }
 
     if (draft.tripKind === TripKind.FIXED_ROUTE) {
-      if (!selectedTrip) {
+      if (!selectedTrip || !selectedTripAvailable) {
         setSubmitError('يرجى اختيار رحلة متاحة أولاً');
         return;
       }
@@ -597,6 +597,7 @@ export function CustomerBookingPortal({
     querySignature,
     router,
     selectedTrip,
+    selectedTripAvailable,
     user,
   ]);
 
@@ -809,7 +810,8 @@ export function CustomerBookingPortal({
                   }
                   disabled={
                     submitting ||
-                    (draft.tripKind === TripKind.FIXED_ROUTE && !selectedTrip)
+                    (draft.tripKind === TripKind.FIXED_ROUTE &&
+                      (!selectedTrip || !selectedTripAvailable))
                   }
                   loading={submitting}
                   tone={draft.tripKind === TripKind.FLEXIBLE_TRIP ? 'signal' : 'primary'}
