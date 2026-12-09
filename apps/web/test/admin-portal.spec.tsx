@@ -881,8 +881,23 @@ function setupAdminFetchMock(options: {
         polledAt: new Date().toISOString(),
         fetchedCount: 2,
         resolvedOutagesCount: 0,
-        ingestion: { received: 2, accepted: 2, rejected: 0, spikes: 0 },
-        sweep: { evaluated: 2, transitioned: 0 },
+        ingestion: {
+          total: 2,
+          ingested: 2,
+          rejected: 0,
+          spikesFlagged: 0,
+          skippedOldTimestamp: 0,
+          unlinked: 0,
+          results: [],
+        },
+        sweep: {
+          evaluated: 2,
+          transitionedToLive: 0,
+          transitionedToStale: 0,
+          transitionedToOffline: 0,
+          transitionedToUnknown: 0,
+          transitions: [],
+        },
         outage: null,
       });
     }
@@ -1082,8 +1097,10 @@ beforeEach(() => {
   HTMLDialogElement.prototype.showModal = vi.fn(function mockShowModal(this: HTMLDialogElement) {
     this.setAttribute('open', '');
   });
-  HTMLDialogElement.prototype.close = vi.fn(function mockClose(this: HTMLDialogElement) {
+  HTMLDialogElement.prototype.close = vi.fn(function mockClose(this: HTMLDialogElement, value?: string) {
+    if (value !== undefined) this.returnValue = value;
     this.removeAttribute('open');
+    this.dispatchEvent(new Event('close'));
   });
 });
 
@@ -1504,5 +1521,583 @@ describe('Admin Operational Workflows (Overview, Map, Fleet, Finance, Settings)'
     await waitFor(() => {
       expect(screen.getByTestId('branding-probe')).toHaveTextContent('شركة النيل للنقل الحديث');
     });
+  });
+});
+
+describe('Task 5.4 Fix Round 1 Regression Tests', () => {
+  it('AdminTripsClient omits unchanged price/capacity on PATCH, locks them after driver assignment, shows edit errors in-modal, and hides edit on terminal trips', async () => {
+    mockPathname = '/admin/trips';
+    const TRIP_ASSIGNED_UUID = '50505050-5050-4050-8050-505050505052';
+    const TRIP_COMPLETED_UUID = '50505050-5050-4050-8050-505050505053';
+    const TRIP_CANCELLED_UUID = '50505050-5050-4050-8050-505050505054';
+
+    const tripsList = [
+      {
+        ...SAMPLE_TRIP,
+        id: TRIP_1_UUID,
+        status: TripStatus.SCHEDULED,
+        route: { ...SAMPLE_TRIP.route, nameAr: 'خط مجدول' },
+      },
+      {
+        ...SAMPLE_TRIP,
+        id: TRIP_ASSIGNED_UUID,
+        status: TripStatus.DRIVER_ASSIGNED,
+        route: { ...SAMPLE_TRIP.route, nameAr: 'خط معين لسائق' },
+      },
+      {
+        ...SAMPLE_TRIP,
+        id: TRIP_COMPLETED_UUID,
+        status: TripStatus.COMPLETED,
+        route: { ...SAMPLE_TRIP.route, nameAr: 'خط مكتمل' },
+      },
+      {
+        ...SAMPLE_TRIP,
+        id: TRIP_CANCELLED_UUID,
+        status: TripStatus.CANCELLED,
+        route: { ...SAMPLE_TRIP.route, nameAr: 'خط ملغي' },
+      },
+    ];
+
+    let failFirstPatch = true;
+    const { calls } = setupAdminFetchMock({
+      custom: (url, init) => {
+        const path = url.pathname.replace(/^\/api\/v1/, '');
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (path === '/admin/trips' && method === 'GET') {
+          return jsonResponse({ items: tripsList, total: 4, page: 1, limit: 20, totalPages: 1 });
+        }
+        if (path.startsWith('/admin/trips/') && method === 'PATCH') {
+          if (failFirstPatch) {
+            failFirstPatch = false;
+            return jsonResponse(
+              {
+                statusCode: 409,
+                errorCode: 'VEHICLE_CAPACITY_BELOW_TRIP_CAPACITY',
+                message: 'سعة المركبة المعينة أقل من السعة الكلية المطلوبة للرحلة',
+              },
+              409,
+            );
+          }
+          return jsonResponse(tripsList[1]);
+        }
+        return undefined as unknown as Response;
+      },
+    });
+
+    renderWithAuth(<AdminTripsPage />);
+    const table = await screen.findByRole('table');
+
+    const completedRow = within(table).getByText('خط مكتمل').closest('tr')!;
+    const cancelledRow = within(table).getByText('خط ملغي').closest('tr')!;
+    expect(within(completedRow).queryByRole('button', { name: 'تعديل' })).toBeNull();
+    expect(within(cancelledRow).queryByRole('button', { name: 'تعديل' })).toBeNull();
+
+    // Open DRIVER_ASSIGNED row edit dialog
+    const assignedRow = within(table).getByText('خط معين لسائق').closest('tr')!;
+    fireEvent.click(within(assignedRow).getByRole('button', { name: 'تعديل' }));
+
+    let editDialog = document.querySelector('dialog[open]') as HTMLDialogElement;
+    expect(editDialog).not.toBeNull();
+    expect(within(editDialog).getByLabelText(/سعر المقعد/)).toBeDisabled();
+    expect(within(editDialog).getByLabelText(/سعر المركبة كاملة/)).toBeDisabled();
+    expect(within(editDialog).getByLabelText(/إجمالي سعة المقاعد/)).toBeDisabled();
+    expect(within(editDialog).getByText(/لا يمكن تعديل الأسعار أو السعة/)).toBeInTheDocument();
+
+    fireEvent.change(within(editDialog).getByLabelText('المركبة المعينة'), {
+      target: { value: VEHICLE_2_UUID },
+    });
+    fireEvent.click(within(editDialog).getByRole('button', { name: 'حفظ التعديلات' }));
+
+    // 409 error must render INSIDE the open edit dialog
+    expect(await within(editDialog).findByRole('alert')).toHaveTextContent(
+      'سعة المركبة المعينة أقل من السعة الكلية المطلوبة للرحلة',
+    );
+    const firstPatchBody = calls.find(
+      (c) => c.path === `/admin/trips/${TRIP_ASSIGNED_UUID}` && c.method === 'PATCH',
+    )?.body as Record<string, unknown>;
+    expect(firstPatchBody).toBeDefined();
+    expect(firstPatchBody).not.toHaveProperty('seatPrice');
+    expect(firstPatchBody).not.toHaveProperty('fullVehiclePrice');
+    expect(firstPatchBody).not.toHaveProperty('totalSeatCapacity');
+
+    // Close and reopen clears editError
+    fireEvent.click(within(editDialog).getByRole('button', { name: 'إلغاء' }));
+    fireEvent.click(within(assignedRow).getByRole('button', { name: 'تعديل' }));
+    editDialog = document.querySelector('dialog[open]') as HTMLDialogElement;
+    expect(within(editDialog).queryByRole('alert')).toBeNull();
+    fireEvent.click(within(editDialog).getByRole('button', { name: 'إلغاء' }));
+
+    // Open SCHEDULED row, edit only seatPrice, verify fullVehiclePrice and totalSeatCapacity are omitted
+    const scheduledRow = within(table).getByText('خط مجدول').closest('tr')!;
+    fireEvent.click(within(scheduledRow).getByRole('button', { name: 'تعديل' }));
+    editDialog = document.querySelector('dialog[open]') as HTMLDialogElement;
+    expect(within(editDialog).getByLabelText(/سعر المقعد/)).not.toBeDisabled();
+    fireEvent.change(within(editDialog).getByLabelText(/سعر المقعد/), {
+      target: { value: '95.00' },
+    });
+    fireEvent.click(within(editDialog).getByRole('button', { name: 'حفظ التعديلات' }));
+
+    await waitFor(() => {
+      const scheduledPatch = calls.find(
+        (c) => c.path === `/admin/trips/${TRIP_1_UUID}` && c.method === 'PATCH',
+      )?.body as Record<string, unknown> | undefined;
+      expect(scheduledPatch).toBeDefined();
+      expect(scheduledPatch?.seatPrice).toBe('95.00');
+      expect(scheduledPatch).not.toHaveProperty('fullVehiclePrice');
+      expect(scheduledPatch).not.toHaveProperty('totalSeatCapacity');
+    });
+  });
+
+  it('renders modal errors inside open dialogs and ConfirmDialog on AdminVehicles, AdminCustomers, and AdminRoutes', async () => {
+    // 1. AdminVehiclesPage: assign, history, unassign ConfirmDialog, archive ConfirmDialog
+    mockPathname = '/admin/vehicles';
+    setupAdminFetchMock({
+      custom: (url, init) => {
+        const path = url.pathname.replace(/^\/api\/v1/, '');
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (path === `/admin/vehicles/${VEHICLE_2_UUID}/assign-driver` && method === 'POST') {
+          return jsonResponse({ statusCode: 409, message: 'السائق مرتبط بمركبة أخرى' }, 409);
+        }
+        if (path === `/admin/vehicles/${VEHICLE_1_UUID}/assignments` && method === 'GET') {
+          return jsonResponse({ statusCode: 500, message: 'تعذر تحميل سجل التعيينات للمركبة' }, 500);
+        }
+        if (path === `/admin/vehicles/${VEHICLE_1_UUID}/unassign-driver` && method === 'POST') {
+          return jsonResponse({ statusCode: 409, message: 'المركبة في رحلة نشطة حالياً' }, 409);
+        }
+        if (path === `/admin/vehicles/${VEHICLE_1_UUID}` && method === 'PATCH') {
+          return jsonResponse({ statusCode: 409, message: 'لا يمكن أرشفة مركبة نشطة برحلات' }, 409);
+        }
+        return undefined as unknown as Response;
+      },
+    });
+
+    const vehRender = renderWithAuth(<AdminVehiclesPage />);
+    const vehTable = await screen.findByRole('table');
+
+    // Assign modal inline error + clear on close/reopen
+    fireEvent.click(within(vehTable).getByRole('button', { name: 'تعيين سائق' }));
+    let dlg = document.querySelector('dialog[open]') as HTMLDialogElement;
+    fireEvent.click(within(dlg).getByRole('button', { name: 'تأكيد التعيين' }));
+    expect(await within(dlg).findByRole('alert')).toHaveTextContent('السائق مرتبط بمركبة أخرى');
+    fireEvent.click(within(dlg).getByRole('button', { name: 'إلغاء' }));
+    fireEvent.click(within(vehTable).getByRole('button', { name: 'تعيين سائق' }));
+    dlg = document.querySelector('dialog[open]') as HTMLDialogElement;
+    expect(within(dlg).queryByRole('alert')).toBeNull();
+    fireEvent.click(within(dlg).getByRole('button', { name: 'إلغاء' }));
+
+    // History modal inline error
+    fireEvent.click(within(vehTable).getAllByRole('button', { name: 'سجل التعيينات' })[0]!);
+    dlg = document.querySelector('dialog[open]') as HTMLDialogElement;
+    expect(await within(dlg).findByRole('alert')).toHaveTextContent('تعذر تحميل سجل التعيينات للمركبة');
+    fireEvent.click(within(dlg).getByRole('button', { name: 'إغلاق النافذة' }));
+
+    // Unassign ConfirmDialog inline error + clear on cancel
+    fireEvent.click(within(vehTable).getByRole('button', { name: 'إلغاء التعيين' }));
+    dlg = document.querySelector('dialog[open]') as HTMLDialogElement;
+    fireEvent.click(within(dlg).getByRole('button', { name: 'تأكيد إلغاء التعيين' }));
+    expect(await within(dlg).findByRole('alert')).toHaveTextContent('المركبة في رحلة نشطة حالياً');
+    fireEvent.click(within(dlg).getByRole('button', { name: 'إلغاء' }));
+    fireEvent.click(within(vehTable).getByRole('button', { name: 'إلغاء التعيين' }));
+    dlg = document.querySelector('dialog[open]') as HTMLDialogElement;
+    expect(within(dlg).queryByRole('alert')).toBeNull();
+    fireEvent.click(within(dlg).getByRole('button', { name: 'إلغاء' }));
+
+    // Archive ConfirmDialog inline error
+    fireEvent.click(within(vehTable).getAllByRole('button', { name: 'أرشفة' })[0]!);
+    dlg = document.querySelector('dialog[open]') as HTMLDialogElement;
+    fireEvent.click(within(dlg).getByRole('button', { name: 'تأكيد الأرشفة' }));
+    expect(await within(dlg).findByRole('alert')).toHaveTextContent('لا يمكن أرشفة مركبة نشطة برحلات');
+    vehRender.unmount();
+
+    // 2. AdminCustomersPage ConfirmDialog error (USER_SELF_DEACTIVATION_FORBIDDEN)
+    mockPathname = '/admin/customers';
+    setupAdminFetchMock({
+      custom: (url, init) => {
+        const path = url.pathname.replace(/^\/api\/v1/, '');
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (path === `/admin/users/${CUSTOMER_USER_UUID}/status` && method === 'PATCH') {
+          return jsonResponse(
+            {
+              statusCode: 400,
+              errorCode: 'USER_SELF_DEACTIVATION_FORBIDDEN',
+              message: 'لا يمكن إيقاف الحساب الحالي',
+            },
+            400,
+          );
+        }
+        return undefined as unknown as Response;
+      },
+    });
+    const custRender = renderWithAuth(<AdminCustomersPage />);
+    const custTable = await screen.findByRole('table');
+    fireEvent.click(within(custTable).getAllByRole('button', { name: 'إيقاف' })[0]!);
+    dlg = document.querySelector('dialog[open]') as HTMLDialogElement;
+    fireEvent.click(within(dlg).getByRole('button', { name: 'تأكيد التحديث' }));
+    expect(await within(dlg).findByRole('alert')).toHaveTextContent('لا يمكن إيقاف الحساب الحالي');
+    custRender.unmount();
+
+    // 3. AdminRoutesPage archive ConfirmDialog error
+    mockPathname = '/admin/routes';
+    setupAdminFetchMock({
+      custom: (url, init) => {
+        const path = url.pathname.replace(/^\/api\/v1/, '');
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (path === `/admin/routes/${ROUTE_UUID}/archive` && method === 'POST') {
+          return jsonResponse(
+            { statusCode: 409, message: 'لا يمكن أرشفة خط مرتبط برحلات مفتوحة' },
+            409,
+          );
+        }
+        return undefined as unknown as Response;
+      },
+    });
+    const routeRender = renderWithAuth(<AdminRoutesPage />);
+    const routeTable = await screen.findByRole('table');
+    fireEvent.click(within(routeTable).getByRole('button', { name: 'أرشفة' }));
+    dlg = document.querySelector('dialog[open]') as HTMLDialogElement;
+    fireEvent.click(within(dlg).getByRole('button', { name: 'تأكيد الأرشفة' }));
+    expect(await within(dlg).findByRole('alert')).toHaveTextContent(
+      'لا يمكن أرشفة خط مرتبط برحلات مفتوحة',
+    );
+    routeRender.unmount();
+  });
+
+  it('prevents duplicate mount fetches and skeleton flashes when switching selection in RouteStops, Roles, and GPS Integration', async () => {
+    // 1. AdminRouteStopsPage
+    mockPathname = '/admin/route-stops';
+    const ROUTE_2_UUID = '40404040-4040-4040-8040-404040404041';
+    const secondRoute = {
+      ...SAMPLE_ROUTE,
+      id: ROUTE_2_UUID,
+      code: 'CAIRO-NASR-AIR',
+      nameAr: 'مدينة نصر — المطار',
+      stops: [
+        {
+          id: 'stop-201',
+          routeId: ROUTE_2_UUID,
+          stopOrder: 1,
+          nameAr: 'محطة عباس العقاد',
+          nameEn: 'Abbas El Akkad',
+          latitude: 30.0561,
+          longitude: 31.3301,
+          estimatedOffsetMinutes: 0,
+          pickupAllowed: true,
+          dropoffAllowed: false,
+        },
+      ],
+    };
+
+    const routeStopsMock = setupAdminFetchMock({
+      custom: (url, init) => {
+        const path = url.pathname.replace(/^\/api\/v1/, '');
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (path === '/admin/routes' && method === 'GET') {
+          return jsonResponse({
+            items: [SAMPLE_ROUTE, secondRoute],
+            total: 2,
+            page: 1,
+            limit: 20,
+            totalPages: 1,
+          });
+        }
+        return undefined as unknown as Response;
+      },
+    });
+
+    const stopsRender = renderWithAuth(<AdminRouteStopsPage />);
+    await screen.findAllByText('محطة المعادي');
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(routeStopsMock.calls.filter((c) => c.path === '/admin/routes')).toHaveLength(1);
+
+    fireEvent.change(screen.getByLabelText('اختر الخط الثابت'), {
+      target: { value: ROUTE_2_UUID },
+    });
+    expect(screen.queryByText('جارٍ تحميل محطات المسارات')).toBeNull();
+    expect(await screen.findAllByText('محطة عباس العقاد')).not.toHaveLength(0);
+    expect(routeStopsMock.calls.filter((c) => c.path === '/admin/routes')).toHaveLength(1);
+    stopsRender.unmount();
+
+    // 2. AdminRolesPage
+    mockPathname = '/admin/roles';
+    const rolesMock = setupAdminFetchMock();
+    const rolesRender = renderWithAuth(<AdminRolesPage />);
+    await screen.findByRole('checkbox', { name: /roles:manage/ });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(rolesMock.calls.filter((c) => c.path === '/admin/roles')).toHaveLength(1);
+    expect(rolesMock.calls.filter((c) => c.path === '/admin/permissions')).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole('button', { name: /سائق/ }));
+    expect(screen.queryByText('جارٍ تحميل الأدوار والصلاحيات')).toBeNull();
+    expect(screen.getByRole('checkbox', { name: 'driver:self:read' })).toBeChecked();
+    expect(rolesMock.calls.filter((c) => c.path === '/admin/roles')).toHaveLength(1);
+    expect(rolesMock.calls.filter((c) => c.path === '/admin/permissions')).toHaveLength(1);
+    rolesRender.unmount();
+
+    // 3. AdminGpsIntegrationPage
+    mockPathname = '/admin/gps-integration';
+    const gpsMock = setupAdminFetchMock({
+      custom: (url, init) => {
+        const path = url.pathname.replace(/^\/api\/v1/, '');
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (path === `/admin/gps/vehicles/${VEHICLE_2_UUID}/history` && method === 'GET') {
+          return jsonResponse({
+            vehicleId: VEHICLE_2_UUID,
+            items: [],
+            total: 0,
+            page: 1,
+            limit: 50,
+            totalPages: 1,
+          });
+        }
+        return undefined as unknown as Response;
+      },
+    });
+    const gpsRender = renderWithAuth(<AdminGpsIntegrationPage />);
+    await screen.findByText('ITRACK-007');
+    await waitFor(() => {
+      expect(
+        gpsMock.calls.some((c) => c.path === `/admin/gps/vehicles/${VEHICLE_1_UUID}/history`),
+      ).toBe(true);
+    });
+    expect(gpsMock.calls.filter((c) => c.path === '/admin/gps/health')).toHaveLength(1);
+    expect(gpsMock.calls.filter((c) => c.path === '/admin/gps/devices')).toHaveLength(1);
+    expect(gpsMock.calls.filter((c) => c.path === '/admin/vehicles')).toHaveLength(1);
+
+    fireEvent.change(screen.getByLabelText('سجل إحداثيات المركبة'), {
+      target: { value: VEHICLE_2_UUID },
+    });
+    expect(screen.queryByText('جارٍ تحميل تكامل GPS')).toBeNull();
+    await waitFor(() => {
+      expect(
+        gpsMock.calls.some((c) => c.path === `/admin/gps/vehicles/${VEHICLE_2_UUID}/history`),
+      ).toBe(true);
+    });
+    expect(gpsMock.calls.filter((c) => c.path === '/admin/gps/health')).toHaveLength(1);
+    expect(gpsMock.calls.filter((c) => c.path === '/admin/gps/devices')).toHaveLength(1);
+    expect(gpsMock.calls.filter((c) => c.path === '/admin/vehicles')).toHaveLength(1);
+    gpsRender.unmount();
+  });
+
+  it('ignores spike-flagged Socket.IO gps.position.updated payloads on /admin/map without jumping markers', async () => {
+    mockPathname = '/admin/map';
+    setupAdminFetchMock();
+    renderWithAuth(<AdminMapPage />);
+
+    await screen.findAllByText('س م أ 4821');
+    const selectBtns = screen.getAllByRole('button', { name: 'تحديد على الخريطة' });
+    fireEvent.click(selectBtns[0]!);
+    expect(screen.getByText('29.97200, 31.28100')).toBeInTheDocument();
+    expect(screen.getAllByText('48 km/h').length).toBeGreaterThanOrEqual(1);
+
+    const socket = mockSocketRegistry.at(-1)!;
+    act(() => {
+      socket.__trigger('gps.position.updated', {
+        type: 'gps.position.updated',
+        vehicleId: VEHICLE_1_UUID,
+        deviceId: DEVICE_1_UUID,
+        externalDeviceId: 'ITRACK-007',
+        latitude: 31.5,
+        longitude: 32.9,
+        speedKmh: 999,
+        headingDeg: 45,
+        locationFreshness: LocationFreshness.LIVE,
+        source: 'ITRACK',
+        isSpikeFlagged: true,
+        recordedAt: new Date().toISOString(),
+        receivedAt: new Date().toISOString(),
+      });
+    });
+
+    expect(screen.getByText('29.97200, 31.28100')).toBeInTheDocument();
+    expect(screen.queryByText('31.50000, 32.90000')).toBeNull();
+    expect(screen.queryByText('999 km/h')).toBeNull();
+    expect(screen.getByText(/قراءة GPS شاذة/)).toHaveTextContent('س م أ 4821');
+  });
+
+  it('surfaces partial-failure warning on Overview and computes net collected after refunds on Overview and Reports', async () => {
+    const partialRefundPayments = [
+      SAMPLE_PAYMENTS[0]!, // CASH 170.00 refunded 0.00
+      {
+        ...SAMPLE_PAYMENTS[1]!,
+        status: PaymentStatus.PARTIALLY_REFUNDED,
+        amount: '250.00',
+        refundedAmount: '50.00',
+      },
+    ];
+
+    // Overview partial failure + net collected
+    mockPathname = '/admin';
+    setupAdminFetchMock({
+      custom: (url) => {
+        const path = url.pathname.replace(/^\/api\/v1/, '');
+        if (path === '/admin/trip-requests') {
+          return jsonResponse({ statusCode: 500, message: 'فشل جزئي' }, 500);
+        }
+        if (path === '/admin/payments') {
+          return jsonResponse({ items: partialRefundPayments, total: 2, page: 1, limit: 20, totalPages: 1 });
+        }
+        return undefined as unknown as Response;
+      },
+    });
+    const ovRender = renderWithAuth(<AdminOverviewPage />);
+    expect(await screen.findByText('نظرة عامة على التشغيل')).toBeInTheDocument();
+    expect(screen.getByText(/تعذر تحميل بعض أقسام المؤشرات/)).toBeInTheDocument();
+    expect(screen.getByText('370.00')).toBeInTheDocument();
+    expect(screen.queryByText('420.00')).toBeNull();
+    ovRender.unmount();
+
+    // Reports net collected after subtracting refunds
+    mockPathname = '/admin/reports';
+    setupAdminFetchMock({
+      custom: (url) => {
+        const path = url.pathname.replace(/^\/api\/v1/, '');
+        if (path === '/admin/payments') {
+          return jsonResponse({ items: partialRefundPayments, total: 2, page: 1, limit: 20, totalPages: 1 });
+        }
+        return undefined as unknown as Response;
+      },
+    });
+    const repRender = renderWithAuth(<AdminReportsPage />);
+    expect(await screen.findByText('إجمالي الإيراد المحصل')).toBeInTheDocument();
+    expect(screen.getByText('370.00')).toBeInTheDocument();
+    expect(screen.getByText(/إجمالي المستردات 50\.00 ج\.م/)).toBeInTheDocument();
+    repRender.unmount();
+  });
+
+  it('exposes nameEn and estimatedDurationMinutes in AdminRoutesClient without coercing null duration to 35', async () => {
+    mockPathname = '/admin/routes';
+    const nullDurRoute = {
+      ...SAMPLE_ROUTE,
+      nameEn: null,
+      estimatedDurationMinutes: null,
+    };
+
+    const { calls } = setupAdminFetchMock({
+      custom: (url, init) => {
+        const path = url.pathname.replace(/^\/api\/v1/, '');
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (path === '/admin/routes' && method === 'GET') {
+          return jsonResponse({ items: [nullDurRoute], total: 1, page: 1, limit: 20, totalPages: 1 });
+        }
+        if (path === `/admin/routes/${ROUTE_UUID}` && method === 'PATCH') {
+          return jsonResponse(nullDurRoute);
+        }
+        return undefined as unknown as Response;
+      },
+    });
+
+    renderWithAuth(<AdminRoutesPage />);
+    await screen.findByText('المعادي — التجمع الخامس');
+    fireEvent.click(screen.getByRole('button', { name: 'تعديل' }));
+
+    let dialog = document.querySelector('dialog[open]') as HTMLDialogElement;
+    const nameEnInput = within(dialog).getByLabelText('الاسم بالإنجليزية (اختياري)') as HTMLInputElement;
+    const durInput = within(dialog).getByLabelText('المدة التقديرية (بالدقائق)') as HTMLInputElement;
+    expect(nameEnInput.value).toBe('');
+    expect(durInput.value).toBe('');
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'حفظ التعديلات' }));
+    await waitFor(() => {
+      const patchCall = calls.find((c) => c.path === `/admin/routes/${ROUTE_UUID}` && c.method === 'PATCH');
+      expect(patchCall).toBeDefined();
+      expect((patchCall?.body as Record<string, unknown>)?.estimatedDurationMinutes).toBeNull();
+      expect((patchCall?.body as Record<string, unknown>)?.nameEn).toBeNull();
+    });
+
+    // Reopen and edit both fields
+    fireEvent.click(screen.getByRole('button', { name: 'تعديل' }));
+    dialog = document.querySelector('dialog[open]') as HTMLDialogElement;
+    fireEvent.change(within(dialog).getByLabelText('الاسم بالإنجليزية (اختياري)'), {
+      target: { value: 'Maadi Express' },
+    });
+    fireEvent.change(within(dialog).getByLabelText('المدة التقديرية (بالدقائق)'), {
+      target: { value: '42' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'حفظ التعديلات' }));
+
+    await waitFor(() => {
+      const patchCalls = calls.filter((c) => c.path === `/admin/routes/${ROUTE_UUID}` && c.method === 'PATCH');
+      expect(patchCalls).toHaveLength(2);
+      const secondBody = patchCalls[1]?.body as Record<string, unknown>;
+      expect(secondBody.nameEn).toBe('Maadi Express');
+      expect(secondBody.estimatedDurationMinutes).toBe(42);
+    });
+  });
+
+  it('preserves explicit 0 maxDetourMeters in AdminPricingClient instead of coercing to 5000', async () => {
+    mockPathname = '/admin/pricing';
+    const { calls } = setupAdminFetchMock({
+      custom: (url, init) => {
+        const path = url.pathname.replace(/^\/api\/v1/, '');
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (path === '/admin/matching/weights' && method === 'PUT') {
+          return jsonResponse({ ...SAMPLE_WEIGHTS, maxDetourMeters: 0 });
+        }
+        return undefined as unknown as Response;
+      },
+    });
+
+    renderWithAuth(<AdminPricingPage />);
+    await screen.findByText('تعريفة المطار المرنة');
+
+    fireEvent.change(screen.getByLabelText('أقصى انحراف مسموح (متر)'), {
+      target: { value: '0' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'حفظ أوزان المطابقة' }));
+
+    await waitFor(() => {
+      const putCall = calls.find((c) => c.path === '/admin/matching/weights' && c.method === 'PUT');
+      expect(putCall).toBeDefined();
+      expect((putCall?.body as { maxDetourMeters?: number })?.maxDetourMeters).toBe(0);
+    });
+  });
+
+  it('renders PollNowResponse ingestion metrics from backend IngestBatchResult cleanly on GPS Integration', async () => {
+    mockPathname = '/admin/gps-integration';
+    setupAdminFetchMock({
+      custom: (url, init) => {
+        const path = url.pathname.replace(/^\/api\/v1/, '');
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (path === '/admin/gps/poll-now' && method === 'POST') {
+          return jsonResponse({
+            ok: true,
+            providerKey: 'mock',
+            polledAt: new Date().toISOString(),
+            fetchedCount: 5,
+            resolvedOutagesCount: 1,
+            ingestion: {
+              total: 5,
+              ingested: 4,
+              rejected: 1,
+              spikesFlagged: 1,
+              skippedOldTimestamp: 0,
+              unlinked: 0,
+              results: [],
+            },
+            sweep: {
+              evaluated: 2,
+              transitionedToLive: 1,
+              transitionedToStale: 0,
+              transitionedToOffline: 0,
+              transitionedToUnknown: 0,
+              transitions: [],
+            },
+            outage: null,
+          });
+        }
+        return undefined as unknown as Response;
+      },
+    });
+
+    renderWithAuth(<AdminGpsIntegrationPage />);
+    await screen.findByText('ITRACK-007');
+    fireEvent.click(screen.getByRole('button', { name: 'جلب القراءات الآن' }));
+
+    expect(await screen.findByText(/تم جلب 5 قراءة/)).toHaveTextContent('مقبولة: 4');
+    expect(screen.getByText(/قفزات مرفوضة: 1/)).toBeInTheDocument();
   });
 });

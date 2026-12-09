@@ -35,6 +35,7 @@ import {
   listAdminVehicles,
   resolveAdminErrorMessage,
   sumDecimalAmounts,
+  sumNetCollectedAmounts,
   type AdminBookingDto,
   type AdminGpsHealthResponse,
   type AdminPaymentDetailDto,
@@ -75,6 +76,7 @@ function AdminOverviewContent() {
   const [payments, setPayments] = useState<AdminPaymentDetailDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [partialFailureWarning, setPartialFailureWarning] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
 
   const triggerReload = useCallback(() => {
@@ -88,6 +90,7 @@ function AdminOverviewContent() {
     async function loadOverview() {
       setLoading(true);
       setError(null);
+      setPartialFailureWarning(null);
 
       const results = await Promise.allSettled([
         getAdminGpsHealth(controller.signal),
@@ -102,12 +105,23 @@ function AdminOverviewContent() {
 
       const allFailed = results.every((r) => r.status === 'rejected');
       if (allFailed) {
-        const firstReason = results[0].status === 'rejected' ? results[0].reason : null;
-        if (!isAdminAbortError(firstReason)) {
-          setError(resolveAdminErrorMessage(firstReason, 'تعذر تحميل ملخص العمليات'));
+        const firstFailure = results.find(
+          (r): r is PromiseRejectedResult => r.status === 'rejected' && !isAdminAbortError(r.reason),
+        );
+        if (firstFailure) {
+          setError(resolveAdminErrorMessage(firstFailure.reason, 'تعذر تحميل ملخص العمليات'));
         }
         setLoading(false);
         return;
+      }
+
+      const hasPartialFailure = results.some(
+        (r) => r.status === 'rejected' && !isAdminAbortError(r.reason),
+      );
+      if (hasPartialFailure) {
+        setPartialFailureWarning(
+          'تعذر تحميل بعض أقسام المؤشرات؛ قد تكون البيانات المعروضة غير مكتملة، جرّب التحديث.',
+        );
       }
 
       if (results[0].status === 'fulfilled') setGpsHealth(results[0].value);
@@ -153,15 +167,12 @@ function AdminOverviewContent() {
     ).length;
 
     const settledPayments = payments.filter((p) => SETTLED_PAYMENT_STATUSES.has(p.status));
-    const cashAmounts = settledPayments
-      .filter((p) => p.method === PaymentMethod.CASH)
-      .map((p) => p.amount);
-    const onlineAmounts = settledPayments
-      .filter((p) => p.method === PaymentMethod.ONLINE)
-      .map((p) => p.amount);
-
-    const cashTotal = sumDecimalAmounts(cashAmounts);
-    const onlineTotal = sumDecimalAmounts(onlineAmounts);
+    const cashTotal = sumNetCollectedAmounts(
+      settledPayments.filter((p) => p.method === PaymentMethod.CASH),
+    );
+    const onlineTotal = sumNetCollectedAmounts(
+      settledPayments.filter((p) => p.method === PaymentMethod.ONLINE),
+    );
     const grandTotal = sumDecimalAmounts([cashTotal, onlineTotal]);
 
     return {
@@ -269,6 +280,26 @@ function AdminOverviewContent() {
           <span>تحديث البيانات</span>
         </Button>
       </div>
+
+      {partialFailureWarning ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-hairline px-4 py-3 text-sm font-medium"
+          style={{
+            backgroundColor: 'var(--status-warning-bg)',
+            color: 'var(--status-warning)',
+          }}
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <DirectionalIcon icon={AlertTriangle} size={18} className="shrink-0" />
+            <span>{partialFailureWarning}</span>
+          </div>
+          <Button variant="outline" size="sm" onClick={triggerReload}>
+            إعادة المحاولة
+          </Button>
+        </div>
+      ) : null}
 
       <AdminKpiGrid>
         <AdminStatCard

@@ -90,9 +90,12 @@ function AdminGpsIntegrationContent() {
         setHealth(hRes);
         setDevices(dRes.items);
         setVehicles(vRes.items);
-        if (!historyVehicleId && vRes.items[0]) {
-          setHistoryVehicleId(vRes.items[0].id);
-        }
+        setHistoryVehicleId((prev) => {
+          if (prev && vRes.items.some((v) => v.id === prev)) {
+            return prev;
+          }
+          return vRes.items[0]?.id ?? '';
+        });
       } catch (err) {
         if (!active || isAdminAbortError(err)) return;
         setError(resolveAdminErrorMessage(err, 'تعذر تحميل حالة تكامل GPS'));
@@ -106,7 +109,7 @@ function AdminGpsIntegrationContent() {
       active = false;
       controller.abort();
     };
-  }, [historyVehicleId, reloadNonce]);
+  }, [reloadNonce]);
 
   useEffect(() => {
     if (!historyVehicleId) return;
@@ -149,9 +152,14 @@ function AdminGpsIntegrationContent() {
     try {
       const res = await triggerGpsPollNow();
       if (res.ok) {
+        const ingestedCount = res.ingestion.ingested;
+        const spikesCount = res.ingestion.spikesFlagged;
         setFeedback({
           type: 'success',
-          message: `تم جلب ${res.fetchedCount} قراءة بنجاح`,
+          message:
+            spikesCount > 0
+              ? `تم جلب ${res.fetchedCount} قراءة (مقبولة: ${ingestedCount} · قفزات مرفوضة: ${spikesCount})`
+              : `تم جلب ${res.fetchedCount} قراءة بنجاح (مقبولة: ${ingestedCount})`,
         });
       } else {
         setFeedback({

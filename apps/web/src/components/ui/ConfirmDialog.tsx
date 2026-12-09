@@ -16,6 +16,7 @@ export interface ConfirmDialogProps {
   open: boolean;
   title: string;
   description?: string;
+  error?: string | null;
   children?: ReactNode;
   confirmLabel?: string;
   cancelLabel?: string;
@@ -37,6 +38,7 @@ export function ConfirmDialog({
   open,
   title,
   description,
+  error,
   children,
   confirmLabel = 'تأكيد',
   cancelLabel = 'إلغاء',
@@ -189,6 +191,16 @@ export function ConfirmDialog({
           <p id={descId} className="text-sm leading-[1.65] text-secondary">
             {description}
           </p>
+        ) : null}
+
+        {error ? (
+          <div
+            role="alert"
+            className="rounded-control border border-hairline px-3 py-2 text-sm font-medium"
+            style={{ backgroundColor: 'var(--status-danger-bg)', color: 'var(--status-danger)' }}
+          >
+            {error}
+          </div>
         ) : null}
 
         {children ? <div className="mt-1">{children}</div> : null}

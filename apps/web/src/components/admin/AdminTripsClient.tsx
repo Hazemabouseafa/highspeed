@@ -3,12 +3,13 @@
 import {
   formatCairoDateTime,
   formatEgpCurrency,
+  parseDecimalToPiasters,
   TRIP_STATUS_META,
   TRIP_STATUS_TRANSITIONS,
   TripKind,
   TripStatus,
 } from '@smart-fleet/shared';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
 import {
   Bdi,
   Button,
@@ -39,8 +40,25 @@ import {
   AdminPagination,
 } from './AdminUI';
 
+const EDITABLE_PRICE_CAPACITY_STATUSES = new Set<TripStatus>([
+  TripStatus.SCHEDULED,
+  TripStatus.ACCEPTING_REQUESTS,
+]);
+
+function hasMoneyValueChanged(nextRaw: string, prevRaw: string): boolean {
+  const next = nextRaw.trim();
+  const prev = prevRaw.trim();
+  if (next === prev) return false;
+  try {
+    return parseDecimalToPiasters(next) !== parseDecimalToPiasters(prev);
+  } catch {
+    return true;
+  }
+}
+
 function AdminTripsContent() {
   const { subscribeRealtime } = useAdminPortal();
+  const editLockNoteId = useId();
   const [trips, setTrips] = useState<AdminTripDto[]>([]);
   const [vehicles, setVehicles] = useState<AdminVehicleDto[]>([]);
   const [drivers, setDrivers] = useState<DriverDto[]>([]);
@@ -70,6 +88,7 @@ function AdminTripsContent() {
   const [editAllowSeat, setEditAllowSeat] = useState(true);
   const [editAllowFull, setEditAllowFull] = useState(true);
   const [editReason, setEditReason] = useState('');
+  const [editError, setEditError] = useState<string | null>(null);
   const [editBusy, setEditBusy] = useState(false);
 
   // Status transition dialog state
@@ -145,6 +164,7 @@ function AdminTripsContent() {
     setEditAllowSeat(trip.allowSeatBooking);
     setEditAllowFull(trip.allowFullVehicleBooking);
     setEditReason('');
+    setEditError(null);
   };
 
   const openStatusDialog = (trip: AdminTripDto) => {
@@ -155,30 +175,49 @@ function AdminTripsContent() {
     setStatusFormError(null);
   };
 
+  const isPriceCapLocked = Boolean(
+    editingTrip && !EDITABLE_PRICE_CAPACITY_STATUSES.has(editingTrip.status),
+  );
+
   const handleSaveEdit = async () => {
     if (!editingTrip) return;
+
+    const payload: Parameters<typeof updateAdminTrip>[1] = {
+      vehicleId: editVehicleId || null,
+      driverId: editDriverId || null,
+      allowSeatBooking: editAllowSeat,
+      allowFullVehicleBooking: editAllowFull,
+      ...(editReason.trim() ? { reason: editReason.trim() } : {}),
+    };
+
+    if (!isPriceCapLocked) {
+      if (hasMoneyValueChanged(editSeatPrice, editingTrip.seatPrice)) {
+        payload.seatPrice = editSeatPrice.trim();
+      }
+      if (hasMoneyValueChanged(editFullVehiclePrice, editingTrip.fullVehiclePrice)) {
+        payload.fullVehiclePrice = editFullVehiclePrice.trim();
+      }
+      if (editCapacity.trim() !== String(editingTrip.totalSeatCapacity)) {
+        const cap = Number.parseInt(editCapacity, 10);
+        if (!Number.isFinite(cap) || cap < 1 || cap > 100) {
+          setEditError('إجمالي سعة المقاعد يجب أن يكون بين 1 و 100');
+          return;
+        }
+        payload.totalSeatCapacity = cap;
+      }
+    }
+
     setEditBusy(true);
+    setEditError(null);
     setFeedback(null);
     try {
-      const cap = Number.parseInt(editCapacity, 10);
-      await updateAdminTrip(editingTrip.id, {
-        vehicleId: editVehicleId || null,
-        driverId: editDriverId || null,
-        seatPrice: editSeatPrice.trim(),
-        fullVehiclePrice: editFullVehiclePrice.trim(),
-        ...(Number.isFinite(cap) && cap > 0 ? { totalSeatCapacity: cap } : {}),
-        allowSeatBooking: editAllowSeat,
-        allowFullVehicleBooking: editAllowFull,
-        ...(editReason.trim() ? { reason: editReason.trim() } : {}),
-      });
+      await updateAdminTrip(editingTrip.id, payload);
       setEditingTrip(null);
+      setEditError(null);
       setFeedback({ type: 'success', message: 'تم تحديث بيانات الرحلة بنجاح' });
       reload();
     } catch (err) {
-      setFeedback({
-        type: 'error',
-        message: resolveAdminErrorMessage(err, 'تعذر تحديث بيانات الرحلة'),
-      });
+      setEditError(resolveAdminErrorMessage(err, 'تعذر تحديث بيانات الرحلة'));
     } finally {
       setEditBusy(false);
     }
@@ -389,11 +428,15 @@ function AdminTripsContent() {
             }
             renderRowActions={(row) => {
               const allowedNext = TRIP_STATUS_TRANSITIONS[row.status] ?? [];
+              const isTerminal =
+                row.status === TripStatus.COMPLETED || row.status === TripStatus.CANCELLED;
               return (
                 <>
-                  <Button size="sm" variant="outline" onClick={() => openEditDialog(row)}>
-                    تعديل
-                  </Button>
+                  {!isTerminal ? (
+                    <Button size="sm" variant="outline" onClick={() => openEditDialog(row)}>
+                      تعديل
+                    </Button>
+                  ) : null}
                   {allowedNext.length > 0 ? (
                     <Button size="sm" variant="secondary" onClick={() => openStatusDialog(row)}>
                       تحديث الحالة
@@ -419,8 +462,31 @@ function AdminTripsContent() {
         submitLabel="حفظ التعديلات"
         loading={editBusy}
         onSubmit={handleSaveEdit}
-        onClose={() => setEditingTrip(null)}
+        onClose={() => {
+          setEditingTrip(null);
+          setEditError(null);
+        }}
       >
+        {editError ? (
+          <div
+            role="alert"
+            className="rounded-control border border-hairline px-3 py-2 text-sm font-medium"
+            style={{ backgroundColor: 'var(--status-danger-bg)', color: 'var(--status-danger)' }}
+          >
+            {editError}
+          </div>
+        ) : null}
+
+        {isPriceCapLocked ? (
+          <p
+            id={editLockNoteId}
+            className="rounded-control border border-hairline bg-raised px-3 py-2 text-sm text-secondary"
+          >
+            لا يمكن تعديل الأسعار أو السعة بعد تعيين السائق أو بدء الرحلة؛ يمكن الاستمرار في تعديل
+            المركبة والسائق وأنماط الحجز.
+          </p>
+        ) : null}
+
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="flex flex-col gap-1.5">
             <label htmlFor="edit-trip-vehicle" className="text-sm font-medium text-primary">
@@ -429,7 +495,10 @@ function AdminTripsContent() {
             <select
               id="edit-trip-vehicle"
               value={editVehicleId}
-              onChange={(e) => setEditVehicleId(e.target.value)}
+              onChange={(e) => {
+                setEditVehicleId(e.target.value);
+                if (editError) setEditError(null);
+              }}
               className="sf-input px-3 text-base"
             >
               <option value="">بدون مركبة</option>
@@ -448,7 +517,10 @@ function AdminTripsContent() {
             <select
               id="edit-trip-driver"
               value={editDriverId}
-              onChange={(e) => setEditDriverId(e.target.value)}
+              onChange={(e) => {
+                setEditDriverId(e.target.value);
+                if (editError) setEditError(null);
+              }}
               className="sf-input px-3 text-base"
             >
               <option value="">بدون سائق</option>
@@ -469,9 +541,11 @@ function AdminTripsContent() {
               type="text"
               inputMode="decimal"
               dir="ltr"
+              disabled={isPriceCapLocked}
+              aria-describedby={isPriceCapLocked ? editLockNoteId : undefined}
               value={editSeatPrice}
               onChange={(e) => setEditSeatPrice(e.target.value)}
-              className="sf-input px-3 font-mono text-base tabular-nums"
+              className="sf-input px-3 font-mono text-base tabular-nums disabled:cursor-not-allowed disabled:bg-raised disabled:opacity-60"
             />
           </div>
 
@@ -484,9 +558,11 @@ function AdminTripsContent() {
               type="text"
               inputMode="decimal"
               dir="ltr"
+              disabled={isPriceCapLocked}
+              aria-describedby={isPriceCapLocked ? editLockNoteId : undefined}
               value={editFullVehiclePrice}
               onChange={(e) => setEditFullVehiclePrice(e.target.value)}
-              className="sf-input px-3 font-mono text-base tabular-nums"
+              className="sf-input px-3 font-mono text-base tabular-nums disabled:cursor-not-allowed disabled:bg-raised disabled:opacity-60"
             />
           </div>
 
@@ -499,9 +575,11 @@ function AdminTripsContent() {
               type="text"
               inputMode="numeric"
               dir="ltr"
+              disabled={isPriceCapLocked}
+              aria-describedby={isPriceCapLocked ? editLockNoteId : undefined}
               value={editCapacity}
               onChange={(e) => setEditCapacity(e.target.value.replace(/\D/g, ''))}
-              className="sf-input px-3 font-mono text-base tabular-nums"
+              className="sf-input px-3 font-mono text-base tabular-nums disabled:cursor-not-allowed disabled:bg-raised disabled:opacity-60"
             />
           </div>
 

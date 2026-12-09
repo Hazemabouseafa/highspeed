@@ -6,8 +6,8 @@ import {
   LocationFreshness,
   TripStatus,
 } from '@smart-fleet/shared';
-import { Radio, RefreshCw } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, Radio, RefreshCw, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FleetMap, type MapVehicleMarker } from '@/components/map/FleetMap';
 import {
   Bdi,
@@ -59,9 +59,18 @@ function AdminMapContent() {
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(
     null,
   );
+  const [spikeAlert, setSpikeAlert] = useState<{ vehicleId: string; message: string } | null>(
+    null,
+  );
   const [reloadNonce, setReloadNonce] = useState(0);
+  const positionsRef = useRef<LiveVehiclePositionDto[]>([]);
+
+  useEffect(() => {
+    positionsRef.current = positions;
+  }, [positions]);
 
   const triggerReload = useCallback(() => {
+    setSpikeAlert(null);
     setReloadNonce((n) => n + 1);
   }, []);
 
@@ -105,6 +114,17 @@ function AdminMapContent() {
         }
       },
       onGpsPositionUpdated: (payload) => {
+        if (payload.isSpikeFlagged) {
+          const matched = positionsRef.current.find((item) => item.vehicleId === payload.vehicleId);
+          const vehicleLabel = matched
+            ? `${matched.plateNumber} (${matched.fleetCode})`
+            : payload.externalDeviceId || payload.vehicleId;
+          setSpikeAlert({
+            vehicleId: payload.vehicleId,
+            message: `تم تجاهل قراءة GPS شاذة للمركبة ${vehicleLabel} (الجهاز ${payload.externalDeviceId})`,
+          });
+          return;
+        }
         setPositions((prev) => {
           const exists = prev.some((item) => item.vehicleId === payload.vehicleId);
           if (!exists) return prev;
@@ -153,9 +173,14 @@ function AdminMapContent() {
     try {
       const outcome = await triggerGpsPollNow();
       if (outcome.ok) {
+        const ingestedCount = outcome.ingestion.ingested;
+        const spikesCount = outcome.ingestion.spikesFlagged;
         setFeedback({
           type: 'success',
-          message: `تم جلب ${outcome.fetchedCount} قراءة GPS بنجاح`,
+          message:
+            spikesCount > 0
+              ? `تم جلب ${outcome.fetchedCount} قراءة GPS (مقبولة: ${ingestedCount} · قفزات مرفوضة: ${spikesCount})`
+              : `تم جلب ${outcome.fetchedCount} قراءة GPS بنجاح (مقبولة: ${ingestedCount})`,
         });
       } else {
         setFeedback({
@@ -256,6 +281,31 @@ function AdminMapContent() {
   return (
     <div className="flex min-w-0 flex-col gap-5">
       <AdminFeedbackBanner feedback={feedback} onDismiss={() => setFeedback(null)} />
+
+      {spikeAlert ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-hairline px-4 py-3 text-sm font-medium"
+          style={{
+            backgroundColor: 'var(--status-warning-bg)',
+            color: 'var(--status-warning)',
+          }}
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <DirectionalIcon icon={AlertTriangle} size={18} className="shrink-0" />
+            <span>{spikeAlert.message}</span>
+          </div>
+          <button
+            type="button"
+            aria-label="إغلاق تنبيه القفزة الشاذة"
+            onClick={() => setSpikeAlert(null)}
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-control hover:bg-card/40"
+          >
+            <DirectionalIcon icon={X} size={16} />
+          </button>
+        </div>
+      ) : null}
 
       {health?.activeOutage ? (
         <div

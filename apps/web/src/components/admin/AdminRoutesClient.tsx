@@ -67,7 +67,7 @@ function AdminRoutesContent() {
   const [destinationNameAr, setDestinationNameAr] = useState('');
   const [destinationLat, setDestinationLat] = useState('30.0074');
   const [destinationLng, setDestinationLng] = useState('31.4913');
-  const [estimatedDurationMinutes, setEstimatedDurationMinutes] = useState('35');
+  const [estimatedDurationMinutes, setEstimatedDurationMinutes] = useState('');
   const [seatPrice, setSeatPrice] = useState('85.00');
   const [fullVehiclePrice, setFullVehiclePrice] = useState('720.00');
   const [defaultSeatCapacity, setDefaultSeatCapacity] = useState('14');
@@ -81,6 +81,7 @@ function AdminRoutesContent() {
 
   // Archive confirm
   const [archiveTarget, setArchiveTarget] = useState<AdminRouteDto | null>(null);
+  const [archiveError, setArchiveError] = useState<string | null>(null);
   const [archiveBusy, setArchiveBusy] = useState(false);
 
   // Generate trips dialog
@@ -149,7 +150,7 @@ function AdminRoutesContent() {
     setDestinationNameAr('');
     setDestinationLat('30.0074');
     setDestinationLng('31.4913');
-    setEstimatedDurationMinutes('35');
+    setEstimatedDurationMinutes('');
     setSeatPrice('85.00');
     setFullVehiclePrice('720.00');
     setDefaultSeatCapacity('14');
@@ -173,7 +174,11 @@ function AdminRoutesContent() {
     setDestinationNameAr(r.destinationNameAr);
     setDestinationLat(String(r.destinationLat));
     setDestinationLng(String(r.destinationLng));
-    setEstimatedDurationMinutes(r.estimatedDurationMinutes ? String(r.estimatedDurationMinutes) : '35');
+    setEstimatedDurationMinutes(
+      r.estimatedDurationMinutes !== null && r.estimatedDurationMinutes !== undefined
+        ? String(r.estimatedDurationMinutes)
+        : '',
+    );
     setSeatPrice(r.seatPrice);
     setFullVehiclePrice(r.fullVehiclePrice);
     setDefaultSeatCapacity(String(r.defaultSeatCapacity));
@@ -207,6 +212,23 @@ function AdminRoutesContent() {
       return;
     }
 
+    const cleanDuration = estimatedDurationMinutes.trim();
+    let parsedDurationMinutes: number | null = null;
+    if (cleanDuration !== '') {
+      const parsedDuration = Number.parseInt(cleanDuration, 10);
+      if (!Number.isFinite(parsedDuration) || parsedDuration < 1 || parsedDuration > 10_080) {
+        setFormError('المدة التقديرية يجب أن تكون بين 1 و 10080 دقيقة');
+        return;
+      }
+      parsedDurationMinutes = parsedDuration;
+    }
+
+    const parsedCap = Number.parseInt(defaultSeatCapacity, 10);
+    if (!Number.isFinite(parsedCap) || parsedCap < 1 || parsedCap > 100) {
+      setFormError('سعة المقاعد الافتراضية يجب أن تكون بين 1 و 100');
+      return;
+    }
+
     const payload = {
       code: code.trim(),
       nameAr: nameAr.trim(),
@@ -217,10 +239,10 @@ function AdminRoutesContent() {
       destinationNameAr: destinationNameAr.trim(),
       destinationLat: Number(destinationLat),
       destinationLng: Number(destinationLng),
-      estimatedDurationMinutes: Number.parseInt(estimatedDurationMinutes, 10) || 35,
+      estimatedDurationMinutes: parsedDurationMinutes,
       seatPrice: seatPrice.trim(),
       fullVehiclePrice: fullVehiclePrice.trim(),
-      defaultSeatCapacity: Number.parseInt(defaultSeatCapacity, 10) || 14,
+      defaultSeatCapacity: parsedCap,
       scheduleDays,
       departureTimes: Array.from(new Set(times)),
       defaultVehicleId: defaultVehicleId || null,
@@ -249,20 +271,24 @@ function AdminRoutesContent() {
     }
   };
 
+  const openArchiveConfirm = (r: AdminRouteDto) => {
+    setArchiveError(null);
+    setArchiveTarget(r);
+  };
+
   const handleArchiveConfirm = async () => {
     if (!archiveTarget) return;
     setArchiveBusy(true);
+    setArchiveError(null);
     setFeedback(null);
     try {
       await archiveAdminRoute(archiveTarget.id, 'أرشفة الخط من الإدارة');
       setArchiveTarget(null);
+      setArchiveError(null);
       setFeedback({ type: 'success', message: 'تمت أرشفة الخط الثابت' });
       reload();
     } catch (err) {
-      setFeedback({
-        type: 'error',
-        message: resolveAdminErrorMessage(err, 'تعذر أرشفة الخط'),
-      });
+      setArchiveError(resolveAdminErrorMessage(err, 'تعذر أرشفة الخط'));
     } finally {
       setArchiveBusy(false);
     }
@@ -449,7 +475,7 @@ function AdminRoutesContent() {
                       <DirectionalIcon icon={CalendarPlus} size={16} />
                       <span>توليد رحلات</span>
                     </Button>
-                    <Button size="sm" variant="danger" onClick={() => setArchiveTarget(row)}>
+                    <Button size="sm" variant="danger" onClick={() => openArchiveConfirm(row)}>
                       أرشفة
                     </Button>
                   </>
@@ -474,7 +500,10 @@ function AdminRoutesContent() {
         loading={formBusy}
         maxWidthClassName="w-[min(44rem,calc(100vw-2rem))]"
         onSubmit={handleSaveRoute}
-        onClose={() => setFormOpen(false)}
+        onClose={() => {
+          setFormOpen(false);
+          setFormError(null);
+        }}
       >
         {formError ? (
           <div
@@ -512,6 +541,33 @@ function AdminRoutesContent() {
               value={nameAr}
               onChange={(e) => setNameAr(e.target.value)}
               className="sf-input px-3 text-base"
+            />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="rt-name-en" className="text-sm font-medium text-primary">
+              الاسم بالإنجليزية (اختياري)
+            </label>
+            <input
+              id="rt-name-en"
+              type="text"
+              dir="ltr"
+              value={nameEn}
+              onChange={(e) => setNameEn(e.target.value)}
+              className="sf-input px-3 text-base"
+            />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="rt-duration-min" className="text-sm font-medium text-primary">
+              المدة التقديرية (بالدقائق)
+            </label>
+            <input
+              id="rt-duration-min"
+              type="text"
+              inputMode="numeric"
+              dir="ltr"
+              value={estimatedDurationMinutes}
+              onChange={(e) => setEstimatedDurationMinutes(e.target.value.replace(/\D/g, ''))}
+              className="sf-input px-3 font-mono text-base tabular-nums"
             />
           </div>
           <div className="flex flex-col gap-1.5">
@@ -725,7 +781,10 @@ function AdminRoutesContent() {
         submitLabel="توليد الرحلات"
         loading={genBusy}
         onSubmit={handleGenerateTrips}
-        onClose={() => setGenTarget(null)}
+        onClose={() => {
+          setGenTarget(null);
+          setGenError(null);
+        }}
       >
         {genError ? (
           <div
@@ -778,11 +837,15 @@ function AdminRoutesContent() {
             ? `سيتم إيقاف الخط «${archiveTarget.nameAr}» وأرشفته دون حذف الرحلات السابقة.`
             : undefined
         }
+        error={archiveError}
         confirmLabel="تأكيد الأرشفة"
         variant="danger"
         loading={archiveBusy}
         onConfirm={handleArchiveConfirm}
-        onCancel={() => setArchiveTarget(null)}
+        onCancel={() => {
+          setArchiveTarget(null);
+          setArchiveError(null);
+        }}
       />
     </div>
   );

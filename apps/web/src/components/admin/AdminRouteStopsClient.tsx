@@ -1,7 +1,7 @@
 'use client';
 
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FleetMap, type MapRouteStopPin } from '@/components/map/FleetMap';
 import {
   Bdi,
@@ -33,9 +33,24 @@ function normalizeStopOrders(stops: EditableStop[]): EditableStop[] {
   }));
 }
 
+function mapRouteStops(stops: AdminRouteDto['stops']): EditableStop[] {
+  return stops.map((st) => ({
+    localId: st.id,
+    stopOrder: st.stopOrder,
+    nameAr: st.nameAr,
+    nameEn: st.nameEn,
+    latitude: st.latitude,
+    longitude: st.longitude,
+    estimatedOffsetMinutes: st.estimatedOffsetMinutes,
+    pickupAllowed: st.pickupAllowed,
+    dropoffAllowed: st.dropoffAllowed,
+  }));
+}
+
 function AdminRouteStopsContent() {
   const [routes, setRoutes] = useState<AdminRouteDto[]>([]);
   const [selectedRouteId, setSelectedRouteId] = useState<string>('');
+  const selectedRouteIdRef = useRef<string>('');
   const [stops, setStops] = useState<EditableStop[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -56,6 +71,10 @@ function AdminRouteStopsContent() {
   const reload = useCallback(() => setReloadNonce((n) => n + 1), []);
 
   useEffect(() => {
+    selectedRouteIdRef.current = selectedRouteId;
+  }, [selectedRouteId]);
+
+  useEffect(() => {
     let active = true;
     const controller = new AbortController();
 
@@ -67,22 +86,15 @@ function AdminRouteStopsContent() {
         if (!active) return;
         setRoutes(res.items);
         const targetRoute =
-          res.items.find((r) => r.id === selectedRouteId) ?? res.items[0] ?? null;
+          res.items.find((r) => r.id === selectedRouteIdRef.current) ?? res.items[0] ?? null;
         if (targetRoute) {
+          selectedRouteIdRef.current = targetRoute.id;
           setSelectedRouteId(targetRoute.id);
-          setStops(
-            targetRoute.stops.map((st) => ({
-              localId: st.id,
-              stopOrder: st.stopOrder,
-              nameAr: st.nameAr,
-              nameEn: st.nameEn,
-              latitude: st.latitude,
-              longitude: st.longitude,
-              estimatedOffsetMinutes: st.estimatedOffsetMinutes,
-              pickupAllowed: st.pickupAllowed,
-              dropoffAllowed: st.dropoffAllowed,
-            })),
-          );
+          setStops(mapRouteStops(targetRoute.stops));
+        } else {
+          selectedRouteIdRef.current = '';
+          setSelectedRouteId('');
+          setStops([]);
         }
       } catch (err) {
         if (!active || isAdminAbortError(err)) return;
@@ -97,7 +109,7 @@ function AdminRouteStopsContent() {
       active = false;
       controller.abort();
     };
-  }, [reloadNonce, selectedRouteId]);
+  }, [reloadNonce]);
 
   const selectedRoute = useMemo(
     () => routes.find((r) => r.id === selectedRouteId) ?? null,
@@ -105,23 +117,14 @@ function AdminRouteStopsContent() {
   );
 
   const handleRouteSelect = (nextRouteId: string) => {
+    selectedRouteIdRef.current = nextRouteId;
     setSelectedRouteId(nextRouteId);
     setFeedback(null);
     const match = routes.find((r) => r.id === nextRouteId);
     if (match) {
-      setStops(
-        match.stops.map((st) => ({
-          localId: st.id,
-          stopOrder: st.stopOrder,
-          nameAr: st.nameAr,
-          nameEn: st.nameEn,
-          latitude: st.latitude,
-          longitude: st.longitude,
-          estimatedOffsetMinutes: st.estimatedOffsetMinutes,
-          pickupAllowed: st.pickupAllowed,
-          dropoffAllowed: st.dropoffAllowed,
-        })),
-      );
+      setStops(mapRouteStops(match.stops));
+    } else {
+      setStops([]);
     }
   };
 
@@ -193,6 +196,7 @@ function AdminRouteStopsContent() {
         ordered.map(({ localId: _ignored, ...rest }) => rest),
       );
       setRoutes((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+      setStops(mapRouteStops(updated.stops));
       setFeedback({ type: 'success', message: 'تم حفظ ترتيب المحطات بنجاح' });
     } catch (err) {
       setFeedback({

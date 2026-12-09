@@ -27,6 +27,7 @@ import {
   listAdminVehicles,
   resolveAdminErrorMessage,
   sumDecimalAmounts,
+  sumNetCollectedAmounts,
   type AdminBookingDto,
   type AdminPaymentDetailDto,
   type AdminRouteDto,
@@ -97,11 +98,11 @@ function AdminReportsContent() {
     const paid = payments.filter(
       (p) => p.status === PaymentStatus.PAID || p.status === PaymentStatus.PARTIALLY_REFUNDED,
     );
-    const cashSum = sumDecimalAmounts(
-      paid.filter((p) => p.method === PaymentMethod.CASH).map((p) => p.amount),
+    const cashSum = sumNetCollectedAmounts(
+      paid.filter((p) => p.method === PaymentMethod.CASH),
     );
-    const onlineSum = sumDecimalAmounts(
-      paid.filter((p) => p.method === PaymentMethod.ONLINE).map((p) => p.amount),
+    const onlineSum = sumNetCollectedAmounts(
+      paid.filter((p) => p.method === PaymentMethod.ONLINE),
     );
     const refundedSum = sumDecimalAmounts(payments.map((p) => p.refundedAmount));
     const totalCollected = sumDecimalAmounts([cashSum, onlineSum]);

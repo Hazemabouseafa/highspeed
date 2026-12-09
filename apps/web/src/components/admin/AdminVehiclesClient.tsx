@@ -5,7 +5,7 @@ import {
   VehicleStatus,
 } from '@smart-fleet/shared';
 import { Plus } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Bdi,
   Button,
@@ -78,20 +78,25 @@ function AdminVehiclesContent() {
   const [assignTarget, setAssignTarget] = useState<AdminVehicleDto | null>(null);
   const [assignDriverId, setAssignDriverId] = useState('');
   const [assignNotes, setAssignNotes] = useState('');
+  const [assignError, setAssignError] = useState<string | null>(null);
   const [assignBusy, setAssignBusy] = useState(false);
 
   // Unassign confirm
   const [unassignTarget, setUnassignTarget] = useState<AdminVehicleDto | null>(null);
+  const [unassignError, setUnassignError] = useState<string | null>(null);
   const [unassignBusy, setUnassignBusy] = useState(false);
 
   // Archive confirm
   const [archiveTarget, setArchiveTarget] = useState<AdminVehicleDto | null>(null);
+  const [archiveError, setArchiveError] = useState<string | null>(null);
   const [archiveBusy, setArchiveBusy] = useState(false);
 
   // History modal
   const [historyTarget, setHistoryTarget] = useState<AdminVehicleDto | null>(null);
   const [assignments, setAssignments] = useState<AdminVehicleAssignmentDto[]>([]);
+  const [historyError, setHistoryError] = useState<string | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const historySeqRef = useRef(0);
 
   const reload = useCallback(() => setReloadNonce((n) => n + 1), []);
 
@@ -228,11 +233,13 @@ function AdminVehiclesContent() {
     setAssignTarget(v);
     setAssignDriverId(v.currentAssignment?.driverId ?? drivers[0]?.id ?? '');
     setAssignNotes('');
+    setAssignError(null);
   };
 
   const handleAssignSubmit = async () => {
     if (!assignTarget || !assignDriverId) return;
     setAssignBusy(true);
+    setAssignError(null);
     setFeedback(null);
     try {
       await assignDriverToVehicle(assignTarget.id, {
@@ -240,40 +247,48 @@ function AdminVehiclesContent() {
         notes: assignNotes.trim() || null,
       });
       setAssignTarget(null);
+      setAssignError(null);
       setFeedback({ type: 'success', message: 'تم تعيين السائق للمركبة بنجاح' });
       reload();
     } catch (err) {
-      setFeedback({
-        type: 'error',
-        message: resolveAdminErrorMessage(err, 'تعذر تعيين السائق للمركبة'),
-      });
+      setAssignError(resolveAdminErrorMessage(err, 'تعذر تعيين السائق للمركبة'));
     } finally {
       setAssignBusy(false);
     }
   };
 
+  const openUnassignConfirm = (v: AdminVehicleDto) => {
+    setUnassignError(null);
+    setUnassignTarget(v);
+  };
+
   const handleUnassignConfirm = async () => {
     if (!unassignTarget) return;
     setUnassignBusy(true);
+    setUnassignError(null);
     setFeedback(null);
     try {
       await unassignDriverFromVehicle(unassignTarget.id, { reason: 'إلغاء تعيين من الإدارة' });
       setUnassignTarget(null);
+      setUnassignError(null);
       setFeedback({ type: 'success', message: 'تم إنهاء تعيين السائق عن المركبة' });
       reload();
     } catch (err) {
-      setFeedback({
-        type: 'error',
-        message: resolveAdminErrorMessage(err, 'تعذر إلغاء تعيين السائق'),
-      });
+      setUnassignError(resolveAdminErrorMessage(err, 'تعذر إلغاء تعيين السائق'));
     } finally {
       setUnassignBusy(false);
     }
   };
 
+  const openArchiveConfirm = (v: AdminVehicleDto) => {
+    setArchiveError(null);
+    setArchiveTarget(v);
+  };
+
   const handleArchiveConfirm = async () => {
     if (!archiveTarget) return;
     setArchiveBusy(true);
+    setArchiveError(null);
     setFeedback(null);
     try {
       await updateAdminVehicle(archiveTarget.id, {
@@ -281,32 +296,33 @@ function AdminVehiclesContent() {
         reason: 'أرشفة المركبة من لوحة الإدارة',
       });
       setArchiveTarget(null);
+      setArchiveError(null);
       setFeedback({ type: 'success', message: 'تمت أرشفة المركبة بنجاح' });
       reload();
     } catch (err) {
-      setFeedback({
-        type: 'error',
-        message: resolveAdminErrorMessage(err, 'تعذر أرشفة المركبة'),
-      });
+      setArchiveError(resolveAdminErrorMessage(err, 'تعذر أرشفة المركبة'));
     } finally {
       setArchiveBusy(false);
     }
   };
 
   const openHistoryModal = async (v: AdminVehicleDto) => {
+    const seq = ++historySeqRef.current;
     setHistoryTarget(v);
     setAssignments([]);
+    setHistoryError(null);
     setHistoryLoading(true);
     try {
       const res = await listVehicleAssignments(v.id, { limit: 50 });
+      if (historySeqRef.current !== seq) return;
       setAssignments(res.items);
     } catch (err) {
-      setFeedback({
-        type: 'error',
-        message: resolveAdminErrorMessage(err, 'تعذر تحميل سجل التعيينات'),
-      });
+      if (historySeqRef.current !== seq) return;
+      setHistoryError(resolveAdminErrorMessage(err, 'تعذر تحميل سجل التعيينات'));
     } finally {
-      setHistoryLoading(false);
+      if (historySeqRef.current === seq) {
+        setHistoryLoading(false);
+      }
     }
   };
 
@@ -488,7 +504,7 @@ function AdminVehiclesContent() {
                       <Button size="sm" variant="secondary" onClick={() => openAssignModal(row)}>
                         تغيير السائق
                       </Button>
-                      <Button size="sm" variant="outline" onClick={() => setUnassignTarget(row)}>
+                      <Button size="sm" variant="outline" onClick={() => openUnassignConfirm(row)}>
                         إلغاء التعيين
                       </Button>
                     </>
@@ -502,7 +518,7 @@ function AdminVehiclesContent() {
                   سجل التعيينات
                 </Button>
                 {row.status !== VehicleStatus.ARCHIVED ? (
-                  <Button size="sm" variant="danger" onClick={() => setArchiveTarget(row)}>
+                  <Button size="sm" variant="danger" onClick={() => openArchiveConfirm(row)}>
                     أرشفة
                   </Button>
                 ) : null}
@@ -674,8 +690,21 @@ function AdminVehiclesContent() {
         submitLabel="تأكيد التعيين"
         loading={assignBusy}
         onSubmit={handleAssignSubmit}
-        onClose={() => setAssignTarget(null)}
+        onClose={() => {
+          setAssignTarget(null);
+          setAssignError(null);
+        }}
       >
+        {assignError ? (
+          <div
+            role="alert"
+            className="rounded-control border border-hairline px-3 py-2 text-sm font-medium"
+            style={{ backgroundColor: 'var(--status-danger-bg)', color: 'var(--status-danger)' }}
+          >
+            {assignError}
+          </div>
+        ) : null}
+
         <div className="flex flex-col gap-1.5">
           <label htmlFor="assign-v-driver" className="text-sm font-medium text-primary">
             اختر السائق
@@ -683,7 +712,10 @@ function AdminVehiclesContent() {
           <select
             id="assign-v-driver"
             value={assignDriverId}
-            onChange={(e) => setAssignDriverId(e.target.value)}
+            onChange={(e) => {
+              setAssignDriverId(e.target.value);
+              if (assignError) setAssignError(null);
+            }}
             className="sf-input px-3 text-base"
           >
             {drivers.map((d) => (
@@ -716,11 +748,15 @@ function AdminVehiclesContent() {
             ? `سيتم فك ارتباط السائق الحالي عن المركبة ${unassignTarget.plateNumber}.`
             : undefined
         }
+        error={unassignError}
         confirmLabel="تأكيد إلغاء التعيين"
         variant="signal"
         loading={unassignBusy}
         onConfirm={handleUnassignConfirm}
-        onCancel={() => setUnassignTarget(null)}
+        onCancel={() => {
+          setUnassignTarget(null);
+          setUnassignError(null);
+        }}
       />
 
       <ConfirmDialog
@@ -731,11 +767,15 @@ function AdminVehiclesContent() {
             ? `سيتم إيقاف المركبة ${archiveTarget.plateNumber} وأرشفتها وإغلاق أي تعيين حالي لها.`
             : undefined
         }
+        error={archiveError}
         confirmLabel="تأكيد الأرشفة"
         variant="danger"
         loading={archiveBusy}
         onConfirm={handleArchiveConfirm}
-        onCancel={() => setArchiveTarget(null)}
+        onCancel={() => {
+          setArchiveTarget(null);
+          setArchiveError(null);
+        }}
       />
 
       <AdminFormDialog
@@ -743,10 +783,22 @@ function AdminVehiclesContent() {
         title="سجل تعيينات المركبة"
         description={historyTarget ? `${historyTarget.plateNumber} (${historyTarget.fleetCode})` : undefined}
         hideFooter
-        onClose={() => setHistoryTarget(null)}
+        onClose={() => {
+          historySeqRef.current += 1;
+          setHistoryTarget(null);
+          setHistoryError(null);
+        }}
       >
         {historyLoading ? (
           <SkeletonBlock variant="text" lines={3} />
+        ) : historyError ? (
+          <div
+            role="alert"
+            className="rounded-control border border-hairline px-3 py-2 text-sm font-medium"
+            style={{ backgroundColor: 'var(--status-danger-bg)', color: 'var(--status-danger)' }}
+          >
+            {historyError}
+          </div>
         ) : assignments.length === 0 ? (
           <p className="text-sm text-secondary">لا توجد تعيينات سابقة لهذه المركبة</p>
         ) : (

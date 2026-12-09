@@ -679,6 +679,52 @@ export interface PaginatedGpsHistoryResponse {
   totalPages: number;
 }
 
+export interface PollNowIngestPositionResultDto {
+  accepted: boolean;
+  status:
+    | 'INGESTED'
+    | 'SPIKE_FLAGGED'
+    | 'REJECTED_INVALID'
+    | 'STALE_TIMESTAMP_IGNORED'
+    | 'DEVICE_UNLINKED'
+    | 'DEVICE_INACTIVE'
+    | 'DEVICE_REBOUND'
+    | 'VEHICLE_ARCHIVED';
+  vehicleId: string | null;
+  deviceId: string | null;
+  positionId?: string;
+  isSpikeFlagged: boolean;
+  errorCode?: string;
+  reason?: string;
+  position?: unknown;
+}
+
+export interface PollNowIngestionResultDto {
+  total: number;
+  ingested: number;
+  rejected: number;
+  spikesFlagged: number;
+  skippedOldTimestamp: number;
+  unlinked: number;
+  results: PollNowIngestPositionResultDto[];
+}
+
+export interface PollNowStalenessSweepTransitionDto {
+  vehicleId: string;
+  deviceId: string | null;
+  previousFreshness: LocationFreshness;
+  nextFreshness: LocationFreshness;
+}
+
+export interface PollNowStalenessSweepResultDto {
+  evaluated: number;
+  transitionedToLive: number;
+  transitionedToStale: number;
+  transitionedToOffline: number;
+  transitionedToUnknown: number;
+  transitions: PollNowStalenessSweepTransitionDto[];
+}
+
 export type PollNowResponse =
   | {
       ok: true;
@@ -686,8 +732,8 @@ export type PollNowResponse =
       polledAt: string;
       fetchedCount: number;
       resolvedOutagesCount: number;
-      ingestion: { received: number; accepted: number; rejected: number; spikes: number };
-      sweep: { evaluated: number; transitioned: number };
+      ingestion: PollNowIngestionResultDto;
+      sweep: PollNowStalenessSweepResultDto;
       outage: null;
     }
   | {
@@ -766,7 +812,7 @@ export interface AdminGpsPositionPayload {
   headingDeg: number | null;
   locationFreshness: LocationFreshness;
   source: GpsSource | string;
-  isSpikeFlagged: boolean;
+  isSpikeFlagged?: boolean;
   recordedAt: string;
   receivedAt: string;
 }
@@ -881,6 +927,42 @@ export function sumDecimalAmounts(amounts: readonly (string | number | null | un
     }
   }
   return formatPiastersToDecimal(totalPiasters);
+}
+
+/**
+ * Computes net collected integer piasters (`max(0, amount - refundedAmount)`) without float arithmetic.
+ */
+export function computeNetPaymentPiasters(
+  payment: Pick<AdminPaymentDetailDto, 'amount'> & { refundedAmount?: string | null },
+): number {
+  let amountPiasters = 0;
+  let refundedPiasters = 0;
+  try {
+    if (payment.amount !== null && payment.amount !== undefined && payment.amount !== '') {
+      amountPiasters = parseDecimalToPiasters(payment.amount);
+    }
+  } catch {
+    amountPiasters = 0;
+  }
+  try {
+    const rawRefunded = payment.refundedAmount ?? '0';
+    if (rawRefunded !== '') {
+      refundedPiasters = parseDecimalToPiasters(rawRefunded);
+    }
+  } catch {
+    refundedPiasters = 0;
+  }
+  return Math.max(0, amountPiasters - Math.max(0, refundedPiasters));
+}
+
+export function sumNetCollectedAmounts(
+  payments: readonly (Pick<AdminPaymentDetailDto, 'amount'> & { refundedAmount?: string | null })[],
+): string {
+  let totalPiasters = 0;
+  for (const payment of payments) {
+    totalPiasters += computeNetPaymentPiasters(payment);
+  }
+  return formatPiastersToDecimal(Math.max(0, totalPiasters));
 }
 
 export function resolveAdminErrorMessage(err: unknown, fallback: string): string {

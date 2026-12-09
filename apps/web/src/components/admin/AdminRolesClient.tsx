@@ -2,7 +2,7 @@
 
 import { UserRole } from '@smart-fleet/shared';
 import { Lock } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bdi,
   Button,
@@ -27,6 +27,7 @@ function AdminRolesContent() {
   const [roles, setRoles] = useState<RoleSummaryDto[]>([]);
   const [permissions, setPermissions] = useState<PermissionDto[]>([]);
   const [selectedRoleId, setSelectedRoleId] = useState<string>('');
+  const selectedRoleIdRef = useRef<string>('');
   const [draftPermissions, setDraftPermissions] = useState<Set<string>>(new Set());
 
   const [loading, setLoading] = useState(true);
@@ -38,6 +39,10 @@ function AdminRolesContent() {
   const [reloadNonce, setReloadNonce] = useState(0);
 
   const reload = useCallback(() => setReloadNonce((n) => n + 1), []);
+
+  useEffect(() => {
+    selectedRoleIdRef.current = selectedRoleId;
+  }, [selectedRoleId]);
 
   useEffect(() => {
     let active = true;
@@ -54,10 +59,16 @@ function AdminRolesContent() {
         if (!active) return;
         setRoles(rolesRes);
         setPermissions(permsRes);
-        const initialRole = rolesRes.find((r) => r.id === selectedRoleId) ?? rolesRes[0] ?? null;
+        const initialRole =
+          rolesRes.find((r) => r.id === selectedRoleIdRef.current) ?? rolesRes[0] ?? null;
         if (initialRole) {
+          selectedRoleIdRef.current = initialRole.id;
           setSelectedRoleId(initialRole.id);
           setDraftPermissions(new Set(initialRole.permissions));
+        } else {
+          selectedRoleIdRef.current = '';
+          setSelectedRoleId('');
+          setDraftPermissions(new Set());
         }
       } catch (err) {
         if (!active || isAdminAbortError(err)) return;
@@ -72,7 +83,7 @@ function AdminRolesContent() {
       active = false;
       controller.abort();
     };
-  }, [reloadNonce, selectedRoleId]);
+  }, [reloadNonce]);
 
   const selectedRole = useMemo(
     () => roles.find((r) => r.id === selectedRoleId) ?? null,
@@ -90,6 +101,7 @@ function AdminRolesContent() {
   }, [permissions]);
 
   const handleSelectRole = (role: RoleSummaryDto) => {
+    selectedRoleIdRef.current = role.id;
     setSelectedRoleId(role.id);
     setDraftPermissions(new Set(role.permissions));
     setFeedback(null);

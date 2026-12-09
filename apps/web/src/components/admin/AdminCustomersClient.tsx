@@ -52,6 +52,7 @@ function AdminCustomersContent() {
     user: AdminUserDto;
     nextStatus: UserAccountStatus;
   } | null>(null);
+  const [statusChangeError, setStatusChangeError] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
 
   const reload = useCallback(() => setReloadNonce((n) => n + 1), []);
@@ -93,9 +94,15 @@ function AdminCustomersContent() {
     };
   }, [page, reloadNonce, roleFilter, search, statusFilter]);
 
+  const openStatusChangeDialog = (user: AdminUserDto, nextStatus: UserAccountStatus) => {
+    setStatusChangeError(null);
+    setStatusChangeTarget({ user, nextStatus });
+  };
+
   const handleConfirmStatusChange = async () => {
     if (!statusChangeTarget) return;
     setActionBusy(true);
+    setStatusChangeError(null);
     setFeedback(null);
     try {
       await updateAdminUserStatus(statusChangeTarget.user.id, {
@@ -103,13 +110,11 @@ function AdminCustomersContent() {
         reason: `تغيير الحالة إلى ${USER_STATUS_META[statusChangeTarget.nextStatus].labelAr}`,
       });
       setStatusChangeTarget(null);
+      setStatusChangeError(null);
       setFeedback({ type: 'success', message: 'تم تحديث حالة الحساب بنجاح' });
       reload();
     } catch (err) {
-      setFeedback({
-        type: 'error',
-        message: resolveAdminErrorMessage(err, 'تعذر تحديث حالة الحساب'),
-      });
+      setStatusChangeError(resolveAdminErrorMessage(err, 'تعذر تحديث حالة الحساب'));
     } finally {
       setActionBusy(false);
     }
@@ -255,7 +260,7 @@ function AdminCustomersContent() {
                     <Button
                       size="sm"
                       variant="primary"
-                      onClick={() => setStatusChangeTarget({ user: row, nextStatus: 'ACTIVE' })}
+                      onClick={() => openStatusChangeDialog(row, 'ACTIVE')}
                     >
                       تفعيل
                     </Button>
@@ -264,7 +269,7 @@ function AdminCustomersContent() {
                     <Button
                       size="sm"
                       variant="outline"
-                      onClick={() => setStatusChangeTarget({ user: row, nextStatus: 'SUSPENDED' })}
+                      onClick={() => openStatusChangeDialog(row, 'SUSPENDED')}
                     >
                       إيقاف
                     </Button>
@@ -273,7 +278,7 @@ function AdminCustomersContent() {
                     <Button
                       size="sm"
                       variant="danger"
-                      onClick={() => setStatusChangeTarget({ user: row, nextStatus: 'ARCHIVED' })}
+                      onClick={() => openStatusChangeDialog(row, 'ARCHIVED')}
                     >
                       أرشفة
                     </Button>
@@ -300,11 +305,15 @@ function AdminCustomersContent() {
             ? `سيتم تحويل حالة حساب «${statusChangeTarget.user.fullName}» إلى «${USER_STATUS_META[statusChangeTarget.nextStatus].labelAr}».`
             : undefined
         }
+        error={statusChangeError}
         confirmLabel="تأكيد التحديث"
         variant={statusChangeTarget?.nextStatus === 'ACTIVE' ? 'primary' : 'danger'}
         loading={actionBusy}
         onConfirm={handleConfirmStatusChange}
-        onCancel={() => setStatusChangeTarget(null)}
+        onCancel={() => {
+          setStatusChangeTarget(null);
+          setStatusChangeError(null);
+        }}
       />
     </div>
   );

@@ -37,6 +37,11 @@ import {
   AdminFormDialog,
 } from './AdminUI';
 
+function parseNonNegativeIntOrFallback(raw: string, fallback: number): number {
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+}
+
 function AdminPricingContent() {
   const [rules, setRules] = useState<PricingRuleDto[]>([]);
   const [routes, setRoutes] = useState<AdminRouteDto[]>([]);
@@ -222,8 +227,8 @@ function AdminPricingContent() {
       capacityFitWeight: Number(capacityWeight),
       stalePenalty: Number(stalePenalty),
       allowStaleVehicles: allowStale,
-      maxDetourMeters: Number.parseInt(maxDetour, 10) || 5000,
-      maxPickupDistanceMeters: Number.parseInt(maxPickupDist, 10) || 15000,
+      maxDetourMeters: parseNonNegativeIntOrFallback(maxDetour, 5000),
+      maxPickupDistanceMeters: parseNonNegativeIntOrFallback(maxPickupDist, 15000),
     };
 
     setWeightsBusy(true);
