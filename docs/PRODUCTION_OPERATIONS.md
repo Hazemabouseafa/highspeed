@@ -59,7 +59,7 @@ docker compose -f docker-compose.prod.yml logs --tail=200 worker
 ### 4.2 Redis Unhealthy / Socket.IO Cross-Replica Broadcast or BullMQ Stalled
 1. Check `docker compose -f docker-compose.prod.yml ps redis` and `docker compose -f docker-compose.prod.yml logs --tail=100 redis`.
 2. Confirm `REDIS_PASSWORD` matches `REDIS_URL` across `redis`, `api`, and `worker`.
-3. Note: API `RedisIoAdapter` attaches `@socket.io/redis-adapter` on `fleet:realtime:events` bridge and Socket.IO `/socket.io`; clients fall back to REST `RealtimeSnapshotService` sync on reconnect (`ConnectionBannerState`).
+3. Note: API `RedisIoAdapter` attaches `@socket.io/redis-adapter` for Socket.IO `/socket.io` room fanout across API replicas, while `RealtimeBridgeService` subscribes to Redis channel `fleet:realtime:events` for worker-to-API events; clients fall back to REST `RealtimeSnapshotService` sync on reconnect (`ConnectionBannerState`).
 
 ### 4.3 iTrack GPS Outage (`ITRACK_CONTRACT_NOT_FINALIZED` or `circuitState: "OPEN"`)
 1. Query `GET /api/v1/ready` or Admin `GET /api/v1/admin/gps/health` (`@Roles(ADMIN)`, `gps:read`) to view `circuitState`, `consecutiveFailures`, `activeOutage`, and `countsByFreshness`.

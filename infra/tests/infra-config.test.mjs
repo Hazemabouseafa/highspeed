@@ -542,8 +542,7 @@ describe('Task 2.1 — Infrastructure Configuration & Safety Invariants', () => 
       execFileSync(bashBin, [predeployPath], {
         encoding: 'utf8',
         stdio: 'pipe',
-        env: {
-          PATH: process.env.PATH,
+        env: buildCleanHostEnv({
           NODE_ENV: 'production',
           APP_TIMEZONE: 'Africa/Cairo',
           DEFAULT_CURRENCY: 'EGP',
@@ -560,7 +559,7 @@ describe('Task 2.1 — Infrastructure Configuration & Safety Invariants', () => 
           COOKIE_DOMAIN: 'fleet.example.com',
           COOKIE_SECURE: 'true',
           GPS_PROVIDER: 'itrack',
-        },
+        }),
       });
       assert.fail('Expected predeploy-check.sh to fail when JWT vars are unset');
     } catch (err) {
@@ -644,6 +643,18 @@ describe('Task 2.1 — Infrastructure Configuration & Safety Invariants', () => 
   });
 });
 
+function buildCleanHostEnv(overrides = {}) {
+  return {
+    PATH: process.env.PATH ?? '',
+    ...(process.env.SYSTEMROOT ? { SYSTEMROOT: process.env.SYSTEMROOT } : {}),
+    ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+    ...(process.env.COMSPEC ? { COMSPEC: process.env.COMSPEC } : {}),
+    ...(process.env.TMP ? { TMP: process.env.TMP } : {}),
+    ...(process.env.TEMP ? { TEMP: process.env.TEMP } : {}),
+    ...overrides,
+  };
+}
+
 const PHASE7_RUNBOOKS = [
   'docs/DEPLOYMENT_GUIDE.md',
   'docs/PRODUCTION_CHECKLIST.md',
@@ -655,14 +666,6 @@ const PHASE7_RUNBOOKS = [
   'docs/PRODUCTION_OPERATIONS.md',
   'docs/DEPLOYMENT_ROLLBACK.md',
 ];
-
-function findOptionalBashExecutable() {
-  try {
-    return resolveBashExecutable();
-  } catch {
-    return null;
-  }
-}
 
 function buildValidProdEnvLines(overrides = {}) {
   const base = {
@@ -819,24 +822,12 @@ describe('Phase 7 — Production Runbooks & Pre-Deploy Env Fixture Verification'
     }
   });
 
-  it('validates predeploy-check.sh --env-file against temporary synthetic .env fixtures in os.tmpdir()', (t) => {
-    const bashBin = findOptionalBashExecutable();
-    if (!bashBin) {
-      t.skip('Neither bash nor Git Bash is installed on this host');
-      return;
-    }
-
+  it('validates predeploy-check.sh --env-file against temporary synthetic .env fixtures in os.tmpdir()', () => {
+    const bashBin = resolveBashExecutable();
     const predeployPath = path.join(ROOT_DIR, 'infra/scripts/predeploy-check.sh');
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-predeploy-fixtures-'));
 
-    const cleanHostEnv = {
-      PATH: process.env.PATH ?? '',
-      ...(process.env.SYSTEMROOT ? { SYSTEMROOT: process.env.SYSTEMROOT } : {}),
-      ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
-      ...(process.env.COMSPEC ? { COMSPEC: process.env.COMSPEC } : {}),
-      ...(process.env.TMP ? { TMP: process.env.TMP } : {}),
-      ...(process.env.TEMP ? { TEMP: process.env.TEMP } : {}),
-    };
+    const cleanHostEnv = buildCleanHostEnv();
 
     try {
       // 1. Valid synthetic production .env fixture -> exits 0
