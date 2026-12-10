@@ -50,7 +50,7 @@ COPY --from=builder --chown=node:node /app/apps/api/dist ./apps/api/dist
 COPY --from=builder --chown=node:node /app/apps/api/prisma ./apps/api/prisma
 COPY --from=builder --chown=node:node /app/apps/api/node_modules ./apps/api/node_modules
 COPY --chown=node:node infra/docker/api-entrypoint.sh /app/api-entrypoint.sh
-RUN chmod +x /app/api-entrypoint.sh
+RUN sed -i 's/\r$//' /app/api-entrypoint.sh && chmod +x /app/api-entrypoint.sh
 
 WORKDIR /app/apps/api
 USER node

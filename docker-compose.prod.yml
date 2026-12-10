@@ -1,8 +1,9 @@
 services:
   postgres:
-    image: postgis/postgis:16-3.4-alpine
+    build:
+      context: .
+      dockerfile: infra/docker/postgres.Dockerfile
     restart: unless-stopped
-    entrypoint: ["/bin/sh", "/usr/local/bin/fleet-pg-entrypoint.sh"]
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
@@ -10,8 +11,6 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - secrets_data:/run/fleet-secrets
-      - ./infra/docker/init-postgis.sql:/docker-entrypoint-initdb.d/01-init-postgis.sql:ro
-      - ./infra/docker/postgres-entrypoint.sh:/usr/local/bin/fleet-pg-entrypoint.sh:ro
     networks:
       - fleet_internal
     healthcheck:
@@ -19,18 +18,18 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
-      start_period: 25s
+      start_period: 30s
 
   redis:
-    image: redis:7.4-alpine
+    build:
+      context: .
+      dockerfile: infra/docker/redis.Dockerfile
     restart: unless-stopped
-    entrypoint: ["/bin/sh", "/usr/local/bin/fleet-redis-entrypoint.sh"]
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
     volumes:
       - redis_data:/data
       - secrets_data:/run/fleet-secrets
-      - ./infra/docker/redis-entrypoint.sh:/usr/local/bin/fleet-redis-entrypoint.sh:ro
     networks:
       - fleet_internal
     healthcheck:
@@ -192,14 +191,14 @@ services:
       start_period: 25s
 
   nginx:
-    image: nginx:1.27-alpine
+    build:
+      context: .
+      dockerfile: infra/docker/nginx.Dockerfile
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
     expose:
       - "80"
-    volumes:
-      - ./infra/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
     networks:
       - fleet_internal
     depends_on:

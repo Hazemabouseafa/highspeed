@@ -113,6 +113,9 @@ const REQUIRED_FILES = [
   'docker-compose.prod.yml',
   'docker-compose.standalone.yml',
   'infra/docker/init-postgis.sql',
+  'infra/docker/postgres.Dockerfile',
+  'infra/docker/redis.Dockerfile',
+  'infra/docker/nginx.Dockerfile',
   'infra/docker/web.Dockerfile',
   'infra/docker/api.Dockerfile',
   'infra/docker/api-entrypoint.sh',
@@ -371,10 +374,11 @@ describe('Task 2.1 — Infrastructure Configuration & Safety Invariants', () => 
         assert.match(block, /fleet_internal/, `${composePath} ${name} must attach to fleet_internal network`);
       }
 
+      assert.doesNotMatch(compose, /\.\/infra\//, `${composePath} must not use relative ./infra host bind mounts incompatible with Coolify helper`);
       assert.match(pgBlock, /postgres_data:\/var\/lib\/postgresql\/data/);
-      assert.match(pgBlock, /postgres-entrypoint\.sh:\/usr\/local\/bin\/fleet-pg-entrypoint\.sh:ro/);
+      assert.match(pgBlock, /infra\/docker\/postgres\.Dockerfile/);
       assert.match(redisBlock, /redis_data:\/data/);
-      assert.match(redisBlock, /redis-entrypoint\.sh:\/usr\/local\/bin\/fleet-redis-entrypoint\.sh:ro/);
+      assert.match(redisBlock, /infra\/docker\/redis\.Dockerfile/);
       assert.match(apiBlock, /uploads_data:\/data\/uploads/);
       assert.match(apiBlock, /secrets_data:\/run\/fleet-secrets:ro/);
       assert.match(apiBlock, /api_secrets_data:\/run\/fleet-api-secrets/);
@@ -391,7 +395,7 @@ describe('Task 2.1 — Infrastructure Configuration & Safety Invariants', () => 
       assert.match(webBlock, /NEXT_PUBLIC_API_URL:\s*\$\{NEXT_PUBLIC_API_URL:-\/api\/v1\}/);
       assert.match(webBlock, /NEXT_PUBLIC_SOCKET_URL:\s*\$\{NEXT_PUBLIC_SOCKET_URL:-same-origin\}/);
       assert.match(nginxBlock, /expose:\s*\r?\n\s*-\s*"80"/);
-      assert.match(nginxBlock, /infra\/nginx\/default\.conf:\/etc\/nginx\/conf\.d\/default\.conf:ro/);
+      assert.match(nginxBlock, /infra\/docker\/nginx\.Dockerfile/);
 
       assert.match(networksBlock, /^\s{2}fleet_internal:/m);
       assert.match(networksBlock, /driver:\s*bridge/);

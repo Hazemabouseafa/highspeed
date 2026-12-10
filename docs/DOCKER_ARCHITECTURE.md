@@ -13,6 +13,9 @@
 - [`infra/docker/worker.Dockerfile`](../infra/docker/worker.Dockerfile)
 - [`infra/docker/worker-entrypoint.sh`](../infra/docker/worker-entrypoint.sh)
 - [`infra/docker/init-postgis.sql`](../infra/docker/init-postgis.sql)
+- [`infra/docker/postgres.Dockerfile`](../infra/docker/postgres.Dockerfile)
+- [`infra/docker/redis.Dockerfile`](../infra/docker/redis.Dockerfile)
+- [`infra/docker/nginx.Dockerfile`](../infra/docker/nginx.Dockerfile)
 - [`infra/nginx/default.conf`](../infra/nginx/default.conf)
 - [`.dockerignore`](../.dockerignore)
 

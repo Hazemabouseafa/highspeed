@@ -5,7 +5,9 @@ mkdir -p /run/fleet-secrets
 PG_ENV="/run/fleet-secrets/pg.env"
 
 if [ ! -s "${PG_ENV}" ]; then
-  RAND_PASS="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n\r')"
+  U1="$(cat /proc/sys/kernel/random/uuid)"
+  U2="$(cat /proc/sys/kernel/random/uuid)"
+  RAND_PASS="$(printf '%s%s' "${U1}" "${U2}" | tr -d '-\r\n')"
   TMP_ENV="${PG_ENV}.tmp.$$"
   {
     printf 'FLEET_AUTO_PG_USER=%s\n' 'fleet_prod'

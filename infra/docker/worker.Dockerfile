@@ -45,7 +45,7 @@ COPY --from=builder --chown=node:node /app/apps/worker/package.json ./apps/worke
 COPY --from=builder --chown=node:node /app/apps/worker/dist ./apps/worker/dist
 COPY --from=builder --chown=node:node /app/apps/worker/node_modules ./apps/worker/node_modules
 COPY --chown=node:node infra/docker/worker-entrypoint.sh /app/worker-entrypoint.sh
-RUN chmod +x /app/worker-entrypoint.sh
+RUN sed -i 's/\r$//' /app/worker-entrypoint.sh && chmod +x /app/worker-entrypoint.sh
 
 WORKDIR /app/apps/worker
 USER node

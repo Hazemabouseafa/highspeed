@@ -12,8 +12,12 @@ fi
 
 API_ENV="/run/fleet-api-secrets/jwt.env"
 if [ -d "/run/fleet-api-secrets" ] && [ -w "/run/fleet-api-secrets" ] && [ ! -s "${API_ENV}" ]; then
-  RAND_ACCESS="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n\r')"
-  RAND_REFRESH="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n\r')"
+  A1="$(cat /proc/sys/kernel/random/uuid)"
+  A2="$(cat /proc/sys/kernel/random/uuid)"
+  R1="$(cat /proc/sys/kernel/random/uuid)"
+  R2="$(cat /proc/sys/kernel/random/uuid)"
+  RAND_ACCESS="$(printf '%s%s' "${A1}" "${A2}" | tr -d '-\r\n')"
+  RAND_REFRESH="$(printf '%s%s' "${R1}" "${R2}" | tr -d '-\r\n')"
   TMP_ENV="${API_ENV}.tmp.$$"
   {
     printf 'FLEET_AUTO_JWT_ACCESS=%s\n' "${RAND_ACCESS}"
