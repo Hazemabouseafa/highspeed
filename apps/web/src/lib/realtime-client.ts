@@ -43,6 +43,12 @@ export interface UseRealtimeConnectionResult {
 
 export function resolveSocketBaseUrl(): string {
   const configured = process.env.NEXT_PUBLIC_SOCKET_URL?.trim();
+  if (configured === 'same-origin') {
+    if (typeof window !== 'undefined' && window.location?.origin) {
+      return window.location.origin.replace(/\/+$/, '');
+    }
+    return 'http://localhost:4000';
+  }
   const base = configured && configured.length > 0 ? configured : 'http://localhost:4000';
   return base.replace(/\/+$/, '');
 }

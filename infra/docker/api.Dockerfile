@@ -36,8 +36,8 @@ RUN (deluser node 2>/dev/null || true) \
   && (delgroup node 2>/dev/null || true) \
   && addgroup -g 1001 -S node \
   && adduser -u 1001 -S -G node node \
-  && mkdir -p /data/uploads \
-  && chown -R node:node /data/uploads
+  && mkdir -p /data/uploads /run/fleet-api-secrets \
+  && chown -R node:node /data/uploads /run/fleet-api-secrets
 
 COPY --from=builder --chown=node:node /app/package.json ./package.json
 COPY --from=builder --chown=node:node /app/pnpm-workspace.yaml ./pnpm-workspace.yaml

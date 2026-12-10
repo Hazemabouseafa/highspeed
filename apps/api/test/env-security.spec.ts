@@ -148,6 +148,22 @@ describe('Environment & Production Security Guards (env.ts)', () => {
 
     expect(parsed.corsOrigins).toEqual(['https://fleet.example.com', 'http://localhost:3000']);
   });
+
+  it('supports COOKIE_SECURE=auto for Coolify HTTP/HTTPS reverse proxies and rejects invalid flags', () => {
+    const autoParsed = validateEnv({
+      ...VALID_PROD_ENV,
+      COOKIE_SECURE: 'auto',
+    });
+    expect(autoParsed.cookieSecureMode).toBe('auto');
+    expect(autoParsed.cookieSecure).toBe(true);
+
+    expect(() =>
+      validateEnv({
+        ...VALID_PROD_ENV,
+        COOKIE_SECURE: 'invalid_flag',
+      }),
+    ).toThrow(/COOKIE_SECURE/);
+  });
 });
 
 function walkSourceFiles(

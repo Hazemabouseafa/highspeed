@@ -19,6 +19,7 @@ import {
   type RequestContextData,
 } from '../../common/decorators/request-context.decorator';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
+import { isSameOriginHttpRequest, resolveRequestProto } from '../../common/utils/http-origin';
 import { normalizeCorsOriginEntry, parseCorsOrigins, type AppEnv } from '../../config/env';
 import { PERMISSIONS } from '../rbac/rbac.constants';
 import {
@@ -85,19 +86,28 @@ export class AuthController {
     return parseCorsOrigins(raw);
   }
 
-  private getCookieSettings(): { secure: boolean; domain?: string } {
+  private getCookieSettings(req?: Request): { secure: boolean; domain?: string } {
     const nodeEnv = this.configService?.get('nodeEnv', { infer: true }) ?? process.env.NODE_ENV;
-    const configuredSecure = this.configService?.get('cookieSecure', { infer: true });
-    const secure =
-      typeof configuredSecure === 'boolean' ? configuredSecure : nodeEnv === 'production';
+    const secureMode = this.configService?.get('cookieSecureMode', { infer: true });
+    let secure: boolean;
+    if (secureMode === 'auto' || process.env.COOKIE_SECURE?.trim().toLowerCase() === 'auto') {
+      const sockEncrypted = Boolean((req?.socket as { encrypted?: boolean } | undefined)?.encrypted);
+      secure = req
+        ? Boolean(req.secure) || resolveRequestProto(req.headers, sockEncrypted) === 'https'
+        : nodeEnv === 'production';
+    } else {
+      const configuredSecure = this.configService?.get('cookieSecure', { infer: true });
+      secure =
+        typeof configuredSecure === 'boolean' ? configuredSecure : nodeEnv === 'production';
+    }
     const domain =
       this.configService?.get('cookieDomain', { infer: true }) ??
       (process.env.COOKIE_DOMAIN?.trim() || undefined);
     return { secure, ...(domain ? { domain } : {}) };
   }
 
-  private buildRefreshCookieOptions(includeMaxAge: boolean): CookieOptions {
-    const { secure, domain } = this.getCookieSettings();
+  private buildRefreshCookieOptions(includeMaxAge: boolean, req?: Request): CookieOptions {
+    const { secure, domain } = this.getCookieSettings(req);
     return {
       httpOnly: true,
       sameSite: 'lax',
@@ -108,8 +118,8 @@ export class AuthController {
     };
   }
 
-  private buildCsrfCookieOptions(includeMaxAge: boolean): CookieOptions {
-    const { secure, domain } = this.getCookieSettings();
+  private buildCsrfCookieOptions(includeMaxAge: boolean, req?: Request): CookieOptions {
+    const { secure, domain } = this.getCookieSettings(req);
     return {
       httpOnly: false,
       sameSite: 'lax',
@@ -120,21 +130,31 @@ export class AuthController {
     };
   }
 
-  private setAuthCookies(res: Response, refreshToken: string, csrfToken: string): void {
-    res.cookie(REFRESH_COOKIE_NAME, refreshToken, this.buildRefreshCookieOptions(true));
-    res.cookie(CSRF_COOKIE_NAME, csrfToken, this.buildCsrfCookieOptions(true));
+  private setAuthCookies(
+    res: Response,
+    req: Request,
+    refreshToken: string,
+    csrfToken: string,
+  ): void {
+    res.cookie(REFRESH_COOKIE_NAME, refreshToken, this.buildRefreshCookieOptions(true, req));
+    res.cookie(CSRF_COOKIE_NAME, csrfToken, this.buildCsrfCookieOptions(true, req));
   }
 
-  private clearAuthCookies(res: Response): void {
-    res.clearCookie(REFRESH_COOKIE_NAME, this.buildRefreshCookieOptions(false));
-    res.clearCookie(CSRF_COOKIE_NAME, this.buildCsrfCookieOptions(false));
+  private clearAuthCookies(res: Response, req: Request): void {
+    res.clearCookie(REFRESH_COOKIE_NAME, this.buildRefreshCookieOptions(false, req));
+    res.clearCookie(CSRF_COOKIE_NAME, this.buildCsrfCookieOptions(false, req));
   }
 
   private assertOriginAndCsrf(req: Request): void {
     const origin = readSingleHeader(req.headers.origin);
     if (origin) {
       const allowedOrigins = this.getAllowedOrigins();
-      if (!allowedOrigins.includes('*') && !allowedOrigins.includes(origin)) {
+      const sockEncrypted = Boolean((req.socket as { encrypted?: boolean } | undefined)?.encrypted);
+      const isAllowed =
+        allowedOrigins.includes('*') ||
+        allowedOrigins.includes(origin) ||
+        isSameOriginHttpRequest(origin, req.headers, sockEncrypted);
+      if (!isAllowed) {
         throw new ForbiddenException({
           errorCode: 'CSRF_ORIGIN_MISMATCH',
           message: 'مصدر الطلب غير مصرح به',
@@ -169,12 +189,13 @@ export class AuthController {
   @Post('register')
   @HttpCode(HttpStatus.CREATED)
   async register(
+    @Req() req: Request,
     @Body(new ZodValidationPipe(registerSchema)) body: RegisterInput,
     @RequestContext() ctx: RequestContextData,
     @Res({ passthrough: true }) res: Response,
   ): Promise<AuthHttpResponse> {
     const result = await this.authService.register(body, ctx);
-    this.setAuthCookies(res, result.refreshToken, result.csrfToken);
+    this.setAuthCookies(res, req, result.refreshToken, result.csrfToken);
     return this.toHttpResponse(result);
   }
 
@@ -182,12 +203,13 @@ export class AuthController {
   @Post('login')
   @HttpCode(HttpStatus.OK)
   async login(
+    @Req() req: Request,
     @Body(new ZodValidationPipe(loginSchema)) body: LoginInput,
     @RequestContext() ctx: RequestContextData,
     @Res({ passthrough: true }) res: Response,
   ): Promise<AuthHttpResponse> {
     const result = await this.authService.login(body, ctx);
-    this.setAuthCookies(res, result.refreshToken, result.csrfToken);
+    this.setAuthCookies(res, req, result.refreshToken, result.csrfToken);
     return this.toHttpResponse(result);
   }
 
@@ -204,10 +226,10 @@ export class AuthController {
 
     try {
       const result = await this.authService.refresh(rawRefreshToken, ctx);
-      this.setAuthCookies(res, result.refreshToken, result.csrfToken);
+      this.setAuthCookies(res, req, result.refreshToken, result.csrfToken);
       return this.toHttpResponse(result);
     } catch (error) {
-      this.clearAuthCookies(res);
+      this.clearAuthCookies(res, req);
       throw error;
     }
   }
@@ -223,7 +245,7 @@ export class AuthController {
     this.assertOriginAndCsrf(req);
     const rawRefreshToken = readCookie(req, REFRESH_COOKIE_NAME) ?? undefined;
     const outcome = await this.authService.logout(rawRefreshToken, ctx);
-    this.clearAuthCookies(res);
+    this.clearAuthCookies(res, req);
     return outcome;
   }
 

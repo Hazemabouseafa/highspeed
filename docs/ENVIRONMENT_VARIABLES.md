@@ -5,7 +5,7 @@
 - [`apps/api/src/config/env.ts`](../apps/api/src/config/env.ts) (`validateEnv`, `assertProductionSafety`)
 - [`apps/worker/src/config/env.ts`](../apps/worker/src/config/env.ts) (`validateWorkerEnv`, `assertWorkerProductionSafety`)
 - [`apps/web/next.config.ts`](../apps/web/next.config.ts), [`apps/web/src/lib/api-client.ts`](../apps/web/src/lib/api-client.ts), [`apps/web/src/lib/realtime-client.ts`](../apps/web/src/lib/realtime-client.ts), [`apps/web/src/components/map/FleetMap.tsx`](../apps/web/src/components/map/FleetMap.tsx)
-- [`docker-compose.yml`](../docker-compose.yml), [`docker-compose.prod.yml`](../docker-compose.prod.yml)
+- [`docker-compose.yml`](../docker-compose.yml), [`docker-compose.dev.yml`](../docker-compose.dev.yml), [`docker-compose.prod.yml`](../docker-compose.prod.yml)
 - [`infra/scripts/predeploy-check.sh`](../infra/scripts/predeploy-check.sh), [`infra/scripts/backup.sh`](../infra/scripts/backup.sh), [`infra/scripts/restore.sh`](../infra/scripts/restore.sh)
 
 ---

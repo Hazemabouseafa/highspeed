@@ -4,6 +4,7 @@ import { IoAdapter } from '@nestjs/platform-socket.io';
 import { createAdapter } from '@socket.io/redis-adapter';
 import Redis from 'ioredis';
 import type { Server, ServerOptions } from 'socket.io';
+import { isSameOriginHttpRequest } from '../../common/utils/http-origin';
 import { sanitizeErrorMessage } from '../../common/utils/redact';
 import { normalizeCorsOriginEntry, parseCorsOrigins, type AppEnv } from '../../config/env';
 
@@ -165,7 +166,8 @@ export class RedisIoAdapter extends IoAdapter {
       allowRequest: (req, callback) => {
         const rawOrigin = req.headers.origin;
         const origin = Array.isArray(rawOrigin) ? rawOrigin[0] : rawOrigin;
-        if (!isOriginAllowed(origin)) {
+        const sockEncrypted = Boolean((req.socket as { encrypted?: boolean } | undefined)?.encrypted);
+        if (!isOriginAllowed(origin) && !isSameOriginHttpRequest(origin, req.headers, sockEncrypted)) {
           callback('Origin not allowed by CORS', false);
           return;
         }

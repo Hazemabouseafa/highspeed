@@ -18,13 +18,10 @@
 1. In Coolify UI, open your **Project** -> **Environment** (`staging` or `production`) -> **+ Add New Resource**.
 2. Choose **Git Repository (Private/Public)** -> select `smart-fleet-platform` and target branch (e.g., `main` or release tag).
 3. Set **Build Pack** to **Docker Compose**.
-4. Set **Docker Compose Location** to:
-   ```text
-   /docker-compose.prod.yml
-   ```
-5. Leave the Compose `standalone-proxy` profile **disabled**:
-   - The `nginx` service in `docker-compose.prod.yml` declares `profiles: ["standalone-proxy"]`.
-   - Because Coolify already binds ports `80` and `443` via its own proxy, `nginx` should remain inactive under Coolify; Coolify routes traffic directly to `web:3000` and `api:4000`.
+4. Leave **Docker Compose Location** at Coolify's default **`/docker-compose.yml`** (or explicitly set `/docker-compose.prod.yml` — both files carry the identical zero-config production Coolify stack).
+5. **Single-Entrypoint Routing (`nginx:80`):**
+   - `docker-compose.yml` and `docker-compose.prod.yml` run `nginx` internally exposing port `80` (`expose: ["80"]` without host `ports:` binding), routing `/` -> `web:3000`, `/api/` -> `api:4000`, and `/socket.io/` -> `api:4000`.
+   - Even with **zero manual environment variables** configured beforehand, first boot generates unique cryptographic secrets into persistent volumes `secrets_data` and `api_secrets_data`, uses relative `/api/v1` + same-origin Socket.IO defaults, and adapts `COOKIE_SECURE=auto` for HTTP previews or HTTPS domains.
 
 ---
 

@@ -1663,4 +1663,103 @@ describe('AuthModule, RbacModule, Admin Endpoints & Ownership (TDD)', () => {
       .set('Authorization', `Bearer ${driverLogin.body.accessToken}`)
       .expect(403);
   });
+
+  it('supports Same-Origin X-Forwarded-Proto/Host CSRF verification and COOKIE_SECURE=auto behind Coolify proxy', async () => {
+    const autoPrisma = createInMemoryPrisma();
+    const hash = await passwordService.hashPassword('ProxyAutoPass#2026');
+    autoPrisma.users.push({
+      id: randomUUID(),
+      email: 'proxy@smartfleet.eg',
+      phone: '+201099007766',
+      passwordHash: hash,
+      fullName: 'مستخدم بروكسي',
+      primaryRole: 'CUSTOMER',
+      status: 'ACTIVE',
+      preferredLocale: 'ar',
+      emailVerifiedAt: null,
+      phoneVerifiedAt: null,
+      lastLoginAt: null,
+      archivedAt: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+
+    const autoEnv = validateEnv({
+      NODE_ENV: 'production',
+      PORT: '4000',
+      DATABASE_URL: 'postgresql://fleet_prod:StrongRandomPass_98765@postgres:5432/smart_fleet_prod',
+      REDIS_URL: 'redis://:StrongRandomRedisPass_98765@redis:6379',
+      CORS_ORIGINS: 'http://localhost:3000',
+      GPS_PROVIDER: 'itrack',
+      JWT_ACCESS_SECRET: 'prod_access_secret_at_least_32_characters_long_001',
+      JWT_REFRESH_SECRET: 'prod_refresh_secret_at_least_32_characters_long_002',
+      COOKIE_SECURE: 'auto',
+      SKIP_DB_CONNECT_ON_BOOT: 'true',
+    });
+
+    const autoModule = await Test.createTestingModule({
+      imports: [AppModule],
+    })
+      .overrideProvider(ConfigService)
+      .useValue({
+        get: (key: keyof ReturnType<typeof validateEnv>) => autoEnv[key],
+      })
+      .overrideProvider(PrismaService)
+      .useValue(autoPrisma)
+      .overrideProvider(RedisService)
+      .useValue({ ping: vi.fn().mockResolvedValue({ ok: true, latencyMs: 1 }) })
+      .compile();
+
+    const autoApp = autoModule.createNestApplication();
+    configureApp(autoApp, { corsOrigins: autoEnv.corsOrigins });
+    await autoApp.init();
+
+    try {
+      // 1. Plain HTTP preview URL (e.g., sslip.io before SSL) omits Secure flag so login persists
+      const httpLogin = await request(autoApp.getHttpServer())
+        .post('/api/v1/auth/login')
+        .set('Host', 'preview.1.2.3.4.sslip.io')
+        .set('X-Forwarded-Proto', 'http')
+        .send({ identifier: '01099007766', password: 'ProxyAutoPass#2026' })
+        .expect(200);
+      expect(extractRawCookieLine(httpLogin.headers['set-cookie'], 'sf_refresh_token')).not.toContain(
+        '; Secure',
+      );
+
+      // 2. HTTPS reverse proxy adds Secure flag AND allows exact Same-Origin refresh even if dynamic domain is not pre-listed in CORS_ORIGINS
+      const httpsLogin = await request(autoApp.getHttpServer())
+        .post('/api/v1/auth/login')
+        .set('Host', 'highspeed.example.com')
+        .set('X-Forwarded-Proto', 'https')
+        .send({ identifier: '01099007766', password: 'ProxyAutoPass#2026' })
+        .expect(200);
+      expect(extractRawCookieLine(httpsLogin.headers['set-cookie'], 'sf_refresh_token')).toContain(
+        '; Secure',
+      );
+
+      const rt = extractCookieValue(httpsLogin.headers['set-cookie'], 'sf_refresh_token')!;
+      const csrf = extractCookieValue(httpsLogin.headers['set-cookie'], 'sf_csrf_token')!;
+
+      await request(autoApp.getHttpServer())
+        .post('/api/v1/auth/refresh')
+        .set('Host', 'highspeed.example.com')
+        .set('X-Forwarded-Proto', 'https')
+        .set('Origin', 'https://highspeed.example.com')
+        .set('x-csrf-token', csrf)
+        .set('Cookie', [`sf_refresh_token=${rt}`, `sf_csrf_token=${csrf}`])
+        .expect(200);
+
+      // 3. Cross-site Origin mismatch is STILL blocked with 403 CSRF_ORIGIN_MISMATCH
+      await request(autoApp.getHttpServer())
+        .post('/api/v1/auth/refresh')
+        .set('Host', 'highspeed.example.com')
+        .set('X-Forwarded-Proto', 'https')
+        .set('Origin', 'https://evil-attacker.example.com')
+        .set('x-csrf-token', csrf)
+        .set('Cookie', [`sf_refresh_token=${rt}`, `sf_csrf_token=${csrf}`])
+        .expect(403);
+    } finally {
+      await autoApp.close();
+    }
+  });
 });

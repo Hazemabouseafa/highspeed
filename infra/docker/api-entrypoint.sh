@@ -1,6 +1,64 @@
 #!/bin/sh
 set -eu
 
+if [ -r "/run/fleet-secrets/pg.env" ]; then
+  # shellcheck disable=SC1091
+  . "/run/fleet-secrets/pg.env"
+fi
+if [ -r "/run/fleet-secrets/redis.env" ]; then
+  # shellcheck disable=SC1091
+  . "/run/fleet-secrets/redis.env"
+fi
+
+API_ENV="/run/fleet-api-secrets/jwt.env"
+if [ -d "/run/fleet-api-secrets" ] && [ -w "/run/fleet-api-secrets" ] && [ ! -s "${API_ENV}" ]; then
+  RAND_ACCESS="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n\r')"
+  RAND_REFRESH="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n\r')"
+  TMP_ENV="${API_ENV}.tmp.$$"
+  {
+    printf 'FLEET_AUTO_JWT_ACCESS=%s\n' "${RAND_ACCESS}"
+    printf 'FLEET_AUTO_JWT_REFRESH=%s\n' "${RAND_REFRESH}"
+  } > "${TMP_ENV}"
+  chmod 0600 "${TMP_ENV}"
+  mv "${TMP_ENV}" "${API_ENV}"
+fi
+if [ -r "${API_ENV}" ]; then
+  # shellcheck disable=SC1090
+  . "${API_ENV}"
+fi
+
+PG_USER_RESOLVED="${POSTGRES_USER:-${FLEET_AUTO_PG_USER:-}}"
+PG_PASS_RESOLVED="${POSTGRES_PASSWORD:-${FLEET_AUTO_PG_PASS:-}}"
+PG_DB_RESOLVED="${POSTGRES_DB:-${FLEET_AUTO_PG_DB:-}}"
+if [ -z "${DATABASE_URL:-}" ] && [ -n "${PG_USER_RESOLVED}" ] && [ -n "${PG_PASS_RESOLVED}" ] && [ -n "${PG_DB_RESOLVED}" ]; then
+  export DATABASE_URL="postgresql://${PG_USER_RESOLVED}:${PG_PASS_RESOLVED}@postgres:5432/${PG_DB_RESOLVED}?schema=public"
+fi
+
+RD_PASS_RESOLVED="${REDIS_PASSWORD:-${FLEET_AUTO_REDIS_PASS:-}}"
+if [ -z "${REDIS_URL:-}" ] && [ -n "${RD_PASS_RESOLVED}" ]; then
+  export REDIS_URL="redis://:${RD_PASS_RESOLVED}@redis:6379"
+fi
+
+if [ -z "${JWT_ACCESS_SECRET:-}" ] && [ -n "${FLEET_AUTO_JWT_ACCESS:-}" ]; then
+  export JWT_ACCESS_SECRET="${FLEET_AUTO_JWT_ACCESS}"
+fi
+if [ -z "${JWT_REFRESH_SECRET:-}" ] && [ -n "${FLEET_AUTO_JWT_REFRESH:-}" ]; then
+  export JWT_REFRESH_SECRET="${FLEET_AUTO_JWT_REFRESH}"
+fi
+
+if [ -z "${CORS_ORIGINS:-}" ]; then
+  COOLIFY_CANDIDATE="${COOLIFY_URL:-${SERVICE_URL_NGINX:-${SERVICE_FQDN_NGINX:-}}}"
+  if [ -n "${COOLIFY_CANDIDATE}" ]; then
+    FIRST_CANDIDATE="$(printf '%s' "${COOLIFY_CANDIDATE}" | awk -F',' '{print $1}' | tr -d '[:space:]')"
+    case "${FIRST_CANDIDATE}" in
+      http://*|https://*) export CORS_ORIGINS="${FIRST_CANDIDATE}" ;;
+      *) export CORS_ORIGINS="https://${FIRST_CANDIDATE},http://${FIRST_CANDIDATE}" ;;
+    esac
+  else
+    export CORS_ORIGINS="http://localhost:3000"
+  fi
+fi
+
 RUN_MIGRATIONS_ON_BOOT="${RUN_MIGRATIONS_ON_BOOT:-true}"
 
 if [ "${RUN_MIGRATIONS_ON_BOOT}" = "true" ]; then

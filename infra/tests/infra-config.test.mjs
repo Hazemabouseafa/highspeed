@@ -105,15 +105,21 @@ function extractServiceBlock(yamlContent, serviceName) {
 
 const REQUIRED_FILES = [
   '.dockerignore',
+  '.gitattributes',
   '.env.example',
   '.env.production.example',
   'docker-compose.yml',
+  'docker-compose.dev.yml',
   'docker-compose.prod.yml',
+  'docker-compose.standalone.yml',
   'infra/docker/init-postgis.sql',
   'infra/docker/web.Dockerfile',
   'infra/docker/api.Dockerfile',
   'infra/docker/api-entrypoint.sh',
+  'infra/docker/postgres-entrypoint.sh',
+  'infra/docker/redis-entrypoint.sh',
   'infra/docker/worker.Dockerfile',
+  'infra/docker/worker-entrypoint.sh',
   'infra/nginx/default.conf',
   'infra/scripts/lib.sh',
   'infra/scripts/backup.sh',
@@ -123,6 +129,9 @@ const REQUIRED_FILES = [
 
 const SHELL_SCRIPTS = [
   'infra/docker/api-entrypoint.sh',
+  'infra/docker/postgres-entrypoint.sh',
+  'infra/docker/redis-entrypoint.sh',
+  'infra/docker/worker-entrypoint.sh',
   'infra/scripts/lib.sh',
   'infra/scripts/backup.sh',
   'infra/scripts/restore.sh',
@@ -296,8 +305,8 @@ describe('Task 2.1 — Infrastructure Configuration & Safety Invariants', () => 
     assert.match(workerDf, /heartbeat|health/i);
   });
 
-  it('docker-compose.yml configures local dev Postgres/PostGIS, Redis, and full profile services', () => {
-    const compose = readRepoFile('docker-compose.yml');
+  it('docker-compose.dev.yml configures local dev Postgres/PostGIS, Redis, and full profile services', () => {
+    const compose = readRepoFile('docker-compose.dev.yml');
     const pgBlock = extractServiceBlock(compose, 'postgres');
     const redisBlock = extractServiceBlock(compose, 'redis');
     const apiBlock = extractServiceBlock(compose, 'api');
@@ -326,7 +335,7 @@ describe('Task 2.1 — Infrastructure Configuration & Safety Invariants', () => 
       ['worker', workerBlock],
       ['web', webBlock],
     ]) {
-      assert.ok(block.length > 0, `docker-compose.yml missing ${name} service`);
+      assert.ok(block.length > 0, `docker-compose.dev.yml missing ${name} service`);
       assert.match(block, /profiles:\s*\[\s*"full"\s*\]/, `${name} should use full profile`);
     }
 
@@ -334,65 +343,72 @@ describe('Task 2.1 — Infrastructure Configuration & Safety Invariants', () => 
     assert.match(volumesBlock, /^\s{2}redis_dev_data:/m);
   });
 
-  it('docker-compose.prod.yml enforces zero-data-loss persistence, private DB/Redis, hardening, and healthchecks', () => {
-    const compose = readRepoFile('docker-compose.prod.yml');
-    const pgBlock = extractServiceBlock(compose, 'postgres');
-    const redisBlock = extractServiceBlock(compose, 'redis');
-    const apiBlock = extractServiceBlock(compose, 'api');
-    const workerBlock = extractServiceBlock(compose, 'worker');
-    const webBlock = extractServiceBlock(compose, 'web');
-    const nginxBlock = extractServiceBlock(compose, 'nginx');
-    const volumesBlock = extractTopLevelSection(compose, 'volumes');
-    const networksBlock = extractTopLevelSection(compose, 'networks');
+  it('docker-compose.yml and docker-compose.prod.yml enforce zero host-port conflicts, zero-config Coolify defaults, persistence, hardening, and healthchecks', () => {
+    for (const composePath of ['docker-compose.yml', 'docker-compose.prod.yml']) {
+      const compose = readRepoFile(composePath);
+      const pgBlock = extractServiceBlock(compose, 'postgres');
+      const redisBlock = extractServiceBlock(compose, 'redis');
+      const apiBlock = extractServiceBlock(compose, 'api');
+      const workerBlock = extractServiceBlock(compose, 'worker');
+      const webBlock = extractServiceBlock(compose, 'web');
+      const nginxBlock = extractServiceBlock(compose, 'nginx');
+      const volumesBlock = extractTopLevelSection(compose, 'volumes');
+      const networksBlock = extractTopLevelSection(compose, 'networks');
 
-    // Postgres & Redis MUST NOT expose public ports in production
-    assert.doesNotMatch(pgBlock, /^\s+ports:/m, 'prod postgres must expose zero host ports');
-    assert.doesNotMatch(redisBlock, /^\s+ports:/m, 'prod redis must expose zero host ports');
+      // Zero host port binds so Coolify deploys never collide on 5432/6379/80
+      for (const [name, block] of [
+        ['postgres', pgBlock],
+        ['redis', redisBlock],
+        ['api', apiBlock],
+        ['worker', workerBlock],
+        ['web', webBlock],
+        ['nginx', nginxBlock],
+      ]) {
+        assert.doesNotMatch(block, /^\s+ports:/m, `${composePath} ${name} must expose zero host ports`);
+        assert.ok(block.length > 0, `${composePath} missing ${name} service`);
+        assert.match(block, /restart:\s*unless-stopped/, `${composePath} ${name} must use restart: unless-stopped`);
+        assert.match(block, /healthcheck:/, `${composePath} ${name} must define a healthcheck`);
+        assert.match(block, /fleet_internal/, `${composePath} ${name} must attach to fleet_internal network`);
+      }
 
-    assert.match(pgBlock, /postgres_data:\/var\/lib\/postgresql\/data/);
-    assert.match(redisBlock, /redis_data:\/data/);
-    assert.match(apiBlock, /uploads_data:\/data\/uploads/);
+      assert.match(pgBlock, /postgres_data:\/var\/lib\/postgresql\/data/);
+      assert.match(pgBlock, /postgres-entrypoint\.sh:\/usr\/local\/bin\/fleet-pg-entrypoint\.sh:ro/);
+      assert.match(redisBlock, /redis_data:\/data/);
+      assert.match(redisBlock, /redis-entrypoint\.sh:\/usr\/local\/bin\/fleet-redis-entrypoint\.sh:ro/);
+      assert.match(apiBlock, /uploads_data:\/data\/uploads/);
+      assert.match(apiBlock, /secrets_data:\/run\/fleet-secrets:ro/);
+      assert.match(apiBlock, /api_secrets_data:\/run\/fleet-api-secrets/);
 
-    for (const [name, block] of [
-      ['postgres', pgBlock],
-      ['redis', redisBlock],
-      ['api', apiBlock],
-      ['worker', workerBlock],
-      ['web', webBlock],
-      ['nginx', nginxBlock],
-    ]) {
-      assert.ok(block.length > 0, `docker-compose.prod.yml missing ${name} service`);
-      assert.match(block, /restart:\s*unless-stopped/, `${name} must use restart: unless-stopped`);
-      assert.match(block, /healthcheck:/, `${name} must define a healthcheck`);
-      assert.match(block, /fleet_internal/, `${name} must attach to fleet_internal network`);
-    }
+      for (const [name, block] of [
+        ['api', apiBlock],
+        ['worker', workerBlock],
+        ['web', webBlock],
+      ]) {
+        assert.match(block, /condition:\s*service_healthy/, `${composePath} ${name} must wait for healthy dependencies`);
+        assert.match(block, /no-new-privileges:true/, `${composePath} ${name} must set no-new-privileges:true`);
+      }
 
-    for (const [name, block] of [
-      ['api', apiBlock],
-      ['worker', workerBlock],
-      ['web', webBlock],
-    ]) {
-      assert.match(block, /condition:\s*service_healthy/, `${name} must wait for healthy dependencies`);
-      assert.match(block, /no-new-privileges:true/, `${name} must set no-new-privileges:true`);
-    }
+      assert.match(webBlock, /NEXT_PUBLIC_API_URL:\s*\$\{NEXT_PUBLIC_API_URL:-\/api\/v1\}/);
+      assert.match(webBlock, /NEXT_PUBLIC_SOCKET_URL:\s*\$\{NEXT_PUBLIC_SOCKET_URL:-same-origin\}/);
+      assert.match(nginxBlock, /expose:\s*\r?\n\s*-\s*"80"/);
+      assert.match(nginxBlock, /infra\/nginx\/default\.conf:\/etc\/nginx\/conf\.d\/default\.conf:ro/);
 
-    assert.match(nginxBlock, /profiles:\s*\[\s*"standalone-proxy"\s*\]/);
-    assert.match(nginxBlock, /infra\/nginx\/default\.conf:\/etc\/nginx\/conf\.d\/default\.conf:ro/);
+      assert.match(networksBlock, /^\s{2}fleet_internal:/m);
+      assert.match(networksBlock, /driver:\s*bridge/);
 
-    assert.match(networksBlock, /^\s{2}fleet_internal:/m);
-    assert.match(networksBlock, /driver:\s*bridge/);
-
-    for (const vol of ['postgres_data', 'redis_data', 'uploads_data']) {
-      assert.match(volumesBlock, new RegExp(`^\\s{2}${vol}:`, 'm'), `Missing prod volume ${vol}`);
+      for (const vol of ['postgres_data', 'redis_data', 'uploads_data', 'secrets_data', 'api_secrets_data']) {
+        assert.match(volumesBlock, new RegExp(`^\\s{2}${vol}:`, 'm'), `${composePath} missing volume ${vol}`);
+      }
     }
   });
 
-  it('infra/nginx/default.conf configures security headers, 10m body limit, API, Socket.IO WebSockets, and Web', () => {
+  it('infra/nginx/default.conf configures security headers, forwarded-proto preservation, 10m body limit, API, Socket.IO WebSockets, and Web', () => {
     const conf = readRepoFile('infra/nginx/default.conf');
     assert.match(conf, /client_max_body_size\s+10m;/);
     assert.match(conf, /X-Content-Type-Options/);
     assert.match(conf, /X-Frame-Options/);
     assert.match(conf, /Referrer-Policy/);
+    assert.match(conf, /\$forwarded_proto/);
     assert.match(conf, /location\s+\/api\//);
     assert.match(conf, /proxy_pass\s+http:\/\/api:4000/);
     assert.match(conf, /location\s+\/socket\.io\//);

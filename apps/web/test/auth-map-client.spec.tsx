@@ -12,12 +12,13 @@ import {
   clearAccessToken,
   getAccessToken,
   refreshAccessSession,
+  resolveApiBaseUrl,
   setAccessToken,
   subscribeSessionRefresh,
 } from '../src/lib/api-client';
 import { AuthProvider, useAuth } from '../src/lib/auth-context';
 import { usePersistentDraft } from '../src/lib/draft-storage';
-import { useRealtimeConnection } from '../src/lib/realtime-client';
+import { resolveSocketBaseUrl, useRealtimeConnection } from '../src/lib/realtime-client';
 
 const pushMock = vi.fn();
 const replaceMock = vi.fn();
@@ -1246,5 +1247,26 @@ describe('LoginPage & RegisterPage semantic forms, autofill, validation, and rol
     await waitFor(() => {
       expect(replaceMock).toHaveBeenCalledWith('/driver');
     });
+  });
+
+  it('resolves same-origin relative /api/v1 and socket URLs cleanly in production builds', () => {
+    const origApiUrl = process.env.NEXT_PUBLIC_API_URL;
+    const origSocketUrl = process.env.NEXT_PUBLIC_SOCKET_URL;
+    try {
+      process.env.NEXT_PUBLIC_API_URL = '/api/v1';
+      process.env.NEXT_PUBLIC_SOCKET_URL = 'same-origin';
+      expect(resolveApiBaseUrl()).toBe('/api/v1');
+      expect(resolveSocketBaseUrl()).toBe(window.location.origin);
+
+      delete process.env.NEXT_PUBLIC_API_URL;
+      delete process.env.NEXT_PUBLIC_SOCKET_URL;
+      expect(resolveApiBaseUrl()).toBe('http://localhost:4000/api/v1');
+      expect(resolveSocketBaseUrl()).toBe('http://localhost:4000');
+    } finally {
+      if (origApiUrl === undefined) delete process.env.NEXT_PUBLIC_API_URL;
+      else process.env.NEXT_PUBLIC_API_URL = origApiUrl;
+      if (origSocketUrl === undefined) delete process.env.NEXT_PUBLIC_SOCKET_URL;
+      else process.env.NEXT_PUBLIC_SOCKET_URL = origSocketUrl;
+    }
   });
 });

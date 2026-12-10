@@ -22,6 +22,7 @@ export interface AppEnv {
   jwtRefreshTtlSeconds: number;
   cookieDomain?: string;
   cookieSecure: boolean;
+  cookieSecureMode: 'true' | 'false' | 'auto';
   skipDbConnectOnBoot: boolean;
   throttleTtlMs: number;
   throttleLimit: number;
@@ -114,6 +115,26 @@ function parseBooleanFlag(raw: string | undefined, defaultValue: boolean): boole
   if (normalized === 'true' || normalized === '1') return true;
   if (normalized === 'false' || normalized === '0') return false;
   throw new Error(`Invalid boolean env flag value: "${raw}"`);
+}
+
+function parseCookieSecureSetting(
+  raw: string | undefined,
+  defaultValue: boolean,
+): { cookieSecure: boolean; cookieSecureMode: 'true' | 'false' | 'auto' } {
+  if (raw === undefined || raw.trim() === '') {
+    return { cookieSecure: defaultValue, cookieSecureMode: defaultValue ? 'true' : 'false' };
+  }
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === 'auto') {
+    return { cookieSecure: true, cookieSecureMode: 'auto' };
+  }
+  if (normalized === 'true' || normalized === '1') {
+    return { cookieSecure: true, cookieSecureMode: 'true' };
+  }
+  if (normalized === 'false' || normalized === '0') {
+    return { cookieSecure: false, cookieSecureMode: 'false' };
+  }
+  throw new Error(`Invalid COOKIE_SECURE value: "${raw}" (expected true, false, or auto)`);
 }
 
 function optionalNonEmpty(raw: string | undefined): string | undefined {
@@ -347,7 +368,7 @@ export function validateEnv(rawEnv: Record<string, unknown>): AppEnv {
     jwtAccessTtlSeconds: Math.max(1, Math.floor(jwtAccessTtlMs / 1000)),
     jwtRefreshTtlSeconds: Math.max(1, Math.floor(jwtRefreshTtlMs / 1000)),
     cookieDomain: optionalNonEmpty(parsedRaw.COOKIE_DOMAIN),
-    cookieSecure: parseBooleanFlag(parsedRaw.COOKIE_SECURE, isProd),
+    ...parseCookieSecureSetting(parsedRaw.COOKIE_SECURE, isProd),
     skipDbConnectOnBoot: parseBooleanFlag(parsedRaw.SKIP_DB_CONNECT_ON_BOOT, false),
     throttleTtlMs: parsePositiveInt(parsedRaw.THROTTLE_TTL_MS, 60_000, 'THROTTLE_TTL_MS'),
     throttleLimit: parsePositiveInt(parsedRaw.THROTTLE_LIMIT, 120, 'THROTTLE_LIMIT'),

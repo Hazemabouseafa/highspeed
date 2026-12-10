@@ -44,6 +44,8 @@ COPY --from=builder --chown=node:node /app/packages/shared/node_modules ./packag
 COPY --from=builder --chown=node:node /app/apps/worker/package.json ./apps/worker/package.json
 COPY --from=builder --chown=node:node /app/apps/worker/dist ./apps/worker/dist
 COPY --from=builder --chown=node:node /app/apps/worker/node_modules ./apps/worker/node_modules
+COPY --chown=node:node infra/docker/worker-entrypoint.sh /app/worker-entrypoint.sh
+RUN chmod +x /app/worker-entrypoint.sh
 
 WORKDIR /app/apps/worker
 USER node
@@ -51,4 +53,4 @@ USER node
 HEALTHCHECK --interval=30s --timeout=5s --start-period=25s --retries=3 \
   CMD node -e "const fs=require('node:fs');const f=process.env.WORKER_HEARTBEAT_FILE||'/tmp/worker-heartbeat';if(fs.existsSync(f)){const age=Date.now()-fs.statSync(f).mtimeMs;if(age<90000)process.exit(0);}fetch('http://127.0.0.1:'+(process.env.WORKER_HEALTH_PORT||4001)+'/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1));"
 
-CMD ["node", "dist/main.js"]
+ENTRYPOINT ["/app/worker-entrypoint.sh"]

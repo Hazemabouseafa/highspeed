@@ -1,12 +1,17 @@
 # Docker & Compose Architecture (`DOCKER_ARCHITECTURE.md`)
 
 **Authoritative Source Files Inspected:**
-- [`docker-compose.yml`](../docker-compose.yml) (local development)
-- [`docker-compose.prod.yml`](../docker-compose.prod.yml) (production / Coolify)
+- [`docker-compose.yml`](../docker-compose.yml) (Coolify default / zero-config production stack)
+- [`docker-compose.dev.yml`](../docker-compose.dev.yml) (local development)
+- [`docker-compose.prod.yml`](../docker-compose.prod.yml) (production Compose alias)
+- [`docker-compose.standalone.yml`](../docker-compose.standalone.yml) (optional standalone host port `80:80` override)
 - [`infra/docker/web.Dockerfile`](../infra/docker/web.Dockerfile)
 - [`infra/docker/api.Dockerfile`](../infra/docker/api.Dockerfile)
 - [`infra/docker/api-entrypoint.sh`](../infra/docker/api-entrypoint.sh)
+- [`infra/docker/postgres-entrypoint.sh`](../infra/docker/postgres-entrypoint.sh)
+- [`infra/docker/redis-entrypoint.sh`](../infra/docker/redis-entrypoint.sh)
 - [`infra/docker/worker.Dockerfile`](../infra/docker/worker.Dockerfile)
+- [`infra/docker/worker-entrypoint.sh`](../infra/docker/worker-entrypoint.sh)
 - [`infra/docker/init-postgis.sql`](../infra/docker/init-postgis.sql)
 - [`infra/nginx/default.conf`](../infra/nginx/default.conf)
 - [`.dockerignore`](../.dockerignore)
@@ -80,12 +85,12 @@ All three application Dockerfiles (`web`, `api`, `worker`) enforce the following
 - **Command:** `redis-server --appendonly yes --requirepass ${REDIS_PASSWORD}` (AOF persistence enabled + password required).
 - **Healthcheck:** Uses `REDISCLI_AUTH` env var with `redis-cli ping` so credentials are not leaked in `ps` healthcheck command strings.
 
-### 2.6 `nginx` (`infra/nginx/default.conf`, optional `standalone-proxy` profile)
-- **Image:** `nginx:1.27-alpine`, activated only when `--profile standalone-proxy` is supplied.
+### 2.6 `nginx` (`infra/nginx/default.conf`, active single entrypoint `expose: ["80"]`)
+- **Image:** `nginx:1.27-alpine`, exposing container port `80` inside `fleet_internal` without binding host ports (Coolify Traefik/Caddy routes external HTTP/HTTPS traffic cleanly to `nginx:80`; standalone bare-VPS setups can add `-f docker-compose.standalone.yml` to bind `80:80`).
 - **Routing:**
   - `/nginx-health` -> `200 "ok\n"` (`access_log off`)
-  - `/api/` -> `http://api:4000` (`60s` read/send timeouts)
-  - `/socket.io/` -> `http://api:4000` (`Upgrade`, `Connection "upgrade"`, `86400s` read/send timeouts)
+  - `/api/` -> `http://api:4000` (`60s` read/send timeouts, preserves `$forwarded_proto`)
+  - `/socket.io/` -> `http://api:4000` (`Upgrade`, `Connection "upgrade"`, `86400s` read/send timeouts, preserves `$forwarded_proto`)
   - `/` -> `http://web:3000`
 - **Security & Limits:** `server_tokens off;`, `client_max_body_size 10m;`, `X-Content-Type-Options "nosniff"`, `X-Frame-Options "SAMEORIGIN"`, `Referrer-Policy "strict-origin-when-cross-origin"`.
 
@@ -93,19 +98,19 @@ All three application Dockerfiles (`web`, `api`, `worker`) enforce the following
 
 ## 3. Networking, Dependency Graph & Volumes
 
-### Development (`docker-compose.yml`) vs Production (`docker-compose.prod.yml`)
+### Development (`docker-compose.dev.yml`) vs Production (`docker-compose.yml` / `docker-compose.prod.yml`)
 
-| Aspect | `docker-compose.yml` (Local Dev) | `docker-compose.prod.yml` (Staging / Production) |
+| Aspect | `docker-compose.dev.yml` (Local Dev) | `docker-compose.yml` / `docker-compose.prod.yml` (Coolify / Staging / Production) |
 |---|---|---|
 | **DB/Redis Ports** | `127.0.0.1:5432:5432`, `127.0.0.1:6379:6379` | **Zero host ports** (strictly internal on `fleet_internal`) |
-| **App Services** | Under `profiles: ["full"]` (local `pnpm dev` uses host processes) | Always started (`api`, `worker`, `web`); `nginx` under `profiles: ["standalone-proxy"]` |
-| **Volumes** | `postgres_dev_data`, `redis_dev_data`, `uploads_dev_data` | Explicitly named `postgres_data`, `redis_data`, `uploads_data` |
+| **App Services** | Under `profiles: ["full"]` (local `pnpm dev` uses host processes) | Always started (`api`, `worker`, `web`, `nginx` `expose: ["80"]`) |
+| **Volumes** | `postgres_dev_data`, `redis_dev_data`, `uploads_dev_data` | `postgres_data`, `redis_data`, `uploads_data`, `secrets_data`, `api_secrets_data` |
 | **GPS Default** | `GPS_PROVIDER=${GPS_PROVIDER:-mock}` | `GPS_PROVIDER=${GPS_PROVIDER:-itrack}` (`mock` rejected by predeploy + runtime guards) |
 | **Security Opts** | Standard dev containers | `read_only: true`, `no-new-privileges:true`, `tmpfs: /tmp` |
 
-### Startup Dependency Chain in `docker-compose.prod.yml`
+### Startup Dependency Chain in `docker-compose.yml` / `docker-compose.prod.yml`
 ```
-postgres (service_healthy) ─┬─► api (service_healthy) ──► web (service_healthy) ─┬─► nginx (standalone-proxy)
+postgres (service_healthy) ─┬─► api (service_healthy) ──► web (service_healthy) ─┬─► nginx (expose 80)
 redis    (service_healthy) ─┴─► worker (depends_on)                              │
                                  ▲_______________________________________________┘
 ```

@@ -113,8 +113,15 @@ function notifySessionRefresh(session: AuthSessionResponse | null): void {
 
 export function resolveApiBaseUrl(): string {
   const configured = process.env.NEXT_PUBLIC_API_URL?.trim();
-  const base = configured && configured.length > 0 ? configured : 'http://localhost:4000/api/v1';
-  return base.replace(/\/+$/, '');
+  if (configured && configured.length > 0) {
+    const normalized = configured.replace(/\/+$/, '');
+    if (normalized.startsWith('/') && typeof window === 'undefined') {
+      const internalOrigin = (process.env.INTERNAL_API_ORIGIN ?? 'http://api:4000').replace(/\/+$/, '');
+      return `${internalOrigin}${normalized}`;
+    }
+    return normalized;
+  }
+  return 'http://localhost:4000/api/v1';
 }
 
 export function readCookieValue(name: string): string | null {

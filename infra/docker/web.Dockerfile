@@ -15,8 +15,8 @@ COPY apps/web/package.json ./apps/web/package.json
 RUN pnpm install --frozen-lockfile --filter @smart-fleet/web...
 
 FROM deps AS builder
-ARG NEXT_PUBLIC_API_URL=http://localhost:4000/api/v1
-ARG NEXT_PUBLIC_SOCKET_URL=http://localhost:4000
+ARG NEXT_PUBLIC_API_URL=/api/v1
+ARG NEXT_PUBLIC_SOCKET_URL=same-origin
 ARG NEXT_PUBLIC_GOOGLE_MAPS_API_KEY=
 ENV NEXT_OUTPUT_STANDALONE=true
 ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}

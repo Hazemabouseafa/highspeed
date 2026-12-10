@@ -28,9 +28,11 @@ smart-fleet-platform/
 │   ├── docker/             # Multi-stage Dockerfiles (web, api, worker) & init-postgis.sql
 │   ├── nginx/              # Reverse proxy config (if standalone compose outside Coolify proxy)
 │   └── scripts/            # Backup (pg_dump + uploads), Restore, Pre-deploy verification
-├── docs/                   # Operational, schema, API, security, QA, and Coolify docs
-├── docker-compose.yml      # Local dev infrastructure (Postgres/PostGIS + Redis)
-├── docker-compose.prod.yml # Coolify-compatible production stack
+├── docs/                        # Operational, schema, API, security, QA, and Coolify docs
+├── docker-compose.yml           # Coolify / Production zero-config stack (Postgres/PostGIS, Redis, API, Worker, Web, Nginx)
+├── docker-compose.dev.yml       # Local dev infrastructure (Postgres/PostGIS + Redis)
+├── docker-compose.prod.yml      # Identical production Compose alias (for explicit -f docker-compose.prod.yml)
+├── docker-compose.standalone.yml # Optional override publishing host port 80:80 without Coolify proxy
 └── package.json
 ```
 
