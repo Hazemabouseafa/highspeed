@@ -53,6 +53,10 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:-fleet}:${POSTGRES_PASSWORD:-fleet_dev_password}@postgres:5432/${POSTGRES_DB:-smart_fleet}?schema=public
       REDIS_URL: redis://:${REDIS_PASSWORD:-fleet_dev_redis_password}@redis:6379
       GPS_PROVIDER: ${GPS_PROVIDER:-mock}
+      ADMIN_BOOTSTRAP_PHONE: ${ADMIN_BOOTSTRAP_PHONE:-}
+      ADMIN_BOOTSTRAP_EMAIL: ${ADMIN_BOOTSTRAP_EMAIL:-}
+      ADMIN_BOOTSTRAP_FULL_NAME: ${ADMIN_BOOTSTRAP_FULL_NAME:-}
+      ADMIN_BOOTSTRAP_PASSWORD: ${ADMIN_BOOTSTRAP_PASSWORD:-}
       UPLOADS_DIR: /data/uploads
     ports:
       - "127.0.0.1:4000:4000"

@@ -1,7 +1,12 @@
 import { UserAccountStatus } from '@prisma/client';
 import { UserRole } from '@smart-fleet/shared/enums';
 import { describe, expect, it, vi } from 'vitest';
+import { validateEnv } from '../src/config/env';
+import { AdminBootstrapStartupService } from '../src/modules/auth/admin-bootstrap.service';
 import { PasswordService } from '../src/modules/auth/password.service';
+import type { PrismaService } from '../src/modules/prisma/prisma.service';
+import type { RbacService } from '../src/modules/rbac/rbac.service';
+import type { SettingsService } from '../src/modules/settings/settings.service';
 import {
   generateSecureBootstrapPassword,
   parseBootstrapAdminArgs,
@@ -267,5 +272,83 @@ describe('bootstrap-admin CLI & service', () => {
         deps,
       ),
     ).rejects.toThrow(/12/);
+  });
+
+  it('auto-provisions initial ADMIN on startup once when ADMIN_BOOTSTRAP_* env vars are configured and skips on subsequent boots', async () => {
+    const { deps, users } = createInMemoryBootstrapDeps();
+    const configServiceMock = {
+      get: vi.fn((key: string) => {
+        const values: Record<string, unknown> = {
+          nodeEnv: 'production',
+          skipDbConnectOnBoot: false,
+          adminBootstrapPhone: '01012345678',
+          adminBootstrapEmail: 'admin@highspeed.eg',
+          adminBootstrapFullName: 'مدير النظام',
+          adminBootstrapPassword: 'CoolifyProdPassword_2026!',
+        };
+        return values[key];
+      }),
+    };
+
+    const startupService = new AdminBootstrapStartupService(
+      deps.prisma as unknown as PrismaService,
+      deps.passwordService,
+      { ensureCatalogSeeded: deps.ensureRbacSeeded } as unknown as RbacService,
+      { ensureDefaultsIfMissing: deps.ensureSettingsSeeded } as unknown as SettingsService,
+      configServiceMock as never,
+    );
+
+    await startupService.onModuleInit();
+    expect(users).toHaveLength(1);
+    expect(users[0]?.primaryRole).toBe(UserRole.ADMIN);
+    expect(users[0]?.phone).toBe('+201012345678');
+
+    // Subsequent Coolify redeploy/restart skips cleanly without overwriting or duplicating
+    await startupService.onModuleInit();
+    expect(users).toHaveLength(1);
+  });
+
+  it('validates ADMIN_BOOTSTRAP_* pairs and rejects weak or placeholder passwords in production env validation', () => {
+    const validProdBase = {
+      NODE_ENV: 'production',
+      DATABASE_URL: 'postgresql://prod_u:strong_pass_12345@postgres:5432/smart_fleet_prod',
+      REDIS_URL: 'redis://:strong_redis_pass_12345@redis:6379',
+      CORS_ORIGINS: 'https://fleet.example.com',
+      GPS_PROVIDER: 'itrack',
+      JWT_ACCESS_SECRET: 'a_very_strong_32_byte_plus_access_secret_key_01',
+      JWT_REFRESH_SECRET: 'a_very_strong_32_byte_plus_refresh_secret_key_02',
+    };
+
+    expect(() =>
+      validateEnv({
+        ...validProdBase,
+        ADMIN_BOOTSTRAP_PHONE: '01012345678',
+        ADMIN_BOOTSTRAP_PASSWORD: 'CHANGE_ME_ADMIN_PASS',
+      }),
+    ).toThrow(/ADMIN_BOOTSTRAP_PASSWORD/);
+
+    expect(() =>
+      validateEnv({
+        ...validProdBase,
+        ADMIN_BOOTSTRAP_PHONE: '01012345678',
+        ADMIN_BOOTSTRAP_PASSWORD: 'short123',
+      }),
+    ).toThrow(/12/);
+
+    expect(() =>
+      validateEnv({
+        ...validProdBase,
+        ADMIN_BOOTSTRAP_PHONE: '01012345678',
+      }),
+    ).toThrow(/ADMIN_BOOTSTRAP_PASSWORD/);
+
+    const parsedValid = validateEnv({
+      ...validProdBase,
+      ADMIN_BOOTSTRAP_PHONE: '+201012345678',
+      ADMIN_BOOTSTRAP_EMAIL: 'ops@highspeed.eg',
+      ADMIN_BOOTSTRAP_PASSWORD: 'CoolifyStrongPassword_987!',
+    });
+    expect(parsedValid.adminBootstrapPhone).toBe('+201012345678');
+    expect(parsedValid.adminBootstrapEmail).toBe('ops@highspeed.eg');
   });
 });

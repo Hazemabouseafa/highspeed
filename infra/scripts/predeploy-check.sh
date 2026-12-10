@@ -148,6 +148,22 @@ if [ -n "${PAYMENT_WEBHOOK_SECRET:-}" ] && echo "${PAYMENT_WEBHOOK_SECRET}" | gr
   fail "PAYMENT_WEBHOOK_SECRET still contains a placeholder value."
 fi
 
+if [ -n "${ADMIN_BOOTSTRAP_PASSWORD:-}" ]; then
+  if echo "${ADMIN_BOOTSTRAP_PASSWORD}" | grep -qE 'CHANGE_ME|REPLACE_WITH|dev_local_only|fleet_dev_'; then
+    fail "ADMIN_BOOTSTRAP_PASSWORD still contains a default/placeholder value."
+  fi
+  if [ "${#ADMIN_BOOTSTRAP_PASSWORD}" -lt 12 ]; then
+    fail "ADMIN_BOOTSTRAP_PASSWORD must be at least 12 characters."
+  fi
+  if [ -z "${ADMIN_BOOTSTRAP_PHONE:-}" ]; then
+    fail "ADMIN_BOOTSTRAP_PHONE must be configured when ADMIN_BOOTSTRAP_PASSWORD is set."
+  fi
+fi
+
+if [ -n "${ADMIN_BOOTSTRAP_PHONE:-}" ] && [ -z "${ADMIN_BOOTSTRAP_PASSWORD:-}" ]; then
+  fail "ADMIN_BOOTSTRAP_PASSWORD must be configured when ADMIN_BOOTSTRAP_PHONE is set."
+fi
+
 # Check migration directory cleanliness
 MIGRATIONS_DIR="${REPO_ROOT}/apps/api/prisma/migrations"
 if [ -d "${MIGRATIONS_DIR}" ]; then

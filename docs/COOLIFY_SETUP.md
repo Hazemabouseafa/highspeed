@@ -103,3 +103,22 @@ bash infra/scripts/predeploy-check.sh --env-file .env
 4. Wait for Docker healthchecks (`postgres`, `redis`, `api /api/v1/health`, `worker :4001/health`, `web :3000/`) to report `healthy`.
 5. Confirm `GET https://<domain>/api/v1/ready` returns HTTP `200` and existing rows/uploads remain intact.
 6. Confirm **Pending Staging/VPS Execution** items in [PRODUCTION_CHECKLIST.md](./PRODUCTION_CHECKLIST.md) are checked off on Staging before promoting the commit to Production.
+
+---
+
+## 6. Automatic Zero-SSH First-Boot Initial Admin Provisioning
+
+To deploy cleanly on Coolify without opening an interactive container shell, set the optional bootstrap pair in **Coolify -> Service -> Environment Variables** before your first **Deploy**:
+
+```env
+ADMIN_BOOTSTRAP_PHONE=+2010XXXXXXXX
+ADMIN_BOOTSTRAP_EMAIL=admin@yourdomain.com
+ADMIN_BOOTSTRAP_FULL_NAME=مدير النظام
+ADMIN_BOOTSTRAP_PASSWORD=<24-char-random-secret>
+```
+
+### How it behaves safely across Coolify deploys
+- **First boot (empty database):** `AdminBootstrapStartupService` (`apps/api/src/modules/auth/admin-bootstrap.service.ts`) runs inside `AuthModule.onModuleInit()`, ensures RBAC roles/permissions and default `SystemSetting` rows exist, hashes `ADMIN_BOOTSTRAP_PASSWORD` with `scrypt`, creates the single `ADMIN` user, and records an `ADMIN_USER_BOOTSTRAPPED` audit entry (never logging the plaintext secret).
+- **Every restart / redeploy afterwards:** Because an `ADMIN` already exists in PostgreSQL, `runAdminBootstrap(..., { allowAdditional: false })` immediately returns `skipped_existing_admin` and **never overwrites** passwords, emails, roles, or bookings.
+- **Validation guards:** In `NODE_ENV=production`, `validateEnv()` and `infra/scripts/predeploy-check.sh` forbid mismatched `ADMIN_BOOTSTRAP_PHONE`/`ADMIN_BOOTSTRAP_PASSWORD` pairs, placeholder strings (`CHANGE_ME`, `REPLACE_WITH`, `fleet_dev_`), and passwords shorter than **12 characters**.
+- **Best practice after first sign-in:** Log in at `/login?redirect=%2Fadmin` to open `/admin`, verify access, and optionally remove `ADMIN_BOOTSTRAP_PASSWORD` from Coolify's env UI or leave it harmlessly ignored until initial setup is complete.

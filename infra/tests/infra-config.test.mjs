@@ -871,7 +871,25 @@ describe('Phase 7 — Production Runbooks & Pre-Deploy Env Fixture Verification'
           overrides: { COOKIE_SECURE: 'false' },
           expectedErr: /COOKIE_SECURE must be 'true'/,
         },
+        {
+          name: 'placeholder-admin-bootstrap-password',
+          overrides: { ADMIN_BOOTSTRAP_PASSWORD: 'CHANGE_ME_ADMIN_SECRET' },
+          expectedErr: /ADMIN_BOOTSTRAP_PASSWORD still contains a default\/placeholder value/,
+        },
+        {
+          name: 'short-admin-bootstrap-password',
+          overrides: { ADMIN_BOOTSTRAP_PASSWORD: 'short123' },
+          expectedErr: /ADMIN_BOOTSTRAP_PASSWORD must be at least 12 characters/,
+        },
       ];
+
+      const prodCompose = readRepoFile('docker-compose.prod.yml');
+      const prodApiBlock = extractServiceBlock(prodCompose, 'api');
+      assert.match(prodApiBlock, /ADMIN_BOOTSTRAP_PHONE:\s*\$\{ADMIN_BOOTSTRAP_PHONE:-?\}/);
+      assert.match(prodApiBlock, /ADMIN_BOOTSTRAP_PASSWORD:\s*\$\{ADMIN_BOOTSTRAP_PASSWORD:-?\}/);
+
+      const prodEnvExample = parseEnvTemplate(readRepoFile('.env.production.example'));
+      assert.equal(prodEnvExample.get('ADMIN_BOOTSTRAP_PASSWORD') ?? '', '');
 
       for (const testCase of invalidCases) {
         const invalidEnvFile = path.join(tmpDir, `.env.${testCase.name}`);

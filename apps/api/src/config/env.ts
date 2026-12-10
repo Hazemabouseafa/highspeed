@@ -36,6 +36,10 @@ export interface AppEnv {
   paymentWebhookSecret?: string;
   paymentSuccessUrl: string;
   paymentFailUrl: string;
+  adminBootstrapPhone?: string;
+  adminBootstrapEmail?: string;
+  adminBootstrapFullName: string;
+  adminBootstrapPassword?: string;
 }
 
 const DURATION_PATTERN = /^(\d+)(ms|s|m|h|d)?$/i;
@@ -160,6 +164,10 @@ const rawEnvSchema = z.object({
   PAYMENT_WEBHOOK_SECRET: z.string().optional(),
   PAYMENT_SUCCESS_URL: z.string().optional(),
   PAYMENT_FAIL_URL: z.string().optional(),
+  ADMIN_BOOTSTRAP_PHONE: z.string().optional(),
+  ADMIN_BOOTSTRAP_EMAIL: z.string().optional(),
+  ADMIN_BOOTSTRAP_FULL_NAME: z.string().optional(),
+  ADMIN_BOOTSTRAP_PASSWORD: z.string().optional(),
 });
 
 function parsePositiveInt(raw: string | undefined, defaultValue: number, name: string): number {
@@ -227,6 +235,31 @@ export function assertProductionSafety(env: AppEnv): void {
       'Production security guard: REDIS_URL contains a placeholder or dev-default credential.',
     );
   }
+
+  if (env.adminBootstrapPhone && !env.adminBootstrapPassword) {
+    throw new Error(
+      'Production security guard: ADMIN_BOOTSTRAP_PASSWORD is required when ADMIN_BOOTSTRAP_PHONE is set.',
+    );
+  }
+
+  if (env.adminBootstrapPassword && !env.adminBootstrapPhone) {
+    throw new Error(
+      'Production security guard: ADMIN_BOOTSTRAP_PHONE is required when ADMIN_BOOTSTRAP_PASSWORD is set.',
+    );
+  }
+
+  if (env.adminBootstrapPassword) {
+    if (PLACEHOLDER_SECRET_PATTERN.test(env.adminBootstrapPassword)) {
+      throw new Error(
+        'Production security guard: ADMIN_BOOTSTRAP_PASSWORD cannot use a placeholder or dev-default value.',
+      );
+    }
+    if (env.adminBootstrapPassword.length < 12) {
+      throw new Error(
+        'Production security guard: ADMIN_BOOTSTRAP_PASSWORD must be at least 12 characters in production.',
+      );
+    }
+  }
 }
 
 export function validateEnv(rawEnv: Record<string, unknown>): AppEnv {
@@ -290,6 +323,12 @@ export function validateEnv(rawEnv: Record<string, unknown>): AppEnv {
     optionalNonEmpty(parsedRaw.PAYMENT_FAIL_URL) ??
     'http://localhost:3000/bookings/payment-return?status=failed';
 
+  const rawBootstrapPassword = parsedRaw.ADMIN_BOOTSTRAP_PASSWORD;
+  const adminBootstrapPassword =
+    rawBootstrapPassword !== undefined && rawBootstrapPassword.trim().length > 0
+      ? rawBootstrapPassword
+      : undefined;
+
   const env: AppEnv = {
     nodeEnv,
     port,
@@ -323,6 +362,10 @@ export function validateEnv(rawEnv: Record<string, unknown>): AppEnv {
     paymentWebhookSecret: optionalNonEmpty(parsedRaw.PAYMENT_WEBHOOK_SECRET),
     paymentSuccessUrl,
     paymentFailUrl,
+    adminBootstrapPhone: optionalNonEmpty(parsedRaw.ADMIN_BOOTSTRAP_PHONE),
+    adminBootstrapEmail: optionalNonEmpty(parsedRaw.ADMIN_BOOTSTRAP_EMAIL)?.toLowerCase(),
+    adminBootstrapFullName: optionalNonEmpty(parsedRaw.ADMIN_BOOTSTRAP_FULL_NAME) ?? 'مدير النظام',
+    adminBootstrapPassword,
   };
 
   assertProductionSafety(env);
