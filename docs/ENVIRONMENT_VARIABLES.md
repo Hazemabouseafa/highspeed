@@ -113,3 +113,7 @@
 | `SKIP_DB_CONNECT_ON_BOOT` | CI / Smoke Only | API (`PrismaService`, `RedisService`, `RbacService`, `SettingsService`, `RedisIoAdapter`, `RealtimeBridgeService`) | **MUST be `false`/unset** | `false` | Allows NestJS `dist` compilation smoke check without live DB/Redis |
 | `SKIP_WORKER_CONNECT_ON_BOOT` | CI / Smoke Only | Worker (`worker.runtime.ts`) | **MUST be `false`/unset** | `false` | Allows worker `--dry-run` boot smoke check without live DB/Redis |
 | `WORKER_DRY_RUN` | CI / Smoke Only | Worker (`apps/worker/src/main.ts`) | **MUST be `false`/unset** | `false` | Same as `--dry-run` CLI flag |
+| `ADMIN_BOOTSTRAP_PHONE` | One-Time CLI Only | `apps/api/src/scripts/bootstrap-admin.ts` | Optional (or `--phone`) | *(unset)* | Egyptian phone (`+201XXXXXXXXX` / `01XXXXXXXXX`) for initial `ADMIN` creation |
+| `ADMIN_BOOTSTRAP_EMAIL` | One-Time CLI Only | `apps/api/src/scripts/bootstrap-admin.ts` | Optional (or `--email`) | *(unset)* | Optional administrator email for `bootstrap-admin` |
+| `ADMIN_BOOTSTRAP_FULL_NAME` | One-Time CLI Only | `apps/api/src/scripts/bootstrap-admin.ts` | Optional (or `--name`) | `مدير النظام` | Optional administrator display name for `bootstrap-admin` |
+| `ADMIN_BOOTSTRAP_PASSWORD` | Secret (One-Time CLI Only) | `apps/api/src/scripts/bootstrap-admin.ts` | Optional (or `--password` / `--generate-password`) | *(unset — never committed)* | Initial admin password (`>= 12` chars in prod, `>= 8` in dev) |

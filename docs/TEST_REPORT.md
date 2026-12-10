@@ -9,7 +9,7 @@
 
 ## 1. Executive Summary
 
-All automated build, schema validation, static typechecking, strict zero-warning ESLint, unit/integration test suites (`402` tests across `32` test files: `31` Vitest specs + `1` Node test runner file), compiled API/Worker dry-boot checks, static TypeScript AST security & RBAC controller audits (`31` controller files / `32` `@Controller` classes / `96` routes), and the expanded **231-check 10-viewport + mobile landscape Playwright RTL E2E matrix** exited **`0`** with **0 failures, 0 skipped tests, 0 console/page errors, and 0 horizontal overflow**.
+All automated build, schema validation, static typechecking, strict zero-warning ESLint, unit/integration test suites (`408` tests across `33` test files: `32` Vitest specs + `1` Node test runner file), compiled API/Worker dry-boot checks, static TypeScript AST security & RBAC controller audits (`31` controller files / `32` `@Controller` classes / `96` routes), and the expanded **231-check 10-viewport + mobile landscape Playwright RTL E2E matrix** exited **`0`** with **0 failures, 0 skipped tests, 0 console/page errors, and 0 horizontal overflow**.
 
 > [!IMPORTANT]
 > **Honest Runtime Environment Boundary:** The local Windows verification host has **no Docker daemon, live PostgreSQL + PostGIS instance, or Redis server** running. Accordingly, database migrations, PostGIS spatial SQL execution, PostgreSQL `EXCLUDE USING gist` exclusion constraints under multi-connection concurrency, BullMQ runtime workers, Socket.IO Redis adapter scaling, real `iTrack` GPS polling, live merchant payment gateway webhooks, and Staging VPS Coolify backup/restore drills remain **Pending Staging/Docker Execution** (detailed in Section 7).
@@ -28,7 +28,7 @@ Every verification command below ran **after** the final code/test edit (`Custom
 | **Worker Dry-Run Boot Smoke** | `SKIP_WORKER_CONNECT_ON_BOOT=true node apps/worker/dist/main.js --dry-run` | `Worker health HTTP server listening on 0.0.0.0:4001`, `Worker booted with SKIP_WORKER_CONNECT_ON_BOOT=true`, `Worker shutdown complete` | `0` |
 | **Monorepo Typecheck** | `pnpm.cmd -r typecheck` (`tsc --noEmit` across all 5 TS workspaces) | 5/5 passed (`config`, `shared`, `api`, `worker`, `web`) | `0` |
 | **Monorepo Lint** | `pnpm.cmd -r lint` (`eslint . --max-warnings 0` across all 5 TS workspaces) | 5/5 passed with 0 errors and 0 warnings | `0` |
-| **Workspace Vitest Suite** | `pnpm.cmd -r test` | 31 test files passed, **388/388 tests passed** (0 failed, 0 skipped) | `0` |
+| **Workspace Vitest Suite** | `pnpm.cmd -r test` | 32 test files passed, **394/394 tests passed** (0 failed, 0 skipped) | `0` |
 | **Infrastructure Config Suite** | `node infra/tests/infra-config.test.mjs` | 2 suites passed, **14/14 tests passed** (0 failed, 0 skipped) | `0` |
 | **Playwright RTL E2E Matrix** | `pnpm.cmd --filter @smart-fleet/web test:e2e` | **231/231 checks passed** against `next start`, 0 console/page errors, 0 horizontal overflow | `0` |
 
@@ -42,11 +42,11 @@ Every verification command below ran **after** the final code/test edit (`Custom
 |---|---|---:|---:|---:|---:|
 | `@smart-fleet/config` | Vitest v4.1.12 | 1 | 4 | 0 | 0 |
 | `@smart-fleet/shared` | Vitest v4.1.12 | 7 | 131 | 0 | 0 |
-| `@smart-fleet/api` | Vitest v4.1.12 | 16 | 150 | 0 | 0 |
+| `@smart-fleet/api` | Vitest v4.1.12 | 17 | 156 | 0 | 0 |
 | `@smart-fleet/worker` | Vitest v4.1.12 | 1 | 17 | 0 | 0 |
 | `@smart-fleet/web` | Vitest v4.1.12 + jsdom | 6 | 86 | 0 | 0 |
 | `infra` | `node --test` | 1 | 14 | 0 | 0 |
-| **Automated Unit / Integration Total** | — | **32** | **402** | **0** | **0** |
+| **Automated Unit / Integration Total** | — | **33** | **408** | **0** | **0** |
 | `@smart-fleet/web` (E2E) | `playwright-core` + `next start` | 1 (`responsive-design-system.mjs`) | **231 checks** | **0** | **0** |
 
 ### 3.2 Per-File Verbatim Counts
@@ -63,10 +63,11 @@ Every verification command below ran **after** the final code/test edit (`Custom
 - `packages/shared/test/state-machines.test.ts`: **73 passed** (`BookingStatus`, `PaymentStatus`, `TripStatus`, `TripRequestStatus` exhaustive transition matrix)
 - `packages/shared/test/schemas.test.ts`: **33 passed** (Zod `.strict()` validation, Egypt phone normalization, `FULL_VEHICLE` / `SEAT` rules)
 
-#### `apps/api` (150/150)
+#### `apps/api` (156/156)
 - `apps/api/test/auth-rbac.spec.ts`: **13 passed**
 - `apps/api/test/booking-concurrency-security.spec.ts`: **8 passed**
 - `apps/api/test/bookings.spec.ts`: **13 passed**
+- `apps/api/test/bootstrap-admin.spec.ts`: **6 passed**
 - `apps/api/test/env-security.spec.ts`: **12 passed** (includes TypeScript AST static scanner self-checks + Phase 6 static SQL/secrets & 31-controller-file / 32-class / 96-route RBAC scan)
 - `apps/api/test/fleet-assignments.spec.ts`: **9 passed**
 - `apps/api/test/gps.spec.ts`: **12 passed**

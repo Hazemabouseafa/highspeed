@@ -106,7 +106,15 @@ Verify both `fleet_<TIMESTAMP>.dump` and `.sha256` (and `uploads_<TIMESTAMP>.tar
 On container boot, `infra/docker/api-entrypoint.sh` checks `RUN_MIGRATIONS_ON_BOOT` (default `true`):
 - Runs non-destructive `prisma migrate deploy` (`HOME=/tmp XDG_CACHE_HOME=/tmp/.cache ./node_modules/.bin/prisma migrate deploy`).
 - On `OnModuleInit`, `RbacService.ensureCatalogSeeded()` idempotently upserts canonical permissions and creates missing system roles (`CUSTOMER`, `DRIVER`, `ADMIN`) without overwriting existing role-permission grants, and `SettingsService.ensureDefaultsIfMissing()` inserts `company.brand_and_policy` only if missing.
-- **No production overwrite seed script exists or should ever be run** against production data. Initial admin account provisioning must create only the initial `ADMIN` user without truncating or modifying existing rows.
+- **No production overwrite seed script exists or should ever be run** against production data. To provision the initial `ADMIN` operator account once PostgreSQL is up, execute the non-destructive `bootstrap-admin` CLI with explicit credentials or one-time generated password:
+  ```bash
+  docker compose -f docker-compose.prod.yml exec api node dist/scripts/bootstrap-admin.js \
+    --phone "+2010XXXXXXXX" \
+    --email "admin@example.com" \
+    --name "مدير النظام" \
+    --generate-password
+  ```
+  *(Pass `--password "<strong_secret_12+_chars>"` or `ADMIN_BOOTSTRAP_PASSWORD` instead of `--generate-password` if setting an explicit operator password; if an `ADMIN` account already exists, the script exits safely with `skipped_existing_admin` unless `--allow-additional` is specified.)*
 
 ### Step 6: Staging & Production Runtime Verification Gates (`Pending Staging/VPS Execution`)
 - [ ] **Pending Staging/VPS Execution:** `docker compose -f docker-compose.prod.yml ps` reports `postgres`, `redis`, `api`, `worker`, and `web` all `(healthy)`.

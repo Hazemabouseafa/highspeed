@@ -6,6 +6,8 @@
     "build": "tsc -p tsconfig.build.json",
     "dev": "tsx watch src/main.ts",
     "start:prod": "node dist/main.js",
+    "admin:bootstrap": "node dist/scripts/bootstrap-admin.js",
+    "admin:bootstrap:dev": "tsx src/scripts/bootstrap-admin.ts",
     "prisma:validate": "prisma validate",
     "prisma:generate": "prisma generate",
     "typecheck": "tsc --noEmit",
