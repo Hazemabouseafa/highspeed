@@ -1,0 +1,23 @@
+services:
+  hst:
+    build:
+      context: .
+      dockerfile: runtime/Dockerfile
+    init: true
+    restart: unless-stopped
+    expose:
+      - "8988"
+    environment:
+      HST_ORIGIN: ${HST_ORIGIN:?Set the public HTTPS origin}
+      HST_HTTPS: "1"
+      HST_SETUP_CODE: ${HST_SETUP_CODE:-}
+    volumes:
+      - hst_data:/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8988/health',{signal:AbortSignal.timeout(3000)}).then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+volumes:
+  hst_data:

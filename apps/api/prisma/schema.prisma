@@ -1,0 +1,152 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role { CUSTOMER DRIVER ADMIN }
+enum VehicleStatus { ACTIVE INACTIVE MAINTENANCE }
+enum TripKind { FIXED FLEXIBLE }
+enum TripStatus { SCHEDULED BOARDING IN_PROGRESS COMPLETED CANCELLED }
+enum BookingType { SEAT FULL_VEHICLE }
+enum BookingStatus { PENDING CONFIRMED REJECTED CANCELLED COMPLETED }
+enum PaymentMethod { CASH ONLINE }
+enum PaymentStatus { UNPAID PENDING PAID FAILED REFUNDED }
+enum GpsFreshness { LIVE STALE OFFLINE UNKNOWN }
+
+model User {
+  id           String    @id @default(cuid())
+  email        String?   @unique
+  phone        String    @unique
+  passwordHash String
+  name         String
+  role         Role      @default(CUSTOMER)
+  active       Boolean   @default(true)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  driver       Driver?
+  bookings     Booking[]
+}
+
+model Driver {
+  id          String   @id @default(cuid())
+  userId      String   @unique
+  licenseRef  String?
+  available   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  user        User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  assignments VehicleAssignment[]
+  trips       Trip[]
+  cashCollections Booking[] @relation("CashCollectedBy")
+}
+
+model Vehicle {
+  id            String        @id @default(cuid())
+  label         String
+  plateNumber   String        @unique
+  capacity      Int
+  status        VehicleStatus @default(ACTIVE)
+  gpsDeviceId   String?       @unique
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+  assignments   VehicleAssignment[]
+  trips         Trip[]
+  positions     GpsPosition[]
+}
+
+model VehicleAssignment {
+  id         String   @id @default(cuid())
+  vehicleId  String
+  driverId   String
+  startsAt   DateTime @default(now())
+  endsAt     DateTime?
+  vehicle    Vehicle  @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  driver     Driver   @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  @@index([vehicleId, startsAt, endsAt])
+  @@index([driverId, startsAt, endsAt])
+}
+
+model Route {
+  id          String   @id @default(cuid())
+  name        String
+  originLabel String
+  destinationLabel String
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  stops       RouteStop[]
+  trips       Trip[]
+}
+
+model RouteStop {
+  id        String  @id @default(cuid())
+  routeId   String
+  name      String
+  latitude  Decimal @db.Decimal(9, 6)
+  longitude Decimal @db.Decimal(9, 6)
+  sequence  Int
+  route     Route   @relation(fields: [routeId], references: [id], onDelete: Cascade)
+  @@unique([routeId, sequence])
+}
+
+model Trip {
+  id          String     @id @default(cuid())
+  kind        TripKind
+  status      TripStatus @default(SCHEDULED)
+  routeId     String?
+  vehicleId   String
+  driverId    String
+  startsAt    DateTime
+  endsAt      DateTime?
+  seatPrice   Decimal    @db.Decimal(10, 2)
+  vehiclePrice Decimal?  @db.Decimal(10, 2)
+  capacity    Int
+  route       Route?     @relation(fields: [routeId], references: [id], onDelete: Restrict)
+  vehicle     Vehicle    @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  driver      Driver     @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  bookings    Booking[]
+  createdAt   DateTime   @default(now())
+  @@index([kind, status, startsAt])
+  @@index([vehicleId, startsAt, endsAt])
+  @@index([driverId, startsAt, endsAt])
+}
+
+model Booking {
+  id          String        @id @default(cuid())
+  customerId  String
+  tripId      String
+  type        BookingType
+  status      BookingStatus @default(PENDING)
+  seats       Int           @default(1)
+  amount      Decimal       @db.Decimal(10, 2)
+  paymentMethod PaymentMethod
+  paymentStatus PaymentStatus @default(UNPAID)
+  cashCollectedAt DateTime?
+  cashCollectedByDriverId String?
+  pickupLabel String
+  destinationLabel String
+  requestedAt DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  customer    User          @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  trip        Trip          @relation(fields: [tripId], references: [id], onDelete: Restrict)
+  cashCollectedBy Driver?   @relation("CashCollectedBy", fields: [cashCollectedByDriverId], references: [id], onDelete: Restrict)
+  @@index([customerId, requestedAt])
+  @@index([tripId, status])
+}
+
+model GpsPosition {
+  id          String       @id @default(cuid())
+  vehicleId   String
+  latitude    Decimal      @db.Decimal(9, 6)
+  longitude   Decimal      @db.Decimal(9, 6)
+  speed       Decimal?     @db.Decimal(8, 2)
+  heading     Decimal?     @db.Decimal(6, 2)
+  recordedAt  DateTime
+  receivedAt  DateTime     @default(now())
+  source      String
+  freshness   GpsFreshness @default(UNKNOWN)
+  vehicle     Vehicle      @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  @@index([vehicleId, recordedAt])
+}

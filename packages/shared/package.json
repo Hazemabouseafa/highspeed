@@ -1,0 +1,7 @@
+{
+  "name": "@hst/shared",
+  "version": "0.1.0",
+  "private": true,
+  "main": "src/contracts.ts",
+  "types": "src/contracts.ts"
+}

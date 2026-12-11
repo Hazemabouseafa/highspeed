@@ -1,0 +1,12 @@
+{
+  "name": "high-speed-transportation",
+  "private": true,
+  "packageManager": "pnpm@9.15.0",
+  "scripts": {
+    "build": "pnpm -r --if-present build",
+    "dev": "pnpm -r --parallel --if-present dev"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3"
+  }
+}
