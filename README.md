@@ -14,10 +14,13 @@ The current environment cannot install the Next.js dependencies because its Node
 
 This preview is static; it does not start the NestJS API or connect to PostgreSQL.
 
-### Full local stack
+### Coolify / Docker Compose (zero-config runtime)
+`docker-compose.yml` and `compose.coolify.yml` both deploy the standalone `hst` service (`runtime/Dockerfile`, port `8988`, persistent `hst_data:/data` volume). On Coolify, connect the repository as a Docker Compose resource and click Deploy; Coolify binds the domain to port `8988` via `SERVICE_URL_HST_8988`. If `HST_SETUP_CODE` is unset on first boot, a one-time setup code is generated in `/data/setup-code.txt` and printed in container logs for `/setup`.
+
+### Full local stack (monorepo in progress)
 1. Install Node.js 20 and pnpm 9.
 2. Copy `.env.example` to `.env`; set strong unique secrets. Keep the database password URL-safe (letters, digits, underscore, hyphen) for the Compose connection string.
-3. Run `docker compose up --build`.
+3. Run `docker compose -f docker-compose.fullstack.yml up --build`.
 4. Create the first administrator using `docs/ADMIN_SETUP.md`.
 5. Visit the web service on port 3000. Configure the API host/CORS as documented before using browser sessions.
 

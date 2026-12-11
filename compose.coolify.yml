@@ -8,8 +8,9 @@ services:
     expose:
       - "8988"
     environment:
-      HST_ORIGIN: ${HST_ORIGIN:?Set the public HTTPS origin}
-      HST_HTTPS: "1"
+      SERVICE_URL_HST_8988: ${SERVICE_URL_HST_8988:-}
+      HST_ORIGIN: ${HST_ORIGIN:-}
+      HST_HTTPS: ${HST_HTTPS:-auto}
       HST_SETUP_CODE: ${HST_SETUP_CODE:-}
     volumes:
       - hst_data:/data

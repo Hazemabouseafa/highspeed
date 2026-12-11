@@ -3,6 +3,7 @@
   "private": true,
   "packageManager": "pnpm@9.15.0",
   "scripts": {
+    "start": "node runtime/server.cjs",
     "build": "pnpm -r --if-present build",
     "dev": "pnpm -r --parallel --if-present dev"
   },

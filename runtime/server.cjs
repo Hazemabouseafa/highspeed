@@ -1,11 +1,47 @@
 const http=require('node:http'), fs=require('node:fs'), path=require('node:path'), c=require('node:crypto');
 const dir=process.env.HST_DATA_DIR||path.join(process.cwd(),'.hst-data');
 fs.mkdirSync(dir,{recursive:true});
-const file=path.join(dir,'state.json'), keyfile=path.join(dir,'key');
+const file=path.join(dir,'state.json'), keyfile=path.join(dir,'key'), setupCodeFile=path.join(dir,'setup-code.txt');
 if(!fs.existsSync(keyfile)) fs.writeFileSync(keyfile,c.randomBytes(32),{flag:'wx',mode:0o600});
 const key=fs.readFileSync(keyfile);
+const configuredOrigin=(process.env.HST_ORIGIN||process.env.SERVICE_URL_HST_8988||process.env.SERVICE_URL_HST||'').trim().replace(/\/+$/,'');
 let db=fs.existsSync(file)?JSON.parse(fs.readFileSync(file)):{users:[],trips:[],bookings:[],keys:{},fleet:[]};
 function save(next){fs.writeFileSync(file+'.tmp',JSON.stringify(next),{mode:0o600});fs.renameSync(file+'.tmp',file);db=next}
+function resolveSetupCode(){
+ if(db.users.some(x=>x.role==='admin'))return '';
+ const envCode=(process.env.HST_SETUP_CODE||'').trim();
+ if(envCode)return envCode;
+ if(fs.existsSync(setupCodeFile))return fs.readFileSync(setupCodeFile,'utf8').trim();
+ const generated=c.randomBytes(24).toString('hex');
+ fs.writeFileSync(setupCodeFile,generated+'\n',{flag:'wx',mode:0o600});
+ return generated;
+}
+function isHttpsRequest(req){
+ if(process.env.HST_HTTPS==='1')return true;
+ if(process.env.HST_HTTPS==='0')return false;
+ const proto=String(req.headers['x-forwarded-proto']||'').split(',')[0].trim().toLowerCase();
+ if(proto==='https')return true;
+ if(proto==='http')return false;
+ return configuredOrigin.startsWith('https://');
+}
+function resolveOrigin(req){
+ if(configuredOrigin)return configuredOrigin;
+ const host=String(req.headers['x-forwarded-host']||req.headers.host||'').split(',')[0].trim();
+ if(!host)return '';
+ return (isHttpsRequest(req)?'https://':'http://')+host;
+}
+function sameOrigin(req){
+ const origin=req.headers.origin;
+ if(!origin)return true;
+ try{
+  const originUrl=new URL(origin);
+  const host=String(req.headers['x-forwarded-host']||req.headers.host||'').split(',')[0].trim();
+  if(host&&originUrl.host===host)return true;
+  if(configuredOrigin&&origin.replace(/\/+$/,'')===configuredOrigin)return true;
+  return false;
+ }catch{return false}
+}
+function parseJson(raw){try{return JSON.parse(raw)}catch{fail('بيانات غير صالحة.',400)}}
 const id=()=>c.randomUUID();
 const hash=(pw,salt)=>c.scryptSync(pw,salt,64).toString('hex');
 function user(name,phone,pw,role){const salt=c.randomBytes(16).toString('hex');return{id:id(),name,phone,salt,hash:hash(pw,salt),role}}
@@ -88,12 +124,14 @@ function ticketPage(title, description, label, content) {
 const home="<div class=\"network-home\"><section class=\"net-hero\"><div class=\"net-copy\"><h1>وجهات كتير.<br><em>طريقك واضح.</em></h1><p>اختار رحلتك من المواعيد المتاحة، أو اطلب رحلة على ميعادك.</p><a class=\"net-button\" href=\"/rides\">اختار رحلتك <span aria-hidden=\"true\">←</span></a></div><div class=\"net-map\" aria-hidden=\"true\"><div class=\"net-line primary-line\"></div><div class=\"net-line cross-line\"></div><div class=\"net-line spur-line\"></div><div class=\"net-hub\"><i class=\"brand-emblem\"></i></div><i class=\"net-dot one\"></i><i class=\"net-dot two\"></i><i class=\"net-dot three\"></i><i class=\"net-dot four\"></i></div><a class=\"net-scroll\" href=\"#journey-network\">تابع الرحلة ↓</a></section><section class=\"net-journey\" id=\"journey-network\"><div class=\"net-rail\" aria-hidden=\"true\"><i></i></div><div class=\"net-stops\"><article><h2>اختار خطك.</h2><p>شوف الرحلات المنشورة والمواعيد والأسعار والمقاعد المتاحة.</p><a href=\"/rides\">جدول الرحلات ←</a></article><article><h2>حدد طريقة سفرك.</h2><p>احجز المقاعد اللي تحتاجها، أو اطلب رحلة خاصة بنقطة انطلاق ووجهة من اختيارك.</p><a href=\"/request\">اطلب رحلة خاصة ←</a></article><article><h2>تابع لحد الانطلاق.</h2><p>راجع حالة الحجز وتفاصيل موعدك من حسابك.</p><a href=\"/panel\">حجوزاتي ←</a></article></div></section></div>";
 const attempts=new Map();
 http.createServer(async(req,res)=>{
- const url=new URL(req.url,'http://localhost'), route=url.pathname;
  const token=(req.headers.cookie||'').match(/(?:^|; )hst=([a-f0-9]+)/)?.[1], session=sessions.get(token), u=session?.until>Date.now()?db.users.find(x=>x.id===session.uid):null;
- const cookie=(value,age)=>res.setHeader('Set-Cookie','hst='+value+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+age+(process.env.HST_HTTPS==='1'?'; Secure':''));
+ const cookie=(value,age)=>res.setHeader('Set-Cookie','hst='+value+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+age+(isHttpsRequest(req)?'; Secure':''));
  const redirect=(dest='/panel')=>{res.writeHead(303,{Location:dest});res.end()};
- const send=(body,status=200,type='text/html; charset=utf-8')=>{res.writeHead(status,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'same-origin','Content-Security-Policy':"default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; frame-ancestors 'none'; frame-src https://www.google.com; base-uri 'none'; form-action 'self'"});res.end(body)};
+ const send=(body,status=200,type='text/html; charset=utf-8')=>{res.writeHead(status,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'same-origin','Content-Security-Policy':"default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; frame-ancestors 'none'; frame-src https://www.google.com; base-uri 'none'; form-action 'self' https://checkout.stripe.com"});res.end(body)};
  try{
+ const rawUrl=String(req.url||'/');
+ let route;
+ try{route=new URL('http://127.0.0.1'+(rawUrl.startsWith('/')?rawUrl:'/'+rawUrl)).pathname}catch{fail('طلب غير صالح.',400)}
  if(req.method==='GET'){
   if(route==='/story.js')return send(fs.readFileSync(path.join(process.cwd(),'runtime/story.js')),200,'application/javascript');
   if(route==='/brand.jpg')return send(fs.readFileSync(path.join(process.cwd(),'runtime/brand.jpg')),200,'image/jpeg');
@@ -104,7 +142,7 @@ http.createServer(async(req,res)=>{
   if(route==='/request')return u?.role==='rider'?send(page('طلب رحلة',ticketPage('رحلة على طلبك','اختار موعدك ونقطة الانطلاق والوجهة.','طلب رحلة',card('طلب رحلة خارج الجدول',form('request',input('from','الانطلاق')+input('to','الوجهة')+input('date','وقت الانطلاق','datetime-local')+input('end','وقت الانتهاء','datetime-local')+input('seats','عدد الركاب','number','min="1" max="80"')+'<label>الحجز<select name="type">'+option('seat','مقاعد')+option('full','مركبة كاملة')+'</select></label>','أرسل الطلب'))),u)):redirect('/login');
   if(route==='/panel')return u?send(page('مساحتي',ticketPage(...desk[u.role],(u.role==='admin'?adminWorkspace:content=>content)(panel(u).replace(/^<h1>[^<]*<\/h1>/,''))),u)):redirect('/login');
   if(['/login','/register','/setup'].includes(route)){
-   if(route==='/setup'&&(db.users.some(x=>x.role==='admin')||!process.env.HST_SETUP_CODE))fail('الصفحة غير متاحة.',404);
+   if(route==='/setup'&&!resolveSetupCode())fail('الصفحة غير متاحة.',404);
    const setup=route==='/setup',register=route==='/register';
    return send(page('الحساب','<div class="auth-layout"><aside class="auth-brand"><div class="brand-emblem" role="img" aria-label="شعار High Speed Transportation"></div><strong dir="ltr">High Speed Transportation</strong><p>بوابتك للرحلات وإدارة النقل</p></aside><div class="auth">'+card(setup?'إعداد المدير الأول':register?'إنشاء حساب راكب':'تسجيل الدخول',form(route.slice(1),(setup||register?input('name','الاسم'):'')+input('phone','رقم الهاتف','tel')+input('password','كلمة المرور','password')+(setup?input('code','رمز الإعداد','password'):''),setup?'إنشاء المدير':register?'إنشاء الحساب':'دخول')+(route==='/login'?'<p><a href="/register">أنشئ حساب راكب</a></p>':''))+'</div></div>',u));
   }
@@ -114,7 +152,7 @@ http.createServer(async(req,res)=>{
   const token=secret('iTrack'),digest=v=>c.createHash('sha256').update(v).digest();
   if(token.length<24||!c.timingSafeEqual(digest(req.headers.authorization||''),digest('Bearer '+token)))fail('غير مصرح.',401);
   let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>4096)fail('طلب كبير.',413)}
-  const {deviceId,latitude,longitude,recordedAt}=JSON.parse(raw);
+  const {deviceId,latitude,longitude,recordedAt}=parseJson(raw);
   const time=Date.parse(recordedAt),next=structuredClone(db),v=next.fleet.find(x=>x.deviceId&&x.deviceId===deviceId);
   if(!v||!Number.isFinite(latitude)||Math.abs(latitude)>90||!Number.isFinite(longitude)||Math.abs(longitude)>180||!Number.isFinite(time)||time>Date.now()+60000)fail('موقع غير صالح.');
   if(!v.position||time>Date.parse(v.position.recordedAt)){v.position={latitude,longitude,recordedAt:new Date(time).toISOString()};save(next)}
@@ -125,7 +163,7 @@ http.createServer(async(req,res)=>{
   for await(const chunk of req){size+=chunk.length;if(size>262144)fail('طلب كبير.',413);chunks.push(chunk)}
   const raw=Buffer.concat(chunks);
   if(!authenticStripe(raw,req.headers['stripe-signature']))fail('توقيع غير صالح.',400);
-  const event=JSON.parse(raw);
+  const event=parseJson(raw);
   if(['checkout.session.completed','checkout.session.async_payment_succeeded'].includes(event.type)){
    const sid=event.data?.object?.id;
    if(!/^cs_[a-zA-Z0-9_]+$/.test(sid||''))fail('جلسة غير صالحة.');
@@ -133,7 +171,7 @@ http.createServer(async(req,res)=>{
   }
   return send('ok',200,'text/plain')
  }
- if(req.method!=='POST'||!String(req.headers['content-type']).startsWith('application/x-www-form-urlencoded')||req.headers['sec-fetch-site']==='cross-site'||(req.headers.origin&&new URL(req.headers.origin).host!==req.headers.host&&req.headers.origin!==process.env.HST_ORIGIN))fail('طلب غير مسموح.',403);
+ if(req.method!=='POST'||!String(req.headers['content-type']||'').startsWith('application/x-www-form-urlencoded')||req.headers['sec-fetch-site']==='cross-site'||!sameOrigin(req))fail('طلب غير مسموح.',403);
  let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>12000)fail('الطلب كبير جدًا.',413)}
  const data=Object.fromEntries(new URLSearchParams(raw)), next=structuredClone(db);
  const need=(...roles)=>{if(!u||!roles.includes(u.role))fail('هذه العملية تتطلب حسابًا مصرحًا.',403)};
@@ -142,12 +180,17 @@ http.createServer(async(req,res)=>{
  if(['/login','/register','/setup'].includes(route)){
   const addr=req.socket.remoteAddress;const now=Date.now();let hits=(attempts.get(addr)||[]).filter(t=>now-t<60000);if(hits.length>=12)fail('حاول مرة أخرى بعد دقيقة.',429);hits.push(now);attempts.set(addr,hits);
   if(route==='/login'){const account=db.users.find(x=>x.phone===data.phone);if(!data.password||data.password.length>128)fail('بيانات الدخول غير صحيحة.',401);const digest=hash(data.password,account?.salt||'invalid-account');if(!account||!c.timingSafeEqual(Buffer.from(digest,'hex'),Buffer.from(account.hash,'hex')))fail('بيانات الدخول غير صحيحة.',401);signIn(account)}
-  else {if(route==='/setup'&&(!process.env.HST_SETUP_CODE||data.code!==process.env.HST_SETUP_CODE||db.users.some(x=>x.role==='admin')))fail('رمز الإعداد غير صحيح أو المدير موجود.',403);const account=addUser(route==='/setup'?'admin':'rider');save(next);signIn(account)}
+  else {
+   if(route==='/setup'){const setupCode=resolveSetupCode();if(!setupCode||data.code!==setupCode||db.users.some(x=>x.role==='admin'))fail('رمز الإعداد غير صحيح أو المدير موجود.',403)}
+   const account=addUser(route==='/setup'?'admin':'rider');save(next);
+   if(route==='/setup')fs.rmSync(setupCodeFile,{force:true});
+   signIn(account);
+  }
   return redirect();
  }
  if(route==='/online-pay'){
   need('rider');
-  const b=next.bookings.find(x=>x.id===data.id&&x.rider===u.id&&x.status==='confirmed'&&!x.paid), origin=process.env.HST_ORIGIN;
+  const b=next.bookings.find(x=>x.id===data.id&&x.rider===u.id&&x.status==='confirmed'&&!x.paid), origin=resolveOrigin(req);
   if(!b||!origin||!secret('Stripe Webhook').startsWith('whsec_')||!/^sk_(test|live)_/.test(secret('الدفع الإلكتروني')))fail('الدفع غير متاح.',409);
   if(!b.online){b.online=true;save(next)}
   const fields=new URLSearchParams({mode:'payment',success_url:origin+'/panel',cancel_url:origin+'/panel',client_reference_id:b.id,'line_items[0][price_data][currency]':'egp','line_items[0][price_data][unit_amount]':String(b.amount*100),'line_items[0][price_data][product_data][name]':'High Speed Transportation','line_items[0][quantity]':'1'});
@@ -182,4 +225,9 @@ http.createServer(async(req,res)=>{
  else fail('الصفحة غير موجودة.',404);
  save(next);redirect();
  }catch(e){if(!e.status)console.error(e);send(page('تعذر الإجراء',card('تعذر إكمال الإجراء','<p>'+esc(e.status?e.message:'حدث خطأ في الخادم.')+'</p><a href="/panel">العودة إلى مساحتي</a>'),u),e.status||500)}
-}).listen(Number(process.env.PORT||8988),process.env.HST_BIND||'127.0.0.1');
+}).listen(Number(process.env.PORT||8988),process.env.HST_BIND||'127.0.0.1',()=>{
+ const port=Number(process.env.PORT||8988), bind=process.env.HST_BIND||'127.0.0.1';
+ const code=resolveSetupCode();
+ if(code&&!(process.env.HST_SETUP_CODE||'').trim())console.log('HST initial setup code (use once on /setup): '+code);
+ console.log(`HST listening on http://${bind}:${port}`);
+});

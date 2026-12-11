@@ -10,7 +10,7 @@ This guide describes the intended staging path for the HST Docker Compose projec
 
 ## Deploy
 1. Push the project to GitHub.
-2. Add it as a Docker Compose resource in Coolify using `docker-compose.yml`.
+2. Add it as a Docker Compose resource in Coolify using `docker-compose.fullstack.yml` (or use `docker-compose.yml` / `compose.coolify.yml` for the standalone runtime).
 3. Set variables in `.env.example` through Coolify's secret environment UI. Set `CORS_ORIGINS` to the exact web origin, `NEXT_PUBLIC_API_URL` to the API HTTPS origin plus `/api`, and `NODE_ENV=production` on the API service.
 4. Route web traffic to port 3000 and API traffic to port 4000. Do not expose Postgres publicly.
 5. Deploy to staging. The API container runs `prisma migrate deploy` before starting; it does not reset or delete data.

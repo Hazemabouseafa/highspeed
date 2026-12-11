@@ -5,7 +5,7 @@ Docker Compose defines Next.js, NestJS API, and PostgreSQL/PostGIS. PostgreSQL i
 
 ## Staging first
 1. Push this repository to a private GitHub repository.
-2. In Coolify, create a Docker Compose resource from that repository and choose `docker-compose.yml`.
+2. In Coolify, create a Docker Compose resource from that repository and choose `docker-compose.fullstack.yml` (for the fullstack NestJS/Next.js build, or use `docker-compose.yml` / `compose.coolify.yml` for the standalone runtime).
 3. Set all required variables from `docs/ENVIRONMENT_VARIABLES.md` in Coolify.
 4. Configure `NEXT_PUBLIC_API_URL` to the public HTTPS API URL followed by `/api` and set exact `CORS_ORIGINS` to the web origin.
 5. Route web to container port 3000 and API to container port 4000. Keep `db` private.

@@ -1,61 +1,24 @@
 services:
-  db:
-    image: postgis/postgis:16-3.4
+  hst:
+    build:
+      context: .
+      dockerfile: runtime/Dockerfile
+    init: true
     restart: unless-stopped
+    expose:
+      - "8988"
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-hst}
-      POSTGRES_USER: ${POSTGRES_USER:-hst}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      SERVICE_URL_HST_8988: ${SERVICE_URL_HST_8988:-}
+      HST_ORIGIN: ${HST_ORIGIN:-}
+      HST_HTTPS: ${HST_HTTPS:-auto}
+      HST_SETUP_CODE: ${HST_SETUP_CODE:-}
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - hst_data:/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
-      interval: 10s
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8988/health',{signal:AbortSignal.timeout(3000)}).then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 20s
       timeout: 5s
-      retries: 10
-    networks: [internal]
-  api:
-    build:
-      context: .
-      dockerfile: apps/api/Dockerfile
-    restart: unless-stopped
-    environment:
-      PORT: 4000
-      DATABASE_URL: postgresql://${POSTGRES_USER:-hst}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-hst}?schema=public
-      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET}
-      CORS_ORIGINS: ${CORS_ORIGINS:?Set CORS_ORIGINS}
-    depends_on:
-      db:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/api/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
-      interval: 15s
-      timeout: 5s
-      retries: 5
-    networks: [internal]
-  web:
-    build:
-      context: .
-      dockerfile: apps/web/Dockerfile
-      args:
-        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:?Set NEXT_PUBLIC_API_URL}
-    restart: unless-stopped
-    environment:
-      PORT: 3000
-      HOSTNAME: 0.0.0.0
-      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:?Set NEXT_PUBLIC_API_URL}
-    depends_on:
-      api:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
-      interval: 15s
-      timeout: 5s
-      retries: 5
-    networks: [internal]
+      retries: 3
+      start_period: 15s
 volumes:
-  postgres_data:
-networks:
-  internal:
-    driver: bridge
-
+  hst_data:
