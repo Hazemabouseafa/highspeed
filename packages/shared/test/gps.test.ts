@@ -226,6 +226,47 @@ describe('GPS normalization & freshness classifier', () => {
         GpsSource.ITRACK_POLL,
       ),
     ).toBe(LocationFreshness.OFFLINE);
+
+    // isDeviceOffline: true does not downgrade explicit manual admin/driver pins
+    expect(
+      classifyLocationFreshness(
+        oldPin,
+        nowUtc,
+        DEFAULT_GPS_THRESHOLDS,
+        true,
+        GpsSource.MANUAL_ADMIN,
+      ),
+    ).toBe(LocationFreshness.LIVE);
+    expect(
+      classifyLocationFreshness(
+        oldPin,
+        nowUtc,
+        DEFAULT_GPS_THRESHOLDS,
+        true,
+        GpsSource.MANUAL_DRIVER,
+      ),
+    ).toBe(LocationFreshness.LIVE);
+  });
+
+  it('normalizes MANUAL_ADMIN GPS fixes with deviceId: null as LIVE', () => {
+    const manualFix = normalizeAndClassifyGpsFix(
+      makeRaw({
+        source: GpsSource.MANUAL_ADMIN,
+        recordedAt: new Date(nowUtc.getTime() - 24 * 60 * 60 * 1000),
+        speed: null,
+        heading: null,
+        isDeviceOffline: true,
+      }),
+      vehicleId,
+      null,
+      nowUtc,
+    );
+    expect(manualFix.ok).toBe(true);
+    if (manualFix.ok) {
+      expect(manualFix.position.deviceId).toBeNull();
+      expect(manualFix.position.source).toBe(GpsSource.MANUAL_ADMIN);
+      expect(manualFix.position.locationFreshness).toBe(LocationFreshness.LIVE);
+    }
   });
 
   it('exports >= 8 canonical Greater Cairo hub presets with valid non-zero coordinates and nullable deviceId DTOs', () => {

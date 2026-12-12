@@ -141,11 +141,11 @@ export function evaluateCandidateHardExclusions(
     request.allowManualFallback || request.telemetryMode === 'manual',
   );
   const isScheduledUnassigned =
-    candidate.isScheduledUnassigned === true ||
-    (candidate.tripKind === TripKind.FIXED_ROUTE &&
-      (candidate.tripStatus === TripStatus.SCHEDULED ||
+    candidate.tripKind === TripKind.FIXED_ROUTE &&
+    (candidate.isScheduledUnassigned === true ||
+      ((candidate.tripStatus === TripStatus.SCHEDULED ||
         candidate.tripStatus === TripStatus.ACCEPTING_REQUESTS) &&
-      (!candidate.vehicleId || !candidate.driverId));
+        (!candidate.vehicleId || !candidate.driverId)));
 
   const hasAssignedVehicle = Boolean(candidate.vehicleId);
   const vehicleUnavailableByStatus =

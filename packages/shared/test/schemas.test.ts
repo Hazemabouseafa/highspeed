@@ -236,6 +236,13 @@ describe('Zod validation schemas (Egypt phone, money, bookings, trip requests, s
           longitude: 31.2357,
         }).success,
       ).toBe(false);
+      expect(
+        VehicleManualLocationSchema.safeParse({
+          latitude: 30.0444,
+          longitude: 31.2357,
+          zoneNameAr: '   ',
+        }).success,
+      ).toBe(false);
     });
   });
 
@@ -264,7 +271,7 @@ describe('Zod validation schemas (Egypt phone, money, bookings, trip requests, s
       });
     });
 
-    it('rejects unknown hubCode, Null Island (0, 0), missing coords, and mixed hub+device payloads', () => {
+    it('rejects unknown hubCode, Null Island (0, 0), missing coords, whitespace zoneNameAr, out-of-range accuracyMeters, and mixed hub+device payloads', () => {
       expect(DriverManualCheckInSchema.safeParse({ hubCode: 'UNKNOWN_HUB' }).success).toBe(false);
       expect(
         DriverManualCheckInSchema.safeParse({
@@ -287,6 +294,45 @@ describe('Zod validation schemas (Egypt phone, money, bookings, trip requests, s
           useDeviceGps: true,
           latitude: 30.0626,
           longitude: 31.2467,
+        }).success,
+      ).toBe(false);
+      expect(
+        DriverManualCheckInSchema.safeParse({
+          hubCode: 'MAADI',
+          latitude: 30.06,
+          longitude: 31.24,
+        }).success,
+      ).toBe(false);
+      expect(
+        DriverManualCheckInSchema.safeParse({
+          useDeviceGps: true,
+          latitude: 30.0626,
+          longitude: 31.2467,
+          zoneNameAr: '   ',
+        }).success,
+      ).toBe(false);
+      expect(
+        DriverManualCheckInSchema.safeParse({
+          useDeviceGps: true,
+          latitude: 30.0626,
+          longitude: 31.2467,
+          accuracyMeters: -1,
+        }).success,
+      ).toBe(false);
+      expect(
+        DriverManualCheckInSchema.safeParse({
+          useDeviceGps: true,
+          latitude: 30.0626,
+          longitude: 31.2467,
+          accuracyMeters: 50_001,
+        }).success,
+      ).toBe(false);
+      expect(
+        DriverManualCheckInSchema.safeParse({
+          useDeviceGps: true,
+          latitude: 30.0626,
+          longitude: 31.2467,
+          accuracyMeters: Number.NaN,
         }).success,
       ).toBe(false);
       expect(DriverManualCheckInSchema.safeParse({}).success).toBe(false);

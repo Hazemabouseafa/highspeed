@@ -275,4 +275,84 @@ describe('Matching contract & candidate hard-exclusion evaluator', () => {
       ),
     ).toEqual([VehicleExclusionReason.GPS_UNKNOWN]);
   });
+
+  it('enforces edge guards across allowManualFallback, request.telemetryMode, ACCEPTING_REQUESTS, and FLEXIBLE_TRIP', () => {
+    const unpinnedFlexible: MatchingCandidateInput = {
+      ...baseCandidate,
+      tripId: null,
+      tripKind: TripKind.FLEXIBLE_TRIP,
+      locationFreshness: LocationFreshness.UNKNOWN,
+      lastPosition: null,
+      hasCoordinates: false,
+      isManualDispatchEnabled: true,
+    };
+
+    // Unpinned flexible vehicle is rejected (GPS_UNKNOWN) when allowManualFallback is false or omitted
+    expect(
+      evaluateCandidateHardExclusions(unpinnedFlexible, {
+        bookingType: BookingType.SEAT,
+        passengerCount: 1,
+      }),
+    ).toContain(VehicleExclusionReason.GPS_UNKNOWN);
+    expect(
+      evaluateCandidateHardExclusions(unpinnedFlexible, {
+        bookingType: BookingType.SEAT,
+        passengerCount: 1,
+        allowManualFallback: false,
+      }),
+    ).toContain(VehicleExclusionReason.GPS_UNKNOWN);
+
+    // request.telemetryMode: 'manual' permits unpinned manual-dispatch vehicles
+    expect(
+      evaluateCandidateHardExclusions(unpinnedFlexible, {
+        bookingType: BookingType.SEAT,
+        passengerCount: 1,
+        telemetryMode: 'manual',
+      }),
+    ).toEqual([]);
+
+    // FIXED_ROUTE ACCEPTING_REQUESTS unassigned without explicit isScheduledUnassigned: true stays bookable
+    const acceptingUnassignedFixed: MatchingCandidateInput = {
+      ...baseCandidate,
+      vehicleId: null,
+      driverId: null,
+      driverStatus: null,
+      vehicleStatus: VehicleStatus.MAINTENANCE,
+      tripKind: TripKind.FIXED_ROUTE,
+      tripStatus: TripStatus.ACCEPTING_REQUESTS,
+      locationFreshness: LocationFreshness.UNKNOWN,
+      lastPosition: null,
+      hasCoordinates: false,
+    };
+    expect(
+      evaluateCandidateHardExclusions(acceptingUnassignedFixed, {
+        bookingType: BookingType.SEAT,
+        passengerCount: 2,
+        allowManualFallback: false,
+      }),
+    ).toEqual([]);
+
+    // FLEXIBLE_TRIP with isScheduledUnassigned: true MUST NOT bypass missing driver/vehicle checks
+    const forgedFlexibleUnassigned: MatchingCandidateInput = {
+      ...baseCandidate,
+      tripId: null,
+      vehicleId: null,
+      driverId: null,
+      driverStatus: null,
+      vehicleStatus: VehicleStatus.MAINTENANCE,
+      tripKind: TripKind.FLEXIBLE_TRIP,
+      tripStatus: TripStatus.SCHEDULED,
+      isScheduledUnassigned: true,
+      locationFreshness: LocationFreshness.UNKNOWN,
+      lastPosition: null,
+      hasCoordinates: false,
+    };
+    const forgedReasons = evaluateCandidateHardExclusions(forgedFlexibleUnassigned, {
+      bookingType: BookingType.SEAT,
+      passengerCount: 1,
+      allowManualFallback: true,
+    });
+    expect(forgedReasons).toContain(VehicleExclusionReason.VEHICLE_UNAVAILABLE);
+    expect(forgedReasons).toContain(VehicleExclusionReason.DRIVER_UNAVAILABLE);
+  });
 });
