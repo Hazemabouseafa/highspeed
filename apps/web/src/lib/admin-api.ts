@@ -12,8 +12,10 @@ import {
   type NotificationType,
   type PaymentMethod,
   type PaymentStatus,
+  type TelemetryMode,
   type TripRequestStatus,
   type TripStatus,
+  type VehicleManualLocationInput,
   type VehicleStatus,
 } from '@smart-fleet/shared';
 import { apiClient, ApiRequestError } from './api-client';
@@ -114,6 +116,10 @@ export interface AdminVehicleDto {
   lastGpsRecordedAt: string | null;
   lastGpsReceivedAt: string | null;
   locationFreshness: LocationFreshness;
+  positionSource?: GpsSource | null;
+  manualZoneNameAr?: string | null;
+  isManualDispatchEnabled?: boolean;
+  telemetryMode?: TelemetryMode;
   archivedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -575,6 +581,7 @@ export interface AdminGpsHealthResponse {
   healthy: boolean;
   circuitState: 'CLOSED' | 'OPEN' | 'HALF_OPEN';
   lastSuccessfulSyncAt: string | null;
+  reasonCode?: string;
   errorCode?: string;
   consecutiveFailures: number;
   lastErrorAt: string | null;
@@ -603,6 +610,10 @@ export interface LiveVehiclePositionDto {
   speedKmh: number | null;
   headingDeg: number | null;
   locationFreshness: LocationFreshness;
+  positionSource?: GpsSource | null;
+  manualZoneNameAr?: string | null;
+  isManualDispatchEnabled?: boolean;
+  telemetryMode?: TelemetryMode;
   lastGpsRecordedAt: string | null;
   lastGpsReceivedAt: string | null;
   ageSeconds: number | null;
@@ -657,7 +668,7 @@ export interface PaginatedGpsDevicesResponse {
 export interface GpsPositionDto {
   id: string;
   vehicleId: string;
-  deviceId: string;
+  deviceId: string | null;
   latitude: number;
   longitude: number;
   speedKmh: number | null;
@@ -804,14 +815,17 @@ export interface AdminRealtimeSnapshotDto {
 export interface AdminGpsPositionPayload {
   type: 'gps.position.updated';
   vehicleId: string;
-  deviceId: string;
-  externalDeviceId: string;
+  deviceId: string | null;
+  externalDeviceId: string | null;
   latitude: number;
   longitude: number;
   speedKmh: number | null;
   headingDeg: number | null;
   locationFreshness: LocationFreshness;
   source: GpsSource | string;
+  positionSource?: GpsSource | null;
+  manualZoneNameAr?: string | null;
+  telemetryMode?: TelemetryMode | null;
   isSpikeFlagged?: boolean;
   recordedAt: string;
   receivedAt: string;
@@ -967,6 +981,9 @@ export function sumNetCollectedAmounts(
 
 export function resolveAdminErrorMessage(err: unknown, fallback: string): string {
   if (err instanceof ApiRequestError) {
+    if (err.errorCode === 'GPS_PROVIDER_MANUAL_MODE') {
+      return err.message || 'النظام يعمل في الوضع اليدوي (بدون مزود GPS خارجي)';
+    }
     if (err.errorCode === 'GPS_UNSUPPORTED_OPERATION') {
       return 'مزود GPS في وضع الانتظار لحين تفعيل مواصفات الربط الرسمية';
     }
@@ -1113,6 +1130,20 @@ export function updateAdminVehicle(
 ): Promise<AdminVehicleDto> {
   return apiClient.patch<AdminVehicleDto>(`/admin/vehicles/${id}`, payload);
 }
+
+/**
+ * Manually pins or clears a vehicle's operational location (`MANUAL_ADMIN`).
+ */
+export function updateVehicleManualLocation(
+  vehicleId: string,
+  payload: VehicleManualLocationInput,
+): Promise<AdminVehicleDto> {
+  return apiClient.patch<AdminVehicleDto>(`/admin/vehicles/${vehicleId}/manual-location`, payload);
+}
+
+export const adminApi = {
+  updateVehicleManualLocation,
+};
 
 export function assignDriverToVehicle(
   vehicleId: string,

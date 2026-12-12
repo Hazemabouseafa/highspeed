@@ -5,6 +5,7 @@ import {
   LocationFreshness,
 } from '@smart-fleet/shared';
 import { Plus, Radio } from 'lucide-react';
+import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import {
   Bdi,
@@ -18,7 +19,6 @@ import {
 } from '@/components/primitives';
 import {
   createGpsDevice,
-  getAdminGpsHealth,
   getVehicleGpsHistory,
   isAdminAbortError,
   listAdminVehicles,
@@ -26,12 +26,11 @@ import {
   resolveAdminErrorMessage,
   triggerGpsPollNow,
   updateGpsDevice,
-  type AdminGpsHealthResponse,
   type AdminVehicleDto,
   type GpsDeviceDto,
   type GpsPositionDto,
 } from '@/lib/admin-api';
-import { AdminShellBoundary } from './AdminShell';
+import { AdminShellBoundary, useAdminPortal } from './AdminShell';
 import {
   AdminBadge,
   AdminFeedbackBanner,
@@ -41,7 +40,12 @@ import {
 } from './AdminUI';
 
 function AdminGpsIntegrationContent() {
-  const [health, setHealth] = useState<AdminGpsHealthResponse | null>(null);
+  const {
+    gpsHealth: health,
+    gpsHealthLoading,
+    gpsHealthError,
+    refreshShellPulse,
+  } = useAdminPortal();
   const [devices, setDevices] = useState<GpsDeviceDto[]>([]);
   const [vehicles, setVehicles] = useState<AdminVehicleDto[]>([]);
 
@@ -71,7 +75,10 @@ function AdminGpsIntegrationContent() {
   const [historyRows, setHistoryRows] = useState<GpsPositionDto[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
 
-  const reload = useCallback(() => setReloadNonce((n) => n + 1), []);
+  const reload = useCallback(() => {
+    setReloadNonce((n) => n + 1);
+    void refreshShellPulse();
+  }, [refreshShellPulse]);
 
   useEffect(() => {
     let active = true;
@@ -81,13 +88,11 @@ function AdminGpsIntegrationContent() {
       setLoading(true);
       setError(null);
       try {
-        const [hRes, dRes, vRes] = await Promise.all([
-          getAdminGpsHealth(controller.signal),
+        const [dRes, vRes] = await Promise.all([
           listGpsDevices({ limit: 100 }, controller.signal),
           listAdminVehicles({ limit: 100 }, controller.signal),
         ]);
         if (!active) return;
-        setHealth(hRes);
         setDevices(dRes.items);
         setVehicles(vRes.items);
         setHistoryVehicleId((prev) => {
@@ -241,7 +246,13 @@ function AdminGpsIntegrationContent() {
     }
   };
 
-  if (loading) {
+  const resolvedError =
+    error ??
+    (!health && gpsHealthError
+      ? resolveAdminErrorMessage(gpsHealthError, 'تعذر تحميل حالة تكامل GPS')
+      : null);
+
+  if (loading || (gpsHealthLoading && !health)) {
     return (
       <div className="flex flex-col gap-4">
         <SkeletonBlock variant="card" label="جارٍ تحميل تكامل GPS" />
@@ -250,21 +261,58 @@ function AdminGpsIntegrationContent() {
     );
   }
 
-  if (error || !health) {
+  if (resolvedError || !health) {
     return (
       <ErrorState
         title="تعذر تحميل تكامل GPS"
-        description={error ?? 'بيانات التتبع غير متاحة'}
+        description={resolvedError ?? 'بيانات التتبع غير متاحة'}
         onRetry={reload}
       />
     );
   }
 
+  const isManualMode = health.provider === 'manual';
+
   return (
     <div className="flex min-w-0 flex-col gap-6">
       <AdminFeedbackBanner feedback={feedback} onDismiss={() => setFeedback(null)} />
 
-      {health.provider === 'itrack' && !health.healthy ? (
+      {isManualMode ? (
+        <section
+          role="status"
+          aria-label="حالة التشغيل اليدوي للأسطول"
+          className="flex flex-wrap items-center justify-between gap-4 rounded-card border border-accent-primary/25 bg-accent-primary/10 p-4 text-sm"
+        >
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-semibold text-primary">وضع التشغيل اليدوي مفعّل</h2>
+              <AdminBadge
+                label="manual"
+                bgToken="--status-live-bg"
+                fgToken="--status-live"
+              />
+            </div>
+            <p className="leading-[1.65] text-secondary">
+              يعمل الأسطول حالياً بالاعتماد الكامل على التثبيت اليدوي من لوحة الإدارة وتسجيل موقع
+              السائق بضغطة واحدة، وتظل أجهزة تتبع <Bdi ltr mono>iTrack</Bdi> اختيارية تماماً.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href="/admin/map"
+              className="inline-flex min-h-[44px] items-center rounded-control border border-accent-primary bg-accent-primary px-3 text-sm font-medium text-accent-primary-fg hover:opacity-95"
+            >
+              فتح خريطة التثبيت اليدوي
+            </Link>
+            <Link
+              href="/admin/vehicles"
+              className="inline-flex min-h-[44px] items-center rounded-control border border-hairline bg-card px-3 text-sm font-medium text-primary hover:bg-raised"
+            >
+              تثبيت مواقع المركبات
+            </Link>
+          </div>
+        </section>
+      ) : health.provider === 'itrack' && !health.healthy ? (
         <section
           role="status"
           aria-label="حالة اعتماد تكامل iTrack"
@@ -295,13 +343,21 @@ function AdminGpsIntegrationContent() {
             <Bdi ltr mono>
               {health.lastSuccessfulSyncAt
                 ? formatCairoDateTime(health.lastSuccessfulSyncAt, 'ar-EG')
-                : 'لم تسجل'}
+                : isManualMode
+                  ? 'يعمل بدون مزامنة خارجية'
+                  : 'لم تسجل'}
             </Bdi>
           </p>
         </div>
 
         <div className="flex flex-wrap gap-2">
-          <Button variant="primary" size="md" disabled={polling} onClick={() => void handlePollNow()}>
+          <Button
+            variant="primary"
+            size="md"
+            disabled={polling || isManualMode}
+            title={isManualMode ? 'السحب التلقائي متاح فقط عند تفعيل مزود GPS خارجي' : undefined}
+            onClick={() => void handlePollNow()}
+          >
             <DirectionalIcon icon={Radio} size={18} />
             <span>{polling ? 'جارٍ الجلب' : 'جلب القراءات الآن'}</span>
           </Button>

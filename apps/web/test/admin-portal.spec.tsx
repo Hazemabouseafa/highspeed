@@ -3,10 +3,12 @@ import {
   BookingStatus,
   BookingType,
   DriverStatus,
+  GpsSource,
   LocationFreshness,
   NotificationType,
   PaymentMethod,
   PaymentStatus,
+  TelemetryMode,
   TripKind,
   TripRequestStatus,
   TripStatus,
@@ -2103,5 +2105,379 @@ describe('Task 5.4 Fix Round 1 Regression Tests', () => {
 
     expect(await screen.findByText(/تم جلب 5 قراءة/)).toHaveTextContent('مقبولة: 4');
     expect(screen.getByText(/قفزات مرفوضة: 1/)).toBeInTheDocument();
+  });
+});
+
+describe('Task 6 — Manual Ops Admin Command Center, Interactive Pin Map & Setup Flow', () => {
+  it('renders AdminShell 4 navigation groups, Manual Ops pulse pill, pending queue link, quick actions, and dark mode toggle', async () => {
+    mockPathname = '/admin';
+    setupAdminFetchMock({
+      custom: (url) => {
+        const path = url.pathname.replace(/^\/api\/v1/, '');
+        if (path === '/admin/gps/health') {
+          return jsonResponse({
+            ...SAMPLE_GPS_HEALTH,
+            provider: 'manual',
+            configured: true,
+            healthy: true,
+            circuitState: 'CLOSED',
+            errorCode: undefined,
+            reasonCode: 'MANUAL_OPERATIONS_MODE',
+            activeOutage: null,
+          });
+        }
+        return undefined as unknown as Response;
+      },
+    });
+
+    const { container } = renderWithAuth(<AdminOverviewPage />);
+
+    expect(
+      await screen.findByText('وضع التشغيل: يدوي (بدون GPS خارجي)', {}, { timeout: 5000 }),
+    ).toBeInTheDocument();
+
+    // 4 logical navigation groups in sidebar
+    const aside = container.querySelector('aside')!;
+    expect(within(aside).getByText('مركز القيادة')).toBeInTheDocument();
+    expect(within(aside).getByText('الأسطول والخطوط')).toBeInTheDocument();
+    expect(within(aside).getByText('الحجوزات والمالية')).toBeInTheDocument();
+    expect(within(aside).getByText('النظام والإعدادات')).toBeInTheDocument();
+    expect(aside.querySelectorAll('a')).toHaveLength(19);
+
+    // Pending queue pill + quick actions
+    const pendingLink = screen.getByRole('link', { name: /طلبات معلقة/ });
+    expect(pendingLink).toHaveAttribute('href', '/admin/trip-requests');
+    expect(pendingLink).toHaveTextContent('1');
+    expect(screen.getByRole('link', { name: '+ مركبة' })).toHaveAttribute('href', '/admin/vehicles');
+    expect(screen.getByRole('link', { name: '+ رحلة' })).toHaveAttribute('href', '/admin/trips');
+
+    // Light/Dark cabin toggle
+    const themeToggle = screen.getByRole('button', { name: 'تفعيل الوضع الليلي' });
+    fireEvent.click(themeToggle);
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+    fireEvent.click(screen.getByRole('button', { name: 'تفعيل الوضع النهاري' }));
+    expect(document.documentElement.getAttribute('data-theme')).toBeNull();
+  });
+
+  it('renders Setup Progress Strip when empty, real 7-Day Cash vs Online SVG chart, Fleet Readiness bar, and inline OPEN TripRequest assign/reject in AdminOverviewClient', async () => {
+    mockPathname = '/admin';
+    // 1. First-run setup progress strip when vehicles === 0
+    setupAdminFetchMock({
+      custom: (url) => {
+        const path = url.pathname.replace(/^\/api\/v1/, '');
+        if (path === '/admin/vehicles') {
+          return jsonResponse({ items: [], total: 0, page: 1, limit: 20, totalPages: 1 });
+        }
+        if (path === '/admin/drivers') {
+          return jsonResponse({ items: [], total: 0, page: 1, limit: 20, totalPages: 1 });
+        }
+        if (path === '/admin/routes') {
+          return jsonResponse({ items: [], total: 0, page: 1, limit: 20, totalPages: 1 });
+        }
+        if (path === '/admin/trips') {
+          return jsonResponse({ items: [], total: 0, page: 1, limit: 20, totalPages: 1 });
+        }
+        if (path === '/admin/payments') {
+          return jsonResponse({ items: [], total: 0, page: 1, limit: 20, totalPages: 1 });
+        }
+        return undefined as unknown as Response;
+      },
+    });
+
+    const emptyRender = renderWithAuth(<AdminOverviewPage />);
+    expect(await screen.findByText('خطوات تهيئة التشغيل الأولى')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /إضافة سائق/ })).toHaveAttribute('href', '/admin/drivers');
+    expect(screen.getByRole('link', { name: /إضافة مركبة/ })).toHaveAttribute('href', '/admin/vehicles');
+    expect(screen.getByRole('link', { name: /تعريف خط ثابت/ })).toHaveAttribute('href', '/admin/routes');
+    expect(screen.getByRole('link', { name: /توليد رحلات/ })).toHaveAttribute('href', '/admin/routes');
+    expect(screen.getByText('لا توجد مدفوعات محصلة خلال هذه الفترة')).toBeInTheDocument();
+    emptyRender.unmount();
+
+    // 2. Real data: 7-day SVG chart + fleet readiness + inline OPEN TripRequest assign & reject
+    const { calls } = setupAdminFetchMock({
+      custom: (url, init) => {
+        const path = url.pathname.replace(/^\/api\/v1/, '');
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (path === '/admin/gps/health') {
+          return jsonResponse({
+            ...SAMPLE_GPS_HEALTH,
+            provider: 'manual',
+            configured: true,
+            healthy: true,
+            circuitState: 'CLOSED',
+            errorCode: undefined,
+            reasonCode: 'MANUAL_OPERATIONS_MODE',
+            activeOutage: null,
+          });
+        }
+        if (path === `/admin/trip-requests/${REQUEST_1_UUID}/assign` && method === 'POST') {
+          return jsonResponse({
+            tripRequest: { ...SAMPLE_TRIP_REQUEST, status: TripRequestStatus.ACCEPTED },
+            trip: SAMPLE_TRIP,
+            booking: SAMPLE_BOOKING,
+          });
+        }
+        if (path === `/admin/trip-requests/${REQUEST_1_UUID}/reject` && method === 'POST') {
+          return jsonResponse({ ...SAMPLE_TRIP_REQUEST, status: TripRequestStatus.REJECTED });
+        }
+        return undefined as unknown as Response;
+      },
+    });
+
+    const { container } = renderWithAuth(<AdminOverviewPage />);
+    expect(await screen.findByText('نظرة عامة على التشغيل')).toBeInTheDocument();
+
+    // Setup strip hidden when fleet & routes exist
+    expect(screen.queryByText('خطوات تهيئة التشغيل الأولى')).not.toBeInTheDocument();
+
+    // Real 7-day SVG revenue chart & fleet readiness breakdown bar
+    const revenueChart = screen.getByRole('img', {
+      name: 'مخطط التحصيل النقدي والإلكتروني لآخر 7 أيام',
+    });
+    expect(revenueChart).toBeInTheDocument();
+    expect(revenueChart.querySelectorAll('rect').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByTestId('fleet-readiness-breakdown')).toBeInTheDocument();
+    expect(screen.getByText('توزيع جاهزية الأسطول')).toBeInTheDocument();
+    expect(container.innerHTML).not.toMatch(/#0B1E3B|#1653A8|#60A5FA|#EA580C|#F97316/i);
+
+    // Inline Assign modal directly from Overview
+    const assignBtns = screen.getAllByRole('button', { name: 'إسناد مركبة وسائق' });
+    fireEvent.click(assignBtns[0]!);
+    const assignDialog = document.querySelector('dialog[open]') as HTMLDialogElement;
+    expect(assignDialog).not.toBeNull();
+    fireEvent.click(within(assignDialog).getByRole('button', { name: 'تأكيد التوجيه' }));
+
+    await waitFor(() => {
+      const assignCall = calls.find(
+        (c) => c.path === `/admin/trip-requests/${REQUEST_1_UUID}/assign` && c.method === 'POST',
+      );
+      expect(assignCall?.body).toEqual({
+        driverId: DRIVER_UUID,
+        vehicleId: VEHICLE_1_UUID,
+      });
+    });
+
+    // Inline Reject modal directly from Overview
+    const rejectBtns = screen.getAllByRole('button', { name: 'رفض' });
+    fireEvent.click(rejectBtns[0]!);
+    const rejectDialog = document.querySelector('dialog[open]') as HTMLDialogElement;
+    expect(rejectDialog).not.toBeNull();
+    fireEvent.change(within(rejectDialog).getByLabelText(/سبب الرفض/), {
+      target: { value: 'لا تتوفر مركبة مناسبة في هذا الموعد' },
+    });
+    fireEvent.click(within(rejectDialog).getByRole('button', { name: 'تأكيد الرفض' }));
+
+    await waitFor(() => {
+      const rejectCall = calls.find(
+        (c) => c.path === `/admin/trip-requests/${REQUEST_1_UUID}/reject` && c.method === 'POST',
+      );
+      expect(rejectCall?.body).toEqual({ reason: 'لا تتوفر مركبة مناسبة في هذا الموعد' });
+    });
+  }, 15_000);
+
+  it('supports AdminMapClient telemetry mode filter, interactive click-to-pin, Cairo Hub presets, and PATCH /admin/vehicles/:id/manual-location', async () => {
+    mockPathname = '/admin/map';
+    const { calls } = setupAdminFetchMock({
+      custom: (url, init) => {
+        const path = url.pathname.replace(/^\/api\/v1/, '');
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (path === '/admin/gps/health') {
+          return jsonResponse({
+            ...SAMPLE_GPS_HEALTH,
+            provider: 'manual',
+            configured: true,
+            healthy: true,
+            circuitState: 'CLOSED',
+            errorCode: undefined,
+            reasonCode: 'MANUAL_OPERATIONS_MODE',
+            activeOutage: null,
+          });
+        }
+        if (path === '/admin/gps/positions/live') {
+          return jsonResponse({
+            ...SAMPLE_LIVE_POSITIONS,
+            items: [
+              {
+                ...SAMPLE_LIVE_POSITIONS.items[0],
+                positionSource: GpsSource.MANUAL_ADMIN,
+                manualZoneNameAr: 'المعادي',
+                isManualDispatchEnabled: true,
+                telemetryMode: TelemetryMode.MANUAL,
+              },
+              {
+                ...SAMPLE_LIVE_POSITIONS.items[1],
+                latitude: null,
+                longitude: null,
+                locationFreshness: LocationFreshness.UNKNOWN,
+                positionSource: null,
+                manualZoneNameAr: null,
+                isManualDispatchEnabled: true,
+                telemetryMode: TelemetryMode.UNPINNED,
+              },
+            ],
+            total: 2,
+          });
+        }
+        if (path === `/admin/vehicles/${VEHICLE_2_UUID}/manual-location` && method === 'PATCH') {
+          const body = JSON.parse(String(init?.body ?? '{}')) as {
+            latitude?: number;
+            longitude?: number;
+            zoneNameAr?: string | null;
+            clearLocation?: boolean;
+          };
+          return jsonResponse({
+            ...SAMPLE_VEHICLES[1],
+            lastLatitude: body.clearLocation ? null : (body.latitude ?? 29.9602),
+            lastLongitude: body.clearLocation ? null : (body.longitude ?? 31.2569),
+            locationFreshness: body.clearLocation
+              ? LocationFreshness.UNKNOWN
+              : LocationFreshness.LIVE,
+            positionSource: body.clearLocation ? null : GpsSource.MANUAL_ADMIN,
+            manualZoneNameAr: body.clearLocation ? null : (body.zoneNameAr ?? 'المعادي'),
+            telemetryMode: body.clearLocation ? TelemetryMode.UNPINNED : TelemetryMode.MANUAL,
+            lastGpsRecordedAt: body.clearLocation ? null : new Date().toISOString(),
+          });
+        }
+        return undefined as unknown as Response;
+      },
+    });
+
+    renderWithAuth(<AdminMapPage />);
+    expect(await screen.findAllByText('س م أ 4821')).not.toHaveLength(0);
+    expect(screen.getAllByText('تحديث يدوي - الإدارة').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('غير محدد الموقع').length).toBeGreaterThanOrEqual(1);
+
+    // Filter by unpinned
+    fireEvent.click(screen.getByRole('button', { name: 'غير محدد الموقع' }));
+    expect(screen.queryByText('س م أ 4821')).toBeNull();
+    expect(screen.getByText('ق ط ن 1029')).toBeInTheDocument();
+
+    // Select unpinned vehicle & pick Cairo Hub preset + click map -> submit manual-location
+    fireEvent.click(screen.getByRole('button', { name: 'تحديد على الخريطة' }));
+    fireEvent.click(screen.getByRole('button', { name: 'تفعيل التثبيت بالنقر على الخريطة' }));
+
+    const svgCanvas = screen.getByTestId('fleet-map-canvas');
+    Object.defineProperty(svgCanvas, 'getBoundingClientRect', {
+      value: () => ({ left: 0, top: 0, width: 600, height: 400, right: 600, bottom: 400 }),
+    });
+    fireEvent.click(svgCanvas, { clientX: 300, clientY: 200 });
+
+    fireEvent.click(screen.getByRole('button', { name: 'المعادي' }));
+    fireEvent.click(screen.getByRole('button', { name: 'حفظ الموقع اليدوي' }));
+
+    await waitFor(() => {
+      const patchCall = calls.find(
+        (c) => c.path === `/admin/vehicles/${VEHICLE_2_UUID}/manual-location` && c.method === 'PATCH',
+      );
+      expect(patchCall?.body).toMatchObject({
+        latitude: 29.9602,
+        longitude: 31.2569,
+        zoneNameAr: 'المعادي',
+      });
+    });
+  }, 15_000);
+
+  it('adds تحديد الموقع اليدوي modal on AdminVehiclesClient supporting Cairo presets, custom coords, dispatch toggle, and مسح الموقع', async () => {
+    mockPathname = '/admin/vehicles';
+    const { calls } = setupAdminFetchMock({
+      custom: (url, init) => {
+        const path = url.pathname.replace(/^\/api\/v1/, '');
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (path === `/admin/vehicles/${VEHICLE_1_UUID}/manual-location` && method === 'PATCH') {
+          return jsonResponse(SAMPLE_VEHICLES[0]);
+        }
+        return undefined as unknown as Response;
+      },
+    });
+
+    renderWithAuth(<AdminVehiclesPage />);
+    const table = await screen.findByRole('table');
+    const pinButtons = within(table).getAllByRole('button', { name: 'تحديد الموقع اليدوي' });
+    fireEvent.click(pinButtons[0]!);
+
+    const dialog = document.querySelector('dialog[open]') as HTMLDialogElement;
+    expect(dialog).not.toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'مدينة نصر' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'حفظ الموقع اليدوي' }));
+
+    await waitFor(() => {
+      const pinCall = calls.find(
+        (c) => c.path === `/admin/vehicles/${VEHICLE_1_UUID}/manual-location` && c.method === 'PATCH',
+      );
+      expect(pinCall?.body).toMatchObject({
+        latitude: 30.0561,
+        longitude: 31.3301,
+        zoneNameAr: 'مدينة نصر',
+        isManualDispatchEnabled: true,
+      });
+    });
+
+    // Clear location action
+    fireEvent.click(pinButtons[0]!);
+    const clearDialog = document.querySelector('dialog[open]') as HTMLDialogElement;
+    fireEvent.click(within(clearDialog).getByRole('button', { name: 'مسح الموقع' }));
+
+    await waitFor(() => {
+      const clearCalls = calls.filter(
+        (c) => c.path === `/admin/vehicles/${VEHICLE_1_UUID}/manual-location` && c.method === 'PATCH',
+      );
+      expect(clearCalls).toHaveLength(2);
+      expect(clearCalls[1]?.body).toMatchObject({ clearLocation: true });
+    });
+  }, 15_000);
+
+  it('displays Manual Operations Mode Active without false outage alerts on AdminGpsIntegrationClient and renders unassigned SCHEDULED fixed trips on AdminTripsClient', async () => {
+    mockPathname = '/admin/gps-integration';
+    setupAdminFetchMock({
+      custom: (url) => {
+        const path = url.pathname.replace(/^\/api\/v1/, '');
+        if (path === '/admin/gps/health') {
+          return jsonResponse({
+            ...SAMPLE_GPS_HEALTH,
+            provider: 'manual',
+            configured: true,
+            healthy: true,
+            circuitState: 'CLOSED',
+            errorCode: undefined,
+            reasonCode: 'MANUAL_OPERATIONS_MODE',
+            activeOutage: null,
+          });
+        }
+        return undefined as unknown as Response;
+      },
+    });
+    const gpsRender = renderWithAuth(<AdminGpsIntegrationPage />);
+    expect(await screen.findByText('وضع التشغيل اليدوي مفعّل')).toBeInTheDocument();
+    expect(screen.getByText(/أجهزة تتبع .*اختيارية/i)).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+    gpsRender.unmount();
+
+    mockPathname = '/admin/trips';
+    setupAdminFetchMock({
+      custom: (url) => {
+        const path = url.pathname.replace(/^\/api\/v1/, '');
+        if (path === '/admin/trips') {
+          return jsonResponse({
+            items: [
+              {
+                ...SAMPLE_TRIP,
+                vehicleId: null,
+                driverId: null,
+                vehicle: null,
+                driver: null,
+                status: TripStatus.SCHEDULED,
+              },
+            ],
+            total: 1,
+            page: 1,
+            limit: 20,
+            totalPages: 1,
+          });
+        }
+        return undefined as unknown as Response;
+      },
+    });
+    renderWithAuth(<AdminTripsPage />);
+    expect(await screen.findByText('رحلة مجدولة — بانتظار إسناد مركبة')).toBeInTheDocument();
   });
 });

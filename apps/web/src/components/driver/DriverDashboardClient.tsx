@@ -2,12 +2,14 @@
 
 import {
   BookingType,
+  CAIRO_HUB_PRESETS,
   formatCairoDateTime,
   formatEgpCurrency,
   TripKind,
   TripStatus,
+  type CairoHubCode,
 } from '@smart-fleet/shared';
-import { Calendar, CheckCircle2, MapPin, Phone, Truck, Users } from 'lucide-react';
+import { Calendar, CheckCircle2, MapPin, Navigation, Phone, Truck, Users } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -23,8 +25,10 @@ import {
   StatusBadge,
 } from '@/components/primitives';
 import { ConfirmDialog } from '@/components/ui';
+import { cn } from '@/lib/cn';
 import type { PublicRouteDto } from '@/lib/customer-api';
 import {
+  driverApi,
   fetchDriverAssignedVehicle,
   fetchPublicRouteById,
   formatArabicSeatCount,
@@ -40,6 +44,7 @@ import {
   type DriverManifestBookingDto,
   type DriverSelfVehicleDto,
   type DriverTripDto,
+  type DriverVehicleDto,
 } from '@/lib/driver-api';
 import { DriverShellBoundary, useDriverPortal } from './DriverShell';
 
@@ -70,6 +75,8 @@ function DriverDashboardContent() {
   const [loading, setLoading] = useState(true);
   const [manifestLoading, setManifestLoading] = useState(false);
   const [actionPending, setActionPending] = useState(false);
+  const [checkingIn, setCheckingIn] = useState(false);
+  const [checkInError, setCheckInError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [statusFeedback, setStatusFeedback] = useState<string | null>(null);
   const [finishDialogOpen, setFinishDialogOpen] = useState(false);
@@ -207,6 +214,15 @@ function DriverDashboardContent() {
                 lastSpeedKmh: snapshot.vehicle.speedKmh,
                 lastHeadingDeg: snapshot.vehicle.headingDeg,
                 locationFreshness: snapshot.vehicle.locationFreshness,
+                positionSource:
+                  snapshot.vehicle.positionSource !== undefined
+                    ? snapshot.vehicle.positionSource
+                    : prev.vehicle.positionSource,
+                manualZoneNameAr:
+                  snapshot.vehicle.manualZoneNameAr !== undefined
+                    ? snapshot.vehicle.manualZoneNameAr
+                    : prev.vehicle.manualZoneNameAr,
+                telemetryMode: snapshot.vehicle.telemetryMode ?? prev.vehicle.telemetryMode,
                 lastGpsRecordedAt: snapshot.vehicle.lastGpsRecordedAt,
                 lastGpsReceivedAt: snapshot.vehicle.lastGpsReceivedAt,
               },
@@ -241,6 +257,12 @@ function DriverDashboardContent() {
               lastSpeedKmh: payload.speedKmh,
               lastHeadingDeg: payload.headingDeg,
               locationFreshness: payload.locationFreshness,
+              positionSource: payload.positionSource ?? prev.vehicle.positionSource,
+              manualZoneNameAr:
+                payload.manualZoneNameAr !== undefined
+                  ? payload.manualZoneNameAr
+                  : prev.vehicle.manualZoneNameAr,
+              telemetryMode: payload.telemetryMode ?? prev.vehicle.telemetryMode,
               lastGpsRecordedAt: payload.recordedAt,
               lastGpsReceivedAt: payload.receivedAt,
             },
@@ -351,6 +373,94 @@ function DriverDashboardContent() {
     [reportDriverApiError],
   );
 
+  const applyCheckedInVehicle = useCallback((updated: DriverVehicleDto) => {
+    setVehicleData((prev) =>
+      prev
+        ? {
+            ...prev,
+            vehicle: updated,
+          }
+        : null,
+    );
+    setTrips((prev) =>
+      prev.map((trip) =>
+        trip.vehicle?.id === updated.id
+          ? {
+              ...trip,
+              vehicle: {
+                ...trip.vehicle,
+                ...updated,
+              },
+            }
+          : trip,
+      ),
+    );
+  }, []);
+
+  const handleHubCheckIn = useCallback(
+    async (hubCode: CairoHubCode) => {
+      setCheckingIn(true);
+      setCheckInError(null);
+      setStatusFeedback(null);
+      try {
+        const updated = await driverApi.checkInVehicleLocation({ hubCode });
+        applyCheckedInVehicle(updated);
+        setStatusFeedback(
+          updated.manualZoneNameAr
+            ? `تم تحديث موقعك الحالي: ${updated.manualZoneNameAr}`
+            : 'تم تحديث موقع المركبة بنجاح',
+        );
+      } catch (err) {
+        if (!reportDriverApiError(err)) {
+          setCheckInError(resolveDriverErrorMessage(err, 'تعذر تحديث موقعك الحالي'));
+        }
+      } finally {
+        setCheckingIn(false);
+      }
+    },
+    [applyCheckedInVehicle, reportDriverApiError],
+  );
+
+  const handleDeviceGpsCheckIn = useCallback(async () => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setCheckInError('المتصفح لا يدعم مشاركة الموقع الجغرافي؛ استخدم أزرار المحطات أعلاه.');
+      return;
+    }
+
+    setCheckingIn(true);
+    setCheckInError(null);
+    setStatusFeedback(null);
+
+    try {
+      const position = await new Promise<GeolocationPosition>((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(resolve, reject, {
+          enableHighAccuracy: true,
+          timeout: 10_000,
+          maximumAge: 60_000,
+        });
+      });
+      const accuracyMeters = Number.isFinite(position.coords.accuracy)
+        ? Math.round(position.coords.accuracy)
+        : undefined;
+      const updated = await driverApi.checkInVehicleLocation({
+        useDeviceGps: true,
+        latitude: position.coords.latitude,
+        longitude: position.coords.longitude,
+        ...(accuracyMeters !== undefined ? { accuracyMeters } : {}),
+      });
+      applyCheckedInVehicle(updated);
+      setStatusFeedback('تم إرسال موقعك عبر GPS الجهاز بنجاح');
+    } catch (err) {
+      if (err && typeof err === 'object' && 'code' in err && !('status' in err)) {
+        setCheckInError('تعذر الحصول على إذن الموقع من الجهاز؛ تأكد من التفعيل أو اختر محطة.');
+      } else if (!reportDriverApiError(err)) {
+        setCheckInError(resolveDriverErrorMessage(err, 'تعذر إرسال موقع GPS الجهاز'));
+      }
+    } finally {
+      setCheckingIn(false);
+    }
+  }, [applyCheckedInVehicle, reportDriverApiError]);
+
   const assignedVehicle = vehicleData?.vehicle ?? currentTrip?.vehicle ?? null;
 
   const mapVehicles: MapVehicleMarker[] = useMemo(() => {
@@ -371,6 +481,9 @@ function DriverDashboardContent() {
         headingDeg: assignedVehicle.lastHeadingDeg,
         speedKmh: assignedVehicle.lastSpeedKmh,
         freshness: assignedVehicle.locationFreshness,
+        positionSource: assignedVehicle.positionSource,
+        manualZoneNameAr: assignedVehicle.manualZoneNameAr,
+        telemetryMode: assignedVehicle.telemetryMode,
         recordedAt: assignedVehicle.lastGpsRecordedAt,
       },
     ];
@@ -490,12 +603,89 @@ function DriverDashboardContent() {
               <FreshnessBadge
                 freshness={assignedVehicle.locationFreshness}
                 recordedAt={assignedVehicle.lastGpsRecordedAt}
+                positionSource={assignedVehicle.positionSource}
+                manualZoneNameAr={assignedVehicle.manualZoneNameAr}
+                telemetryMode={assignedVehicle.telemetryMode}
                 showCairoTime={false}
               />
             </div>
           ) : null}
         </div>
       </section>
+
+      {assignedVehicle ? (
+        <section
+          aria-labelledby="driver-checkin-heading"
+          className="flex flex-col gap-3 rounded-card-lg border border-hairline bg-card p-4 shadow-card"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 id="driver-checkin-heading" className="text-base font-semibold text-primary">
+                تحديث موقعي الحالي
+              </h2>
+              <p className="text-[13px] text-secondary">
+                اختر محطة الانطلاق بضغطة واحدة أو شارك موقعك الحالي من الجهاز.
+              </p>
+            </div>
+            {assignedVehicle.manualZoneNameAr ? (
+              <span className="rounded-tag bg-raised px-2.5 py-1 text-[13px] font-medium text-primary">
+                {assignedVehicle.manualZoneNameAr}
+              </span>
+            ) : null}
+          </div>
+
+          {checkInError ? (
+            <div
+              role="alert"
+              className="rounded-control border border-hairline px-3 py-2 text-sm font-medium"
+              style={{ backgroundColor: 'var(--status-danger-bg)', color: 'var(--status-danger)' }}
+            >
+              {checkInError}
+            </div>
+          ) : null}
+
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+            {CAIRO_HUB_PRESETS.map((hub) => {
+              const activeZone = assignedVehicle.manualZoneNameAr === hub.nameAr;
+              return (
+                <button
+                  key={hub.code}
+                  type="button"
+                  disabled={checkingIn}
+                  onClick={() => void handleHubCheckIn(hub.code)}
+                  className={cn(
+                    'inline-flex min-h-[44px] items-center justify-center rounded-control border px-3 py-2 text-center text-sm font-medium transition-colors duration-fast ease-standard disabled:opacity-50',
+                    activeZone
+                      ? 'border-accent-primary bg-accent-primary text-accent-primary-fg'
+                      : 'border-hairline bg-raised text-primary hover:bg-card',
+                  )}
+                >
+                  {hub.nameAr}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-3">
+            <Button
+              type="button"
+              variant="primary"
+              size="lg"
+              disabled={checkingIn}
+              onClick={() => void handleDeviceGpsCheckIn()}
+              className="w-full min-h-[48px] sm:w-auto"
+            >
+              <DirectionalIcon icon={Navigation} size={18} />
+              <span>{checkingIn ? 'جارٍ إرسال الموقع...' : 'إرسال موقعي عبر GPS الجهاز'}</span>
+            </Button>
+            {assignedVehicle.lastLatitude !== null && assignedVehicle.lastLongitude !== null ? (
+              <Bdi ltr mono className="text-[13px] text-muted tabular-nums">
+                {assignedVehicle.lastLatitude.toFixed(4)}, {assignedVehicle.lastLongitude.toFixed(4)}
+              </Bdi>
+            ) : null}
+          </div>
+        </section>
+      ) : null}
 
       {loading ? (
         <div className="flex flex-col gap-4">

@@ -1,7 +1,7 @@
 'use client';
 
-import { UserRole } from '@smart-fleet/shared';
-import { LogOut, Moon, ShieldAlert, Sun } from 'lucide-react';
+import { TripRequestStatus, UserRole } from '@smart-fleet/shared';
+import { Compass, LogOut, Moon, Radio, ShieldAlert, Sun } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
@@ -24,11 +24,15 @@ import {
   SkeletonBlock,
 } from '@/components/primitives';
 import { BrandMark } from '@/components/ui';
-import type {
-  AdminGpsFreshnessPayload,
-  AdminGpsPositionPayload,
-  AdminRealtimeSnapshotDto,
-  GpsOutageRealtimePayload,
+import {
+  getAdminGpsHealth,
+  isAdminAbortError,
+  listAdminTripRequests,
+  type AdminGpsFreshnessPayload,
+  type AdminGpsHealthResponse,
+  type AdminGpsPositionPayload,
+  type AdminRealtimeSnapshotDto,
+  type GpsOutageRealtimePayload,
 } from '@/lib/admin-api';
 import { useAuth } from '@/lib/auth-context';
 import type {
@@ -51,6 +55,11 @@ export interface AdminRealtimeListeners {
 export interface AdminPortalContextValue {
   realtime: UseRealtimeConnectionResult;
   subscribeRealtime: (listener: AdminRealtimeListeners) => () => void;
+  gpsHealth: AdminGpsHealthResponse | null;
+  gpsHealthLoading: boolean;
+  gpsHealthError: unknown;
+  openRequestsCount: number | null;
+  refreshShellPulse: () => Promise<AdminGpsHealthResponse | null>;
 }
 
 const AdminPortalContext = createContext<AdminPortalContextValue | null>(null);
@@ -104,6 +113,10 @@ export function AdminShell({ children }: Readonly<{ children: ReactNode }>) {
   } = useAuth();
 
   const [darkMode, setDarkMode] = useState(false);
+  const [gpsHealth, setGpsHealth] = useState<AdminGpsHealthResponse | null>(null);
+  const [gpsHealthLoading, setGpsHealthLoading] = useState(true);
+  const [gpsHealthError, setGpsHealthError] = useState<unknown>(null);
+  const [openRequestsCount, setOpenRequestsCount] = useState<number | null>(null);
   const listenersRef = useRef<Set<AdminRealtimeListeners>>(new Set());
 
   const subscribeRealtime = useCallback((listener: AdminRealtimeListeners) => {
@@ -112,6 +125,89 @@ export function AdminShell({ children }: Readonly<{ children: ReactNode }>) {
       listenersRef.current.delete(listener);
     };
   }, []);
+
+  const queryShellPulseData = useCallback(
+    async (signal?: AbortSignal) => {
+      if (authLoading || !isAuthenticated || !isAdmin) {
+        return null;
+      }
+      const [healthRes, reqRes] = await Promise.allSettled([
+        getAdminGpsHealth(signal),
+        listAdminTripRequests({ status: TripRequestStatus.OPEN, limit: 1 }, signal),
+      ]);
+      return { healthRes, reqRes };
+    },
+    [authLoading, isAdmin, isAuthenticated],
+  );
+
+  const fetchShellPulse = useCallback(
+    async (signal?: AbortSignal): Promise<AdminGpsHealthResponse | null> => {
+      const settled = await queryShellPulseData(signal);
+      if (!settled || signal?.aborted) {
+        return null;
+      }
+
+      let resolvedHealth: AdminGpsHealthResponse | null = null;
+      if (settled.healthRes.status === 'fulfilled') {
+        resolvedHealth = settled.healthRes.value;
+        setGpsHealth(settled.healthRes.value);
+        setGpsHealthError(null);
+      } else if (!isAdminAbortError(settled.healthRes.reason)) {
+        setGpsHealthError(settled.healthRes.reason);
+      }
+
+      if (settled.reqRes.status === 'fulfilled') {
+        setOpenRequestsCount(settled.reqRes.value.total);
+      }
+
+      setGpsHealthLoading(false);
+      return resolvedHealth;
+    },
+    [queryShellPulseData],
+  );
+
+  const refreshShellPulse = useCallback(() => {
+    setGpsHealthLoading(true);
+    setGpsHealthError(null);
+    return fetchShellPulse();
+  }, [fetchShellPulse]);
+
+  useEffect(() => {
+    if (authLoading || !isAuthenticated || !isAdmin) {
+      return;
+    }
+    let active = true;
+    const controller = new AbortController();
+
+    async function initPulse() {
+      const [healthRes, reqRes] = await Promise.allSettled([
+        getAdminGpsHealth(controller.signal),
+        listAdminTripRequests({ status: TripRequestStatus.OPEN, limit: 1 }, controller.signal),
+      ]);
+      if (!active || controller.signal.aborted) {
+        return;
+      }
+
+      if (healthRes.status === 'fulfilled') {
+        setGpsHealth(healthRes.value);
+        setGpsHealthError(null);
+      } else if (!isAdminAbortError(healthRes.reason)) {
+        setGpsHealthError(healthRes.reason);
+      }
+
+      if (reqRes.status === 'fulfilled') {
+        setOpenRequestsCount(reqRes.value.total);
+      }
+
+      setGpsHealthLoading(false);
+    }
+
+    void initPulse();
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [authLoading, isAdmin, isAuthenticated]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -159,6 +255,7 @@ export function AdminShell({ children }: Readonly<{ children: ReactNode }>) {
       onGpsOutageEvent: (eventName, raw) => {
         const payload = raw as GpsOutageRealtimePayload | null;
         if (!payload) return;
+        void fetchShellPulse();
         for (const listener of listenersRef.current) {
           listener.onGpsOutageEvent?.(eventName, payload);
         }
@@ -173,6 +270,9 @@ export function AdminShell({ children }: Readonly<{ children: ReactNode }>) {
       onTripRequestUpdated: (raw) => {
         const payload = raw as TripRequestUpdatedRealtimePayload | null;
         if (!payload) return;
+        void listAdminTripRequests({ status: TripRequestStatus.OPEN, limit: 1 })
+          .then((res) => setOpenRequestsCount(res.total))
+          .catch(() => {});
         for (const listener of listenersRef.current) {
           listener.onTripRequestUpdated?.(payload);
         }
@@ -191,8 +291,21 @@ export function AdminShell({ children }: Readonly<{ children: ReactNode }>) {
     () => ({
       realtime,
       subscribeRealtime,
+      gpsHealth,
+      gpsHealthLoading,
+      gpsHealthError,
+      openRequestsCount,
+      refreshShellPulse,
     }),
-    [realtime, subscribeRealtime],
+    [
+      gpsHealth,
+      gpsHealthError,
+      gpsHealthLoading,
+      openRequestsCount,
+      realtime,
+      refreshShellPulse,
+      subscribeRealtime,
+    ],
   );
 
   if (authLoading) {
@@ -317,6 +430,16 @@ export function AdminShell({ children }: Readonly<{ children: ReactNode }>) {
   }
 
   const pageTitle = resolveAdminPageTitle(pathname);
+  const isManualMode = gpsHealth?.provider === 'manual';
+  const modeStatusLabel = !gpsHealth
+    ? 'وضع التشغيل: جارٍ الفحص'
+    : isManualMode
+      ? 'وضع التشغيل: يدوي (بدون GPS خارجي)'
+      : gpsHealth.provider === 'itrack' && gpsHealth.healthy
+        ? 'وضع التشغيل: تتبع iTrack مباشر'
+        : gpsHealth.provider === 'mock'
+          ? 'وضع التشغيل: محاكاة التتبع'
+          : 'وضع التشغيل: تتبع GPS خارجي (معلق)';
 
   return (
     <AdminPortalContext.Provider value={contextValue}>
@@ -326,11 +449,50 @@ export function AdminShell({ children }: Readonly<{ children: ReactNode }>) {
           pageTitle={pageTitle}
           headerActions={
             <div className="flex flex-wrap items-center gap-2">
-              <span className="hidden items-center gap-2 rounded-tag bg-raised px-2.5 py-1 text-[13px] font-medium text-secondary sm:inline-flex">
-                <BrandMark size="sm" />
-                <Bdi>{branding.companyName}</Bdi>
+              <span
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-control border border-hairline px-3 text-[13px] font-medium"
+                style={{
+                  backgroundColor: isManualMode ? 'var(--status-info-bg)' : 'var(--surface-raised)',
+                  color: isManualMode ? 'var(--status-info)' : 'var(--text-secondary)',
+                }}
+              >
+                <DirectionalIcon icon={isManualMode ? Compass : Radio} size={16} />
+                <span>{modeStatusLabel}</span>
               </span>
-              <span className="rounded-tag border border-hairline bg-canvas px-2.5 py-1 text-[13px] font-medium text-primary">
+              <Link
+                href="/admin/trip-requests"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-control border border-hairline px-3 text-[13px] font-medium transition-colors duration-fast ease-standard hover:bg-raised"
+                style={
+                  openRequestsCount && openRequestsCount > 0
+                    ? {
+                        backgroundColor: 'var(--accent-signal-subtle)',
+                        color: 'var(--accent-signal)',
+                      }
+                    : {
+                        backgroundColor: 'var(--surface-card)',
+                        color: 'var(--text-primary)',
+                      }
+                }
+              >
+                <span>طلبات معلقة</span>
+                <Bdi mono className="font-semibold tabular-nums">
+                  {openRequestsCount ?? 0}
+                </Bdi>
+              </Link>
+              <Link
+                href="/admin/vehicles"
+                className="inline-flex min-h-[44px] items-center rounded-control border border-hairline bg-card px-3 text-[13px] font-medium text-primary transition-colors duration-fast ease-standard hover:bg-raised"
+              >
+                + مركبة
+              </Link>
+              <Link
+                href="/admin/trips"
+                className="inline-flex min-h-[44px] items-center rounded-control bg-accent-primary px-3 text-[13px] font-medium text-accent-primary-fg transition-colors duration-fast ease-standard hover:bg-accent-primary-hover"
+              >
+                + رحلة
+              </Link>
+              <span className="hidden min-h-[44px] items-center gap-2 rounded-control border border-hairline bg-raised px-2.5 text-[13px] font-medium text-secondary xl:inline-flex">
+                <BrandMark size="sm" />
                 <Bdi>{user.fullName}</Bdi>
               </span>
               <Button

@@ -192,6 +192,12 @@ function DriverProfileContent() {
               lastSpeedKmh: payload.speedKmh,
               lastHeadingDeg: payload.headingDeg,
               locationFreshness: payload.locationFreshness,
+              positionSource: payload.positionSource ?? prev.vehicle.positionSource,
+              manualZoneNameAr:
+                payload.manualZoneNameAr !== undefined
+                  ? payload.manualZoneNameAr
+                  : prev.vehicle.manualZoneNameAr,
+              telemetryMode: payload.telemetryMode ?? prev.vehicle.telemetryMode,
               lastGpsRecordedAt: payload.recordedAt,
               lastGpsReceivedAt: payload.receivedAt,
             },
@@ -450,6 +456,9 @@ function DriverProfileContent() {
                       <FreshnessBadge
                         freshness={assignedVehicle.locationFreshness}
                         recordedAt={assignedVehicle.lastGpsRecordedAt}
+                        positionSource={assignedVehicle.positionSource}
+                        manualZoneNameAr={assignedVehicle.manualZoneNameAr}
+                        telemetryMode={assignedVehicle.telemetryMode}
                       />
                     </div>
                   </>

@@ -53,40 +53,40 @@ export interface AdminNavGroup {
 
 export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
   {
-    label: 'التشغيل المباشر',
+    label: 'مركز القيادة',
     items: [
-      { label: 'نظرة عامة', href: '/admin', icon: LayoutDashboard },
-      { label: 'خريطة الأسطول الحية', href: '/admin/map', icon: Map },
-      { label: 'الرحلات', href: '/admin/trips', icon: Route },
-      { label: 'إدارة الحجوزات', href: '/admin/bookings', icon: Ticket },
+      { label: 'النظرة العامة', href: '/admin', icon: LayoutDashboard },
+      { label: 'خريطة التشغيل والتمركز', href: '/admin/map', icon: Map },
       { label: 'طلبات الرحلات المرنة', href: '/admin/trip-requests', icon: Clock },
     ],
   },
   {
-    label: 'الأسطول والمسارات',
+    label: 'الأسطول والخطوط',
     items: [
       { label: 'المركبات', href: '/admin/vehicles', icon: Bus },
       { label: 'السائقون', href: '/admin/drivers', icon: UserCheck },
       { label: 'الخطوط الثابتة', href: '/admin/routes', icon: Waypoints },
-      { label: 'محطات المسارات', href: '/admin/route-stops', icon: MapPin },
+      { label: 'محطات التوقف', href: '/admin/route-stops', icon: MapPin },
+      { label: 'الرحلات', href: '/admin/trips', icon: Route },
     ],
   },
   {
-    label: 'المالية والعملاء',
+    label: 'الحجوزات والمالية',
+    items: [
+      { label: 'الحجوزات', href: '/admin/bookings', icon: Ticket },
+      { label: 'المدفوعات', href: '/admin/payments', icon: CreditCard },
+      { label: 'قواعد التسعير', href: '/admin/pricing', icon: BadgePercent },
+      { label: 'التقارير', href: '/admin/reports', icon: BarChart3 },
+    ],
+  },
+  {
+    label: 'النظام والإعدادات',
     items: [
       { label: 'العملاء', href: '/admin/customers', icon: Users },
-      { label: 'المدفوعات', href: '/admin/payments', icon: CreditCard },
-      { label: 'التسعير', href: '/admin/pricing', icon: BadgePercent },
-      { label: 'التقارير', href: '/admin/reports', icon: BarChart3 },
       { label: 'التنبيهات', href: '/admin/notifications', icon: Bell },
-    ],
-  },
-  {
-    label: 'التكامل والنظام',
-    items: [
-      { label: 'تكامل GPS', href: '/admin/gps-integration', icon: Radio },
-      { label: 'إعدادات بوابة الدفع', href: '/admin/payment-settings', icon: Wallet },
-      { label: 'الأدوار والصلاحيات', href: '/admin/roles', icon: ShieldCheck },
+      { label: 'وضع التتبع والتشغيل', href: '/admin/gps-integration', icon: Radio },
+      { label: 'بوابات الدفع', href: '/admin/payment-settings', icon: Wallet },
+      { label: 'الصلاحيات', href: '/admin/roles', icon: ShieldCheck },
       { label: 'إعدادات النظام', href: '/admin/settings', icon: Settings },
       { label: 'سجل المراجعة', href: '/admin/audit-logs', icon: FileText },
     ],

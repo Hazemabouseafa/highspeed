@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { LocationFreshness, UserRole } from '@smart-fleet/shared';
+import { GpsSource, LocationFreshness, TelemetryMode, UserRole } from '@smart-fleet/shared';
 import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import LoginPage from '../src/app/login/page';
@@ -1003,6 +1003,82 @@ describe('FleetMap interactive markers, coordinate picking, and opt-in geolocati
         'preset',
         'المعادي',
       );
+    } finally {
+      delete (window as unknown as { google?: unknown }).google;
+    }
+  });
+
+  it('supports interactivePinMode + onMapCoordinatePick(lat, lng), manual vehicle badge labels, and Concrete/Emerald Google polyline stroke', () => {
+    const polylineCalls: Array<Record<string, unknown>> = [];
+    const mapInstance = {
+      setCenter: vi.fn(),
+      setZoom: vi.fn(),
+      getZoom: vi.fn(() => 11),
+      addListener: vi.fn(() => ({ remove: vi.fn() })),
+    };
+
+    class MockGoogleMap {
+      constructor() {
+        return mapInstance;
+      }
+    }
+    class MockGoogleMarker {
+      setMap = vi.fn();
+      addListener = vi.fn();
+    }
+    class MockGooglePolyline {
+      constructor(opts: Record<string, unknown>) {
+        polylineCalls.push(opts);
+      }
+      setMap = vi.fn();
+    }
+
+    (window as unknown as { google?: unknown }).google = {
+      maps: {
+        Map: MockGoogleMap,
+        Marker: MockGoogleMarker,
+        Polyline: MockGooglePolyline,
+        event: { trigger: vi.fn() },
+        SymbolPath: { FORWARD_CLOSED_ARROW: 1, CIRCLE: 0 },
+      },
+    };
+
+    const onMapCoordinatePick = vi.fn();
+    try {
+      const { container } = render(
+        <FleetMap
+          interactivePinMode
+          onMapCoordinatePick={onMapCoordinatePick}
+          draftPin={{ latitude: 29.9602, longitude: 31.2569, label: 'المعادي' }}
+          selectedVehicleId="v-manual"
+          vehicles={[
+            {
+              id: 'v-manual',
+              label: 'د س ي 2211',
+              latitude: 30.0444,
+              longitude: 31.2357,
+              freshness: LocationFreshness.LIVE,
+              positionSource: GpsSource.MANUAL_ADMIN,
+              manualZoneNameAr: 'وسط البلد',
+              telemetryMode: TelemetryMode.MANUAL,
+            },
+          ]}
+        />,
+      );
+
+      expect(screen.getByText('تحديث يدوي - الإدارة')).toBeInTheDocument();
+      expect(screen.getByRole('status')).toHaveTextContent('وسط البلد');
+      expect(screen.getByTestId('map-draft-pin')).toBeInTheDocument();
+      expect(container.innerHTML).not.toMatch(/#0B1E3B|#1653A8|#60A5FA|#EA580C|#F97316/i);
+
+      const svgCanvas = screen.getByTestId('fleet-map-canvas');
+      expect(svgCanvas).toHaveAttribute('data-interactive-pin', 'true');
+      Object.defineProperty(svgCanvas, 'getBoundingClientRect', {
+        value: () => ({ left: 0, top: 0, width: 600, height: 400, right: 600, bottom: 400 }),
+      });
+      fireEvent.click(svgCanvas, { clientX: 300, clientY: 200 });
+      expect(onMapCoordinatePick).toHaveBeenCalledWith(expect.any(Number), expect.any(Number));
+      expect(polylineCalls.every((c) => c.strokeColor !== '#1653A8')).toBe(true);
     } finally {
       delete (window as unknown as { google?: unknown }).google;
     }

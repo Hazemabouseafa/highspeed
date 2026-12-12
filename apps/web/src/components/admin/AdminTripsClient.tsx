@@ -387,16 +387,31 @@ function AdminTripsContent() {
               {
                 key: 'crew',
                 header: 'المركبة والسائق',
-                render: (row) => (
-                  <div className="flex flex-col gap-0.5 text-[13px]">
-                    <span>
-                      <Bdi mono>{row.vehicle?.plateNumber ?? 'غير معينة'}</Bdi>
-                    </span>
-                    <span className="text-muted">
-                      <Bdi>{row.driver?.user?.fullName ?? 'غير معين'}</Bdi>
-                    </span>
-                  </div>
-                ),
+                render: (row) => {
+                  const isUnassignedScheduledFixed =
+                    row.tripKind === TripKind.FIXED_ROUTE &&
+                    !row.vehicle &&
+                    !row.driver &&
+                    (row.status === TripStatus.SCHEDULED ||
+                      row.status === TripStatus.ACCEPTING_REQUESTS);
+                  if (isUnassignedScheduledFixed) {
+                    return (
+                      <span className="text-[13px] font-medium text-status-warning">
+                        رحلة مجدولة — بانتظار إسناد مركبة
+                      </span>
+                    );
+                  }
+                  return (
+                    <div className="flex flex-col gap-0.5 text-[13px]">
+                      <span>
+                        <Bdi mono>{row.vehicle?.plateNumber ?? 'غير معينة'}</Bdi>
+                      </span>
+                      <span className="text-muted">
+                        <Bdi>{row.driver?.user?.fullName ?? 'غير معين'}</Bdi>
+                      </span>
+                    </div>
+                  );
+                },
               },
               {
                 key: 'seats',

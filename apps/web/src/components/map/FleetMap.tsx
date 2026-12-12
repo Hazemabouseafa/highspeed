@@ -1,6 +1,11 @@
 'use client';
 
-import { LOCATION_FRESHNESS_META, LocationFreshness } from '@smart-fleet/shared';
+import {
+  GpsSource,
+  LOCATION_FRESHNESS_META,
+  LocationFreshness,
+  TelemetryMode,
+} from '@smart-fleet/shared';
 import {
   Crosshair,
   MapPin,
@@ -46,6 +51,9 @@ export interface MapVehicleMarker {
   headingDeg?: number | null;
   speedKmh?: number | null;
   freshness: LocationFreshness;
+  positionSource?: GpsSource | null;
+  manualZoneNameAr?: string | null;
+  telemetryMode?: TelemetryMode | null;
   recordedAt?: Date | string | null;
 }
 
@@ -67,14 +75,17 @@ export interface FleetMapProps {
   stops?: readonly MapRouteStopPin[];
   pickup?: (MapCoordinate & { label?: string }) | null;
   destination?: (MapCoordinate & { label?: string }) | null;
+  draftPin?: (MapCoordinate & { label?: string }) | null;
   routePolyline?: readonly MapCoordinate[];
   encodedPolyline?: string | null;
   selectionMode?: 'pickup' | 'destination' | 'none';
+  interactivePinMode?: boolean;
   onCoordinatePick?: (
     coord: MapCoordinate,
     source: 'map-click' | 'preset' | 'geolocation',
     label?: string,
   ) => void;
+  onMapCoordinatePick?: (lat: number, lng: number) => void;
   showCairoPresets?: boolean;
   showGeolocationButton?: boolean;
   showZoomControls?: boolean;
@@ -169,26 +180,68 @@ function loadGoogleMapsApi(apiKey: string): Promise<boolean> {
   return googleMapsLoaderPromise;
 }
 
-function getFreshnessHexColor(freshness: LocationFreshness): string {
+function getFreshnessHexColor(
+  freshness: LocationFreshness,
+  positionSource?: GpsSource | null,
+  telemetryMode?: TelemetryMode | null,
+): string {
+  if (telemetryMode === TelemetryMode.UNPINNED || freshness === LocationFreshness.UNKNOWN) {
+    return '#434C47';
+  }
+  if (
+    positionSource === GpsSource.MANUAL_ADMIN ||
+    positionSource === GpsSource.MANUAL_DRIVER ||
+    telemetryMode === TelemetryMode.MANUAL
+  ) {
+    return '#1E40AF';
+  }
   switch (freshness) {
     case LocationFreshness.LIVE:
       return '#15803D';
     case LocationFreshness.STALE:
       return '#B45309';
     case LocationFreshness.OFFLINE:
-      return '#64748B';
-    case LocationFreshness.UNKNOWN:
+      return '#B91C1C';
     default:
-      return '#475569';
+      return '#434C47';
   }
 }
 
-function getFreshnessStyleVars(freshness: LocationFreshness) {
-  const meta = LOCATION_FRESHNESS_META[freshness];
+function getVehicleStyleVars(vehicle: MapVehicleMarker) {
+  if (
+    vehicle.telemetryMode === TelemetryMode.UNPINNED ||
+    vehicle.freshness === LocationFreshness.UNKNOWN
+  ) {
+    return { bg: 'var(--status-unknown-bg)', fg: 'var(--status-unknown)' };
+  }
+  if (
+    vehicle.positionSource === GpsSource.MANUAL_ADMIN ||
+    vehicle.positionSource === GpsSource.MANUAL_DRIVER ||
+    vehicle.telemetryMode === TelemetryMode.MANUAL
+  ) {
+    return { bg: 'var(--status-info-bg)', fg: 'var(--status-info)' };
+  }
+  const meta = LOCATION_FRESHNESS_META[vehicle.freshness];
   return {
     bg: `var(${meta.bgToken})`,
     fg: `var(${meta.fgToken})`,
   };
+}
+
+function resolveMarkerStatusLabel(vehicle: MapVehicleMarker): string {
+  if (vehicle.telemetryMode === TelemetryMode.UNPINNED || vehicle.freshness === LocationFreshness.UNKNOWN) {
+    return 'غير محدد الموقع';
+  }
+  if (vehicle.positionSource === GpsSource.MANUAL_ADMIN) {
+    return 'تحديث يدوي - الإدارة';
+  }
+  if (vehicle.positionSource === GpsSource.MANUAL_DRIVER) {
+    return 'تحديث يدوي - السائق';
+  }
+  if (vehicle.telemetryMode === TelemetryMode.MANUAL) {
+    return 'تحديث يدوي';
+  }
+  return LOCATION_FRESHNESS_META[vehicle.freshness].labelAr;
 }
 
 /**
@@ -203,10 +256,13 @@ export function FleetMap({
   stops = [],
   pickup,
   destination,
+  draftPin,
   routePolyline,
   encodedPolyline,
   selectionMode = 'none',
+  interactivePinMode = false,
   onCoordinatePick,
+  onMapCoordinatePick,
   showCairoPresets = true,
   showGeolocationButton = true,
   showZoomControls = true,
@@ -329,21 +385,20 @@ export function FleetMap({
     googleOverlaysRef.current = [];
 
     const clickListener = map.addListener('click', (ev) => {
-      if (!onCoordinatePick || !ev.latLng) return;
-      onCoordinatePick(
-        {
-          latitude: Number(ev.latLng.lat().toFixed(6)),
-          longitude: Number(ev.latLng.lng().toFixed(6)),
-        },
-        'map-click',
-      );
+      if ((!onCoordinatePick && !onMapCoordinatePick) || !ev.latLng) return;
+      const picked = {
+        latitude: Number(ev.latLng.lat().toFixed(6)),
+        longitude: Number(ev.latLng.lng().toFixed(6)),
+      };
+      onCoordinatePick?.(picked, 'map-click');
+      onMapCoordinatePick?.(picked.latitude, picked.longitude);
     });
 
     if (resolvedPolylinePoints.length >= 2) {
       const polyline = new gMaps.Polyline({
         map,
         path: resolvedPolylinePoints.map((pt) => ({ lat: pt.latitude, lng: pt.longitude })),
-        strokeColor: '#1653A8',
+        strokeColor: '#0D6B4F',
         strokeWeight: 4,
         strokeOpacity: 0.9,
       });
@@ -372,7 +427,11 @@ export function FleetMap({
               : gMaps.SymbolPath.CIRCLE,
           scale: 6,
           rotation: vehicle.headingDeg ?? 0,
-          fillColor: getFreshnessHexColor(vehicle.freshness),
+          fillColor: getFreshnessHexColor(
+            vehicle.freshness,
+            vehicle.positionSource,
+            vehicle.telemetryMode,
+          ),
           fillOpacity: 1,
           strokeColor: '#FFFFFF',
           strokeWeight: 2,
@@ -382,6 +441,16 @@ export function FleetMap({
         updateVehicleSelection(vehicle);
       });
       googleOverlaysRef.current.push(marker);
+    }
+
+    if (draftPin) {
+      googleOverlaysRef.current.push(
+        new gMaps.Marker({
+          map,
+          position: { lat: draftPin.latitude, lng: draftPin.longitude },
+          title: draftPin.label ?? 'الموقع المقترح للتثبيت',
+        }),
+      );
     }
 
     if (pickup) {
@@ -413,8 +482,10 @@ export function FleetMap({
     };
   }, [
     destination,
+    draftPin,
     mapMode,
     onCoordinatePick,
+    onMapCoordinatePick,
     pickup,
     resolvedPolylinePoints,
     stops,
@@ -465,7 +536,7 @@ export function FleetMap({
       didPanDragRef.current = false;
       return;
     }
-    if (!onCoordinatePick || !svgRef.current) return;
+    if ((!onCoordinatePick && !onMapCoordinatePick) || !svgRef.current) return;
 
     const rect = svgRef.current.getBoundingClientRect();
     const width = rect.width || MAP_VIEWBOX_WIDTH;
@@ -474,7 +545,8 @@ export function FleetMap({
     const yNorm = (e.clientY - rect.top) / height;
 
     const coord = unprojectCanvasToCoord(xNorm, yNorm, viewport);
-    onCoordinatePick(coord, 'map-click');
+    onCoordinatePick?.(coord, 'map-click');
+    onMapCoordinatePick?.(coord.latitude, coord.longitude);
   };
 
   const handleZoom = (delta: number) => {
@@ -529,6 +601,7 @@ export function FleetMap({
           googleMapRef.current.setCenter({ lat: coord.latitude, lng: coord.longitude });
         }
         onCoordinatePick?.(coord, 'geolocation', 'موقعي الحالي');
+        onMapCoordinatePick?.(coord.latitude, coord.longitude);
       },
       (err) => {
         setGeoPending(false);
@@ -583,7 +656,9 @@ export function FleetMap({
       ? 'انقر على الخريطة أو اختر منطقة لتحديد نقطة الانطلاق'
       : selectionMode === 'destination'
         ? 'انقر على الخريطة أو اختر منطقة لتحديد الوجهة'
-        : null;
+        : interactivePinMode
+          ? 'وضع التحديد اليدوي مفعّل: انقر على الخريطة أو اختر محطة لتثبيت إحداثيات المركبة'
+          : null;
 
   return (
     <section
@@ -657,6 +732,7 @@ export function FleetMap({
             <svg
               ref={svgRef}
               data-testid="fleet-map-canvas"
+              data-interactive-pin={interactivePinMode ? 'true' : undefined}
               viewBox={`0 0 ${MAP_VIEWBOX_WIDTH} ${MAP_VIEWBOX_HEIGHT}`}
               preserveAspectRatio="none"
               onPointerDown={handleSvgPointerDown}
@@ -666,7 +742,12 @@ export function FleetMap({
               onClick={handleSvgClick}
               className={cn(
                 'h-full w-full select-none touch-none',
-                selectionMode !== 'none' || onCoordinatePick ? 'cursor-crosshair' : 'cursor-grab',
+                interactivePinMode ||
+                  selectionMode !== 'none' ||
+                  onCoordinatePick ||
+                  onMapCoordinatePick
+                  ? 'cursor-crosshair'
+                  : 'cursor-grab',
               )}
               aria-label="لوحة خريطة القاهرة والأسطول"
             >
@@ -809,13 +890,40 @@ export function FleetMap({
                   </g>
                 );
               })() : null}
+
+              {/* Manual draft pin */}
+              {draftPin ? (() => {
+                const p = projectCoordToCanvas(draftPin, viewport);
+                return (
+                  <g data-testid="map-draft-pin">
+                    <title>{draftPin.label ?? 'الموقع اليدوي المقترح'}</title>
+                    <circle
+                      cx={p.x}
+                      cy={p.y}
+                      r={16}
+                      fill="none"
+                      stroke="var(--accent-primary)"
+                      strokeWidth={2}
+                      strokeDasharray="4 3"
+                    />
+                    <circle
+                      cx={p.x}
+                      cy={p.y}
+                      r={8}
+                      fill="var(--accent-primary)"
+                      stroke="var(--surface-card)"
+                      strokeWidth={2.5}
+                    />
+                  </g>
+                );
+              })() : null}
             </svg>
 
             {/* Geographic coordinate marker overlay (always LTR East-West matching SVG longitude axis) */}
             <div dir="ltr" className="pointer-events-none absolute inset-0">
               {vehicles.map((vehicle) => {
                 const pos = projectCoordToCanvas(vehicle, viewport);
-                const vars = getFreshnessStyleVars(vehicle.freshness);
+                const vars = getVehicleStyleVars(vehicle);
                 const isSelected = effectiveSelectedId === vehicle.id;
 
                 return (
@@ -823,7 +931,8 @@ export function FleetMap({
                     key={vehicle.id}
                     type="button"
                     data-freshness={vehicle.freshness}
-                    aria-label={`${vehicle.label} — ${LOCATION_FRESHNESS_META[vehicle.freshness].labelAr}`}
+                    data-telemetry-mode={vehicle.telemetryMode ?? undefined}
+                    aria-label={`${vehicle.label} — ${resolveMarkerStatusLabel(vehicle)}`}
                     aria-pressed={isSelected}
                     onClick={() => updateVehicleSelection(vehicle)}
                     style={{
@@ -922,6 +1031,9 @@ export function FleetMap({
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <FreshnessBadge
                 freshness={selectedVehicle.freshness}
+                positionSource={selectedVehicle.positionSource}
+                manualZoneNameAr={selectedVehicle.manualZoneNameAr}
+                telemetryMode={selectedVehicle.telemetryMode}
                 recordedAt={selectedVehicle.recordedAt}
                 showCairoTime={false}
               />
@@ -963,6 +1075,7 @@ export function FleetMap({
                   'preset',
                   preset.nameAr,
                 );
+                onMapCoordinatePick?.(preset.latitude, preset.longitude);
               }}
               className="inline-flex min-h-[44px] items-center rounded-control border border-hairline bg-raised px-3 text-sm font-medium text-primary transition-colors duration-fast ease-standard hover:bg-card"
             >

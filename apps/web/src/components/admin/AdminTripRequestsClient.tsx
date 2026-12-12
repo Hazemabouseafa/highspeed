@@ -421,6 +421,7 @@ function AdminTripRequestsContent() {
             {(activeVehicles.length > 0 ? activeVehicles : vehicles).map((v) => (
               <option key={v.id} value={v.id}>
                 {v.plateNumber} — {v.fleetCode}
+                {v.manualZoneNameAr ? ` (${v.manualZoneNameAr})` : ''}
               </option>
             ))}
           </select>

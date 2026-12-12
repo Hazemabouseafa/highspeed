@@ -337,6 +337,15 @@ export function BookingDetailClient() {
         headingDeg: liveMarker.headingDeg,
         speedKmh: liveMarker.speedKmh,
         freshness: liveMarker.locationFreshness,
+        ...(liveMarker.positionSource !== undefined
+          ? { positionSource: liveMarker.positionSource }
+          : {}),
+        ...(liveMarker.manualZoneNameAr !== undefined
+          ? { manualZoneNameAr: liveMarker.manualZoneNameAr }
+          : {}),
+        ...(liveMarker.telemetryMode !== undefined
+          ? { telemetryMode: liveMarker.telemetryMode }
+          : {}),
         recordedAt: liveMarker.recordedAt,
       },
     ];

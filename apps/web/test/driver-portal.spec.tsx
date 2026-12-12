@@ -3,10 +3,12 @@ import {
   BookingStatus,
   BookingType,
   DriverStatus,
+  GpsSource,
   LocationFreshness,
   NotificationType,
   PaymentMethod,
   PaymentStatus,
+  TelemetryMode,
   TripKind,
   TripRequestStatus,
   TripStatus,
@@ -1862,5 +1864,118 @@ describe('Task 5.3 — Driver Mobile-First Portal (/driver/*)', () => {
 
     // Chunk 0 has size 10; once suspended triggers on chunk 0, chunk 1 (trips 11..15) must never fire
     expect(manifestRequests).toBe(10);
+  });
+
+  it('renders Driver 1-Tap Check-In panel (تحديث موقعي الحالي) calling PATCH /driver/me/vehicle/location for Cairo Hub presets and opt-in device GPS', async () => {
+    mockPathname = '/driver';
+    setAccessToken('driver-token');
+    document.cookie = 'sf_csrf_token=csrf-driver-checkin; path=/';
+
+    const getCurrentPositionMock = vi.fn((success: PositionCallback) => {
+      success({
+        coords: {
+          latitude: 30.0626,
+          longitude: 31.2467,
+          accuracy: 15,
+          altitude: null,
+          altitudeAccuracy: null,
+          heading: null,
+          speed: null,
+          toJSON: () => ({}),
+        },
+        timestamp: Date.now(),
+        toJSON: () => ({}),
+      });
+    });
+    Object.defineProperty(navigator, 'geolocation', {
+      configurable: true,
+      value: { getCurrentPosition: getCurrentPositionMock },
+    });
+
+    const checkInCalls: unknown[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (url.endsWith('/settings/public')) return jsonResponse(SAMPLE_BRANDING);
+      if (url.endsWith('/auth/me')) return jsonResponse({ user: SAMPLE_DRIVER_USER });
+      if (url.endsWith('/driver/me/vehicle')) {
+        return jsonResponse({
+          ...SAMPLE_DRIVER_SELF_VEHICLE,
+          vehicle: {
+            ...SAMPLE_VEHICLE,
+            lastLatitude: null,
+            lastLongitude: null,
+            locationFreshness: LocationFreshness.UNKNOWN,
+            positionSource: null,
+            manualZoneNameAr: null,
+            telemetryMode: TelemetryMode.UNPINNED,
+          },
+        });
+      }
+      if (url.endsWith('/driver/me/vehicle/location') && method === 'PATCH') {
+        const body = JSON.parse(String(init?.body ?? '{}')) as {
+          hubCode?: string;
+          useDeviceGps?: boolean;
+          latitude?: number;
+          longitude?: number;
+        };
+        checkInCalls.push(body);
+        return jsonResponse({
+          ...SAMPLE_VEHICLE,
+          lastLatitude: body.hubCode === 'MAADI' ? 29.9602 : (body.latitude ?? 30.0626),
+          lastLongitude: body.hubCode === 'MAADI' ? 31.2569 : (body.longitude ?? 31.2467),
+          locationFreshness: LocationFreshness.LIVE,
+          positionSource: GpsSource.MANUAL_DRIVER,
+          manualZoneNameAr: body.hubCode === 'MAADI' ? 'المعادي' : 'موقع GPS الحالي',
+          telemetryMode: TelemetryMode.MANUAL,
+          lastGpsRecordedAt: new Date().toISOString(),
+        });
+      }
+      if (url.includes('/driver/trip-requests/open')) {
+        return jsonResponse({ eligible: true, ineligibilityReason: null, items: [], total: 0, page: 1, limit: 50, totalPages: 1 });
+      }
+      if (url.includes('/notifications/me')) {
+        return jsonResponse({ items: [], total: 0, unreadCount: 0, page: 1, limit: 20, totalPages: 1 });
+      }
+      if (url.includes('/driver/trips')) {
+        return jsonResponse({ items: [], total: 0, page: 1, limit: 100, totalPages: 1 });
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <AuthProvider>
+        <DriverHomePage />
+      </AuthProvider>,
+    );
+
+    expect(await screen.findByRole('heading', { name: 'تحديث موقعي الحالي' })).toBeInTheDocument();
+    // Crucial privacy guard: geolocation never called automatically on mount
+    expect(getCurrentPositionMock).not.toHaveBeenCalled();
+
+    const maadiBtn = screen.getByRole('button', { name: 'المعادي' });
+    expect(maadiBtn.className).toContain('min-h-[44px]');
+    fireEvent.click(maadiBtn);
+
+    await waitFor(() => {
+      expect(checkInCalls).toEqual([{ hubCode: 'MAADI' }]);
+      expect(screen.getAllByText('تحديث يدوي - السائق').length).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByText('المعادي').length).toBeGreaterThanOrEqual(1);
+    });
+
+    const gpsBtn = screen.getByRole('button', { name: /إرسال موقعي عبر GPS الجهاز/ });
+    expect(gpsBtn.className).toContain('min-h-[48px]');
+    fireEvent.click(gpsBtn);
+
+    await waitFor(() => {
+      expect(getCurrentPositionMock).toHaveBeenCalledTimes(1);
+      expect(checkInCalls[1]).toEqual({
+        useDeviceGps: true,
+        latitude: 30.0626,
+        longitude: 31.2467,
+        accuracyMeters: 15,
+      });
+    });
   });
 });

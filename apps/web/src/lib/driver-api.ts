@@ -6,8 +6,11 @@ import {
   TripStatus,
   VehicleStatus,
   type BookingType,
+  type DriverManualCheckInInput,
+  type GpsSource,
   type LocationFreshness,
   type NotificationType,
+  type TelemetryMode,
   type TripKind,
   type TripRequestStatus,
   type UserRole,
@@ -42,6 +45,10 @@ export interface DriverVehicleDto {
   lastGpsRecordedAt: string | null;
   lastGpsReceivedAt: string | null;
   locationFreshness: LocationFreshness;
+  positionSource?: GpsSource | null;
+  manualZoneNameAr?: string | null;
+  isManualDispatchEnabled?: boolean;
+  telemetryMode?: TelemetryMode;
   archivedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -331,6 +338,10 @@ export interface DriverGpsPositionPayload {
   speedKmh: number | null;
   headingDeg: number | null;
   locationFreshness: LocationFreshness;
+  source?: GpsSource | string;
+  positionSource?: GpsSource | null;
+  manualZoneNameAr?: string | null;
+  telemetryMode?: TelemetryMode | null;
   recordedAt: string;
   receivedAt: string;
 }
@@ -360,6 +371,9 @@ export interface DriverSnapshotVehicleDto {
   speedKmh: number | null;
   headingDeg: number | null;
   locationFreshness: LocationFreshness;
+  positionSource?: GpsSource | null;
+  manualZoneNameAr?: string | null;
+  telemetryMode?: TelemetryMode;
   lastGpsRecordedAt: string | null;
   lastGpsReceivedAt: string | null;
 }
@@ -520,6 +534,9 @@ export function resolveDriverErrorMessage(err: unknown, fallback: string): strin
     if (err.errorCode === 'TRIP_REQUEST_EXPIRED') {
       return 'انتهت صلاحية طلب الرحلة ولم يعد متاحاً';
     }
+    if (err.errorCode === 'DRIVER_NO_ACTIVE_VEHICLE') {
+      return 'لا توجد مركبة نشطة معينة لك لتحديث موقعها';
+    }
     return err.message || fallback;
   }
   return fallback;
@@ -676,6 +693,20 @@ export function fetchDriverProfile(signal?: AbortSignal): Promise<DriverDto> {
 export function fetchDriverAssignedVehicle(signal?: AbortSignal): Promise<DriverSelfVehicleDto> {
   return apiClient.get<DriverSelfVehicleDto>('/driver/me/vehicle', { signal });
 }
+
+/**
+ * Checks in the authenticated driver's active vehicle location via a Cairo hub preset
+ * or explicit browser GPS coordinates (`MANUAL_DRIVER`).
+ */
+export function checkInVehicleLocation(
+  payload: DriverManualCheckInInput,
+): Promise<DriverVehicleDto> {
+  return apiClient.patch<DriverVehicleDto>('/driver/me/vehicle/location', payload);
+}
+
+export const driverApi = {
+  checkInVehicleLocation,
+};
 
 export function listDriverTrips(
   query: { status?: TripStatus; from?: string; to?: string; page?: number; limit?: number } = {},
