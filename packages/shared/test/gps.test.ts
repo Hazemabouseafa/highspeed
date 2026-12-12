@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CAIRO_HUB_PRESETS,
   DEFAULT_GPS_THRESHOLDS,
   classifyLocationFreshness,
+  findCairoHubPreset,
   normalizeAndClassifyGpsFix,
+  type GpsPositionDto,
+  type NormalizedGpsPosition,
   type RawVendorPosition,
 } from '../src/contracts/gps';
 import { GpsErrorCode, GpsSource, LocationFreshness } from '../src/enums';
@@ -182,5 +186,108 @@ describe('GPS normalization & freshness classifier', () => {
       expect(result.position.heading).toBe(315);
       expect(result.flags).toContain('TELEPORTATION_SPIKE');
     }
+  });
+
+  it('keeps manual admin/driver pins LIVE indefinitely while decaying hardware fixes normally', () => {
+    const oldPin = new Date(nowUtc.getTime() - 48 * 60 * 60 * 1000);
+    expect(
+      classifyLocationFreshness(
+        oldPin,
+        nowUtc,
+        DEFAULT_GPS_THRESHOLDS,
+        false,
+        GpsSource.MANUAL_ADMIN,
+      ),
+    ).toBe(LocationFreshness.LIVE);
+    expect(
+      classifyLocationFreshness(
+        oldPin,
+        nowUtc,
+        DEFAULT_GPS_THRESHOLDS,
+        false,
+        GpsSource.MANUAL_DRIVER,
+      ),
+    ).toBe(LocationFreshness.LIVE);
+    expect(
+      classifyLocationFreshness(
+        null,
+        nowUtc,
+        DEFAULT_GPS_THRESHOLDS,
+        false,
+        GpsSource.MANUAL_ADMIN,
+      ),
+    ).toBe(LocationFreshness.UNKNOWN);
+    expect(
+      classifyLocationFreshness(
+        oldPin,
+        nowUtc,
+        DEFAULT_GPS_THRESHOLDS,
+        false,
+        GpsSource.ITRACK_POLL,
+      ),
+    ).toBe(LocationFreshness.OFFLINE);
+  });
+
+  it('exports >= 8 canonical Greater Cairo hub presets with valid non-zero coordinates and nullable deviceId DTOs', () => {
+    expect(CAIRO_HUB_PRESETS.length).toBeGreaterThanOrEqual(8);
+    const hubNamesEn = CAIRO_HUB_PRESETS.map((hub) => hub.nameEn.toLowerCase()).join(' | ');
+    for (const requiredHub of [
+      'ramses',
+      'maadi',
+      'nasr city',
+      'fifth settlement',
+      'sheikh zayed',
+      '6th of october',
+      'giza square',
+      'cairo university',
+      'dokki',
+      'heliopolis',
+    ]) {
+      expect(hubNamesEn).toContain(requiredHub);
+    }
+
+    for (const hub of CAIRO_HUB_PRESETS) {
+      expect(hub.code.length).toBeGreaterThan(0);
+      expect(hub.nameAr.length).toBeGreaterThan(0);
+      expect(hub.latitude).toBeGreaterThan(29.5);
+      expect(hub.latitude).toBeLessThan(30.5);
+      expect(hub.longitude).toBeGreaterThan(30.5);
+      expect(hub.longitude).toBeLessThan(32.0);
+    }
+
+    expect(findCairoHubPreset('maadi')?.code).toBe('MAADI');
+    expect(findCairoHubPreset('UNKNOWN_CODE')).toBeUndefined();
+
+    const manualNormalized: NormalizedGpsPosition = {
+      vehicleId,
+      deviceId: null,
+      externalDeviceId: null,
+      latitude: 30.0444,
+      longitude: 31.2357,
+      speed: null,
+      heading: null,
+      recordedAt: nowUtc,
+      receivedAt: nowUtc,
+      source: GpsSource.MANUAL_ADMIN,
+      locationFreshness: LocationFreshness.LIVE,
+    };
+    const manualDto: GpsPositionDto = {
+      id: '33333333-3333-4333-8333-333333333333',
+      vehicleId,
+      deviceId: null,
+      externalDeviceId: null,
+      latitude: 30.0444,
+      longitude: 31.2357,
+      speedKmh: null,
+      headingDeg: null,
+      source: GpsSource.MANUAL_DRIVER,
+      freshnessAtIngest: LocationFreshness.LIVE,
+      isSpikeFlagged: false,
+      rawPayloadHash: null,
+      recordedAt: nowUtc,
+      receivedAt: nowUtc,
+    };
+    expect(manualNormalized.deviceId).toBeNull();
+    expect(manualDto.deviceId).toBeNull();
   });
 });

@@ -1,5 +1,121 @@
-import { GpsErrorCode, type GpsSource, LocationFreshness } from '../enums.js';
+import {
+  GPS_PROVIDER_MODES,
+  GpsErrorCode,
+  GpsProviderMode,
+  type GpsSource,
+  LocationFreshness,
+  TELEMETRY_MODES,
+  TelemetryMode,
+  type VehicleStatus,
+  deriveTelemetryMode,
+  isManualGpsSource,
+} from '../enums.js';
 import { toValidDate } from '../utils/formatting.js';
+
+export {
+  GPS_PROVIDER_MODES,
+  GpsProviderMode,
+  TELEMETRY_MODES,
+  TelemetryMode,
+  deriveTelemetryMode,
+  isManualGpsSource,
+};
+export type { VehicleManualLocationInput as ManualLocationUpdateInput } from '../schemas/gps.js';
+
+export interface CairoHubPreset {
+  code: string;
+  nameAr: string;
+  nameEn: string;
+  latitude: number;
+  longitude: number;
+}
+
+/**
+ * Canonical Greater Cairo & Giza transit hub coordinates shared across
+ * landing corridor presets, Admin map pinning, and Driver 1-tap check-in.
+ */
+export const CAIRO_HUB_PRESETS = [
+  {
+    code: 'RAMSES',
+    nameAr: 'محطة رمسيس',
+    nameEn: 'Ramses Station',
+    latitude: 30.0626,
+    longitude: 31.2467,
+  },
+  {
+    code: 'MAADI',
+    nameAr: 'المعادي',
+    nameEn: 'Maadi',
+    latitude: 29.9602,
+    longitude: 31.2569,
+  },
+  {
+    code: 'NASR_CITY',
+    nameAr: 'مدينة نصر',
+    nameEn: 'Nasr City',
+    latitude: 30.0561,
+    longitude: 31.3301,
+  },
+  {
+    code: 'FIFTH_SETTLEMENT',
+    nameAr: 'التجمع الخامس - القاهرة الجديدة',
+    nameEn: 'Fifth Settlement / New Cairo',
+    latitude: 30.0074,
+    longitude: 31.4913,
+  },
+  {
+    code: 'SHEIKH_ZAYED',
+    nameAr: 'الشيخ زايد',
+    nameEn: 'Sheikh Zayed',
+    latitude: 30.0507,
+    longitude: 30.9761,
+  },
+  {
+    code: 'SIXTH_OCTOBER',
+    nameAr: '6 أكتوبر - الحصري',
+    nameEn: '6th of October',
+    latitude: 29.9728,
+    longitude: 30.9437,
+  },
+  {
+    code: 'GIZA_SQUARE',
+    nameAr: 'ميدان الجيزة',
+    nameEn: 'Giza Square',
+    latitude: 30.0131,
+    longitude: 31.2089,
+  },
+  {
+    code: 'CAIRO_UNIVERSITY',
+    nameAr: 'جامعة القاهرة',
+    nameEn: 'Cairo University',
+    latitude: 30.0273,
+    longitude: 31.2086,
+  },
+  {
+    code: 'DOKKI_MOHANDESSIN',
+    nameAr: 'الدقي والمهندسين',
+    nameEn: 'Dokki / Mohandessin',
+    latitude: 30.0446,
+    longitude: 31.2084,
+  },
+  {
+    code: 'HELIOPOLIS',
+    nameAr: 'مصر الجديدة - هليوبوليس',
+    nameEn: 'Heliopolis',
+    latitude: 30.091,
+    longitude: 31.3292,
+  },
+] as const satisfies readonly CairoHubPreset[];
+
+export type CairoHubCode = (typeof CAIRO_HUB_PRESETS)[number]['code'];
+
+/**
+ * Looks up a canonical Greater Cairo hub preset by case-insensitive code.
+ */
+export function findCairoHubPreset(code: string): CairoHubPreset | undefined {
+  const normalized = code.trim().toUpperCase();
+  return CAIRO_HUB_PRESETS.find((hub) => hub.code === normalized);
+}
 
 export interface RawVendorPosition {
   externalDeviceId: string;
@@ -17,8 +133,8 @@ export interface RawVendorPosition {
 
 export interface NormalizedGpsPosition {
   vehicleId: string;
-  deviceId: string;
-  externalDeviceId: string;
+  deviceId: string | null;
+  externalDeviceId?: string | null;
   latitude: number;
   longitude: number;
   speed: number | null;
@@ -28,6 +144,58 @@ export interface NormalizedGpsPosition {
   source: GpsSource;
   locationFreshness: LocationFreshness;
   rawPayloadHash?: string;
+}
+
+export interface GpsPositionDto {
+  id: string;
+  vehicleId: string;
+  deviceId: string | null;
+  externalDeviceId?: string | null;
+  latitude: number;
+  longitude: number;
+  speedKmh: number | null;
+  headingDeg: number | null;
+  source: GpsSource;
+  freshnessAtIngest: LocationFreshness;
+  isSpikeFlagged: boolean;
+  rawPayloadHash: string | null;
+  recordedAt: Date | string;
+  receivedAt: Date | string;
+}
+
+export interface LiveVehiclePositionDto {
+  vehicleId: string;
+  plateNumber: string;
+  fleetCode: string;
+  make: string;
+  model: string;
+  vehicleType: string;
+  seatCapacity: number;
+  status: VehicleStatus;
+  latitude: number | null;
+  longitude: number | null;
+  speedKmh: number | null;
+  headingDeg: number | null;
+  locationFreshness: LocationFreshness;
+  positionSource: GpsSource | null;
+  manualZoneNameAr: string | null;
+  isManualDispatchEnabled: boolean;
+  telemetryMode: TelemetryMode;
+  lastGpsRecordedAt: Date | string | null;
+  lastGpsReceivedAt: Date | string | null;
+  ageSeconds: number | null;
+  device: {
+    id: string;
+    providerKey: string;
+    externalDeviceId: string;
+    isActive: boolean;
+    lastSeenAt: Date | string | null;
+  } | null;
+  currentDriver: {
+    driverId: string;
+    fullName: string;
+    phone: string;
+  } | null;
 }
 
 export interface ExternalDeviceRecord {
@@ -132,9 +300,13 @@ export function classifyLocationFreshness(
   nowUtc: Date,
   thresholds: Partial<FreshnessThresholds> = {},
   isDeviceOffline = false,
+  positionSource?: GpsSource | null,
 ): LocationFreshness {
   if (!recordedAt || Number.isNaN(recordedAt.getTime())) {
     return LocationFreshness.UNKNOWN;
+  }
+  if (isManualGpsSource(positionSource)) {
+    return LocationFreshness.LIVE;
   }
   if (isDeviceOffline) {
     return LocationFreshness.OFFLINE;
@@ -157,7 +329,7 @@ export function classifyLocationFreshness(
 export function normalizeAndClassifyGpsFix(
   raw: RawVendorPosition | null | undefined,
   vehicleId: string,
-  deviceId: string,
+  deviceId: string | null,
   nowUtc: Date = new Date(),
   thresholds: Partial<FreshnessThresholds> = {},
 ): NormalizeGpsFixResult {
@@ -234,6 +406,7 @@ export function normalizeAndClassifyGpsFix(
     nowUtc,
     thresholds,
     Boolean(raw.isDeviceOffline),
+    raw.source,
   );
 
   const flags: GpsValidationFlag[] = [];

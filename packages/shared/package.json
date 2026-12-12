@@ -15,6 +15,7 @@
       "contracts/matching": ["./dist/esm/contracts/matching.d.ts"],
       "schemas": ["./dist/esm/schemas/index.d.ts"],
       "schemas/booking": ["./dist/esm/schemas/booking.d.ts"],
+      "schemas/gps": ["./dist/esm/schemas/gps.d.ts"],
       "utils": ["./dist/esm/utils/index.d.ts"],
       "utils/formatting": ["./dist/esm/utils/formatting.d.ts"]
     }
@@ -59,6 +60,11 @@
       "types": "./dist/esm/schemas/booking.d.ts",
       "import": "./dist/esm/schemas/booking.js",
       "require": "./dist/cjs/schemas/booking.js"
+    },
+    "./schemas/gps": {
+      "types": "./dist/esm/schemas/gps.d.ts",
+      "import": "./dist/esm/schemas/gps.js",
+      "require": "./dist/cjs/schemas/gps.js"
     },
     "./utils": {
       "types": "./dist/esm/utils/index.d.ts",

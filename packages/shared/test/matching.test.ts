@@ -10,8 +10,10 @@ import {
 import {
   BookingType,
   DriverStatus,
+  GpsSource,
   LocationFreshness,
   TripKind,
+  TripStatus,
   VehicleStatus,
 } from '../src/enums';
 
@@ -168,5 +170,109 @@ describe('Matching contract & candidate hard-exclusion evaluator', () => {
     };
     expect(result.etaSource).toBe('ESTIMATED_FALLBACK');
     expect(result.eligible).toBe(true);
+  });
+
+  it('allows active unpinned flexible vehicles in manual fallback mode and enforces isManualDispatchEnabled', () => {
+    const unpinnedFlexibleCandidate: MatchingCandidateInput = {
+      ...baseCandidate,
+      tripId: null,
+      tripKind: TripKind.FLEXIBLE_TRIP,
+      locationFreshness: LocationFreshness.UNKNOWN,
+      lastPosition: null,
+      hasCoordinates: false,
+      isManualDispatchEnabled: true,
+      pickupDistanceMeters: null,
+      detourMeters: null,
+      etaMinutes: null,
+      etaSource: 'ESTIMATED_FALLBACK',
+    };
+
+    expect(
+      evaluateCandidateHardExclusions(unpinnedFlexibleCandidate, {
+        bookingType: BookingType.SEAT,
+        passengerCount: 2,
+        allowManualFallback: true,
+      }),
+    ).toEqual([]);
+
+    expect(
+      evaluateCandidateHardExclusions(
+        { ...unpinnedFlexibleCandidate, isManualDispatchEnabled: false },
+        {
+          bookingType: BookingType.SEAT,
+          passengerCount: 2,
+          allowManualFallback: true,
+        },
+      ),
+    ).toEqual([VehicleExclusionReason.VEHICLE_UNAVAILABLE]);
+  });
+
+  it('keeps unassigned SCHEDULED fixed-route trips bookable with UNKNOWN GPS while preserving hardware GPS exclusions', () => {
+    const unassignedFixedTrip: MatchingCandidateInput = {
+      ...baseCandidate,
+      vehicleId: null,
+      driverId: null,
+      driverStatus: null,
+      tripKind: TripKind.FIXED_ROUTE,
+      tripStatus: TripStatus.SCHEDULED,
+      isScheduledUnassigned: true,
+      locationFreshness: LocationFreshness.UNKNOWN,
+      lastPosition: null,
+      hasCoordinates: false,
+    };
+
+    expect(
+      evaluateCandidateHardExclusions(unassignedFixedTrip, {
+        bookingType: BookingType.SEAT,
+        passengerCount: 2,
+        allowManualFallback: false,
+      }),
+    ).toEqual([]);
+
+    expect(
+      evaluateCandidateHardExclusions(
+        {
+          ...baseCandidate,
+          positionSource: GpsSource.ITRACK_POLL,
+          locationFreshness: LocationFreshness.OFFLINE,
+        },
+        {
+          bookingType: BookingType.SEAT,
+          passengerCount: 1,
+          allowManualFallback: false,
+        },
+      ),
+    ).toEqual([VehicleExclusionReason.GPS_OFFLINE]);
+
+    expect(
+      evaluateCandidateHardExclusions(
+        {
+          ...baseCandidate,
+          positionSource: GpsSource.ITRACK_POLL,
+          locationFreshness: LocationFreshness.STALE,
+        },
+        {
+          bookingType: BookingType.SEAT,
+          passengerCount: 1,
+          allowManualFallback: false,
+        },
+      ),
+    ).toEqual([VehicleExclusionReason.GPS_STALE]);
+
+    expect(
+      evaluateCandidateHardExclusions(
+        {
+          ...baseCandidate,
+          positionSource: GpsSource.ITRACK_POLL,
+          locationFreshness: LocationFreshness.UNKNOWN,
+          lastPosition: null,
+        },
+        {
+          bookingType: BookingType.SEAT,
+          passengerCount: 1,
+          allowManualFallback: false,
+        },
+      ),
+    ).toEqual([VehicleExclusionReason.GPS_UNKNOWN]);
   });
 });

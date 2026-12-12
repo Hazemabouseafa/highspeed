@@ -1,10 +1,13 @@
 import {
   BookingType,
   DriverStatus,
+  type GpsSource,
   LocationFreshness,
-  type TripKind,
-  type TripStatus,
+  type TelemetryMode,
+  TripKind,
+  TripStatus,
   VehicleStatus,
+  isManualGpsSource,
 } from '../enums.js';
 
 export const VEHICLE_EXCLUSION_REASONS = [
@@ -66,10 +69,12 @@ export const DEFAULT_MATCHING_WEIGHTS: Readonly<MatchingWeights> = {
 export interface MatchingRequestCriteria {
   bookingType: BookingType;
   passengerCount: number;
+  allowManualFallback?: boolean;
+  telemetryMode?: 'manual' | 'gps';
 }
 
 export interface MatchingCandidateInput {
-  vehicleId: string;
+  vehicleId: string | null;
   vehicleStatus: VehicleStatus;
   seatCapacity: number;
   tripId?: string | null;
@@ -80,6 +85,12 @@ export interface MatchingCandidateInput {
   availableSeats: number;
   hasFullVehicleLock: boolean;
   locationFreshness: LocationFreshness;
+  positionSource?: GpsSource | null;
+  manualZoneNameAr?: string | null;
+  isManualDispatchEnabled?: boolean;
+  hasCoordinates?: boolean;
+  telemetryMode?: TelemetryMode;
+  isScheduledUnassigned?: boolean;
   lastPosition?: {
     latitude: number;
     longitude: number;
@@ -95,7 +106,7 @@ export interface MatchingCandidateInput {
 }
 
 export interface MatchingRankedResult {
-  vehicleId: string;
+  vehicleId: string | null;
   tripId: string | null;
   tripKind: TripKind;
   eligible: boolean;
@@ -109,32 +120,70 @@ export interface MatchingRankedResult {
   availableSeats: number;
   quotedPriceEgp: string;
   locationFreshness: LocationFreshness;
+  positionSource?: GpsSource | null;
+  manualZoneNameAr?: string | null;
+  isManualDispatchEnabled?: boolean;
+  telemetryMode?: TelemetryMode;
   lastGpsRecordedAt: Date | null;
 }
 
+/**
+ * Evaluates hard domain exclusions for fixed-route trips and flexible vehicles,
+ * honoring manual dispatch fallback and unassigned scheduled fixed-route trips.
+ */
 export function evaluateCandidateHardExclusions(
   candidate: MatchingCandidateInput,
   request: MatchingRequestCriteria,
   weights: MatchingWeights = DEFAULT_MATCHING_WEIGHTS,
 ): VehicleExclusionReason[] {
   const reasons: VehicleExclusionReason[] = [];
+  const allowManualFallback = Boolean(
+    request.allowManualFallback || request.telemetryMode === 'manual',
+  );
+  const isScheduledUnassigned =
+    candidate.isScheduledUnassigned === true ||
+    (candidate.tripKind === TripKind.FIXED_ROUTE &&
+      (candidate.tripStatus === TripStatus.SCHEDULED ||
+        candidate.tripStatus === TripStatus.ACCEPTING_REQUESTS) &&
+      (!candidate.vehicleId || !candidate.driverId));
 
-  if (candidate.vehicleStatus !== VehicleStatus.ACTIVE) {
+  const hasAssignedVehicle = Boolean(candidate.vehicleId);
+  const vehicleUnavailableByStatus =
+    (hasAssignedVehicle || !isScheduledUnassigned) &&
+    candidate.vehicleStatus !== VehicleStatus.ACTIVE;
+  const vehicleUnavailableByManualOptOut =
+    allowManualFallback &&
+    candidate.tripKind === TripKind.FLEXIBLE_TRIP &&
+    candidate.isManualDispatchEnabled === false;
+
+  if (vehicleUnavailableByStatus || vehicleUnavailableByManualOptOut) {
     reasons.push(VehicleExclusionReason.VEHICLE_UNAVAILABLE);
   }
-  if (!candidate.driverId || candidate.driverStatus !== DriverStatus.ACTIVE) {
+
+  const driverUnavailable = isScheduledUnassigned
+    ? Boolean(candidate.driverId && candidate.driverStatus !== DriverStatus.ACTIVE)
+    : !candidate.driverId || candidate.driverStatus !== DriverStatus.ACTIVE;
+  if (driverUnavailable) {
     reasons.push(VehicleExclusionReason.DRIVER_UNAVAILABLE);
   }
 
-  if (candidate.locationFreshness === LocationFreshness.OFFLINE) {
-    reasons.push(VehicleExclusionReason.GPS_OFFLINE);
-  } else if (candidate.locationFreshness === LocationFreshness.UNKNOWN) {
-    reasons.push(VehicleExclusionReason.GPS_UNKNOWN);
-  } else if (
-    candidate.locationFreshness === LocationFreshness.STALE &&
-    !weights.allowStaleVehicles
-  ) {
-    reasons.push(VehicleExclusionReason.GPS_STALE);
+  const hasCoordinates = candidate.hasCoordinates ?? Boolean(candidate.lastPosition);
+  const bypassGpsFreshness =
+    allowManualFallback ||
+    isScheduledUnassigned ||
+    (isManualGpsSource(candidate.positionSource) && hasCoordinates);
+
+  if (!bypassGpsFreshness) {
+    if (candidate.locationFreshness === LocationFreshness.OFFLINE) {
+      reasons.push(VehicleExclusionReason.GPS_OFFLINE);
+    } else if (candidate.locationFreshness === LocationFreshness.UNKNOWN) {
+      reasons.push(VehicleExclusionReason.GPS_UNKNOWN);
+    } else if (
+      candidate.locationFreshness === LocationFreshness.STALE &&
+      !weights.allowStaleVehicles
+    ) {
+      reasons.push(VehicleExclusionReason.GPS_STALE);
+    }
   }
 
   if (candidate.hasFullVehicleLock) {

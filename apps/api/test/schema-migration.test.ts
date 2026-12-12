@@ -28,6 +28,13 @@ const MIGRATION_SQL_PATH = path.join(
   '0001_init_postgis',
   'migration.sql',
 );
+const MIGRATION_0002_SQL_PATH = path.join(
+  API_ROOT,
+  'prisma',
+  'migrations',
+  '0002_manual_fleet_ops',
+  'migration.sql',
+);
 const DATABASE_DOCS_PATH = path.join(REPO_ROOT, 'docs', 'DATABASE_SCHEMA.md');
 
 interface ParsedPrismaEnum {
@@ -93,15 +100,32 @@ function parsePrismaModels(schema: string): Map<string, ParsedPrismaModel> {
   return models;
 }
 
-function parseSqlEnums(sql: string): Map<string, string[]> {
+function parseSqlEnums(sqlStatements: string | string[]): Map<string, string[]> {
   const enums = new Map<string, string[]>();
-  const typeRegex = /CREATE\s+TYPE\s+"?([A-Za-z0-9_]+)"?\s+AS\s+ENUM\s*\(([\s\S]*?)\)\s*;/gi;
-  for (const match of sql.matchAll(typeRegex)) {
-    const name = match[1];
-    const rawValues = match[2];
-    if (!name || rawValues === undefined) continue;
-    const values = [...rawValues.matchAll(/'([^']+)'/g)].map((m) => m[1] ?? '').filter(Boolean);
-    enums.set(name, values);
+  const sources = Array.isArray(sqlStatements) ? sqlStatements : [sqlStatements];
+
+  for (const sql of sources) {
+    const typeRegex = /CREATE\s+TYPE\s+"?([A-Za-z0-9_]+)"?\s+AS\s+ENUM\s*\(([\s\S]*?)\)\s*;/gi;
+    for (const match of sql.matchAll(typeRegex)) {
+      const name = match[1];
+      const rawValues = match[2];
+      if (!name || rawValues === undefined) continue;
+      const values = [...rawValues.matchAll(/'([^']+)'/g)].map((m) => m[1] ?? '').filter(Boolean);
+      enums.set(name, values);
+    }
+
+    const alterRegex =
+      /ALTER\s+TYPE\s+"?([A-Za-z0-9_]+)"?\s+ADD\s+VALUE\s+(?:IF\s+NOT\s+EXISTS\s+)?'([^']+)'/gi;
+    for (const match of sql.matchAll(alterRegex)) {
+      const name = match[1];
+      const value = match[2];
+      if (!name || !value) continue;
+      const existing = enums.get(name) ?? [];
+      if (!existing.includes(value)) {
+        existing.push(value);
+        enums.set(name, existing);
+      }
+    }
   }
   return enums;
 }
@@ -183,9 +207,10 @@ describe('Database Prisma schema & PostGIS SQL migration invariants', () => {
 
   it('maintains exact 1:1 enum parity across @smart-fleet/shared, schema.prisma, and migration.sql', () => {
     const schema = readRequiredFile(SCHEMA_PATH);
-    const sql = readRequiredFile(MIGRATION_SQL_PATH);
+    const sql0001 = readRequiredFile(MIGRATION_SQL_PATH);
+    const sql0002 = readRequiredFile(MIGRATION_0002_SQL_PATH);
     const prismaEnums = parsePrismaEnums(schema);
-    const sqlEnums = parseSqlEnums(sql);
+    const sqlEnums = parseSqlEnums([sql0001, sql0002]);
 
     const allExpected = [...EXPECTED_SHARED_ENUMS, ...EXPECTED_PRISMA_ONLY_ENUMS];
     expect(prismaEnums.size).toBe(allExpected.length);
@@ -461,5 +486,66 @@ describe('Database Prisma schema & PostGIS SQL migration invariants', () => {
     expect(docs).toContain('ON DELETE RESTRICT');
     expect(docs).toContain('46 foreign keys');
     expect(docs).toContain('prisma migrate dev --create-only');
+  });
+
+  it('defines additive zero-data-loss migration 0002_manual_fleet_ops matching manual fleet ops schema updates', () => {
+    const schema = readRequiredFile(SCHEMA_PATH);
+    const sql0002 = readRequiredFile(MIGRATION_0002_SQL_PATH);
+    const models = parsePrismaModels(schema);
+
+    const vehicle = models.get('Vehicle');
+    expect(vehicle?.fields.find((f) => f.name === 'positionSource')?.typeToken).toBe('GpsSource?');
+    expect(vehicle?.fields.find((f) => f.name === 'manualZoneNameAr')?.typeToken).toBe('String?');
+    expect(vehicle?.fields.find((f) => f.name === 'isManualDispatchEnabled')?.typeToken).toBe(
+      'Boolean',
+    );
+
+    const gpsPosition = models.get('GPSPosition');
+    expect(gpsPosition?.fields.find((f) => f.name === 'deviceId')?.typeToken).toBe('String?');
+    expect(gpsPosition?.fields.find((f) => f.name === 'device')?.typeToken).toBe('GPSDevice?');
+
+    // Additive enum extension using PostgreSQL snake_case enum name
+    expect(sql0002).toMatch(
+      /ALTER\s+TYPE\s+"gps_source"\s+ADD\s+VALUE\s+IF\s+NOT\s+EXISTS\s+'MANUAL_ADMIN'\s*;/i,
+    );
+    expect(sql0002).toMatch(
+      /ALTER\s+TYPE\s+"gps_source"\s+ADD\s+VALUE\s+IF\s+NOT\s+EXISTS\s+'MANUAL_DRIVER'\s*;/i,
+    );
+
+    // Non-destructive column additions on vehicles
+    expect(sql0002).toMatch(/ALTER\s+TABLE\s+"vehicles"/i);
+    expect(sql0002).toMatch(/ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+"position_source"\s+"gps_source"/i);
+    expect(sql0002).toMatch(
+      /ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+"manual_zone_name_ar"\s+VARCHAR\(120\)/i,
+    );
+    expect(sql0002).toMatch(
+      /ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+"is_manual_dispatch_enabled"\s+BOOLEAN\s+NOT\s+NULL\s+DEFAULT\s+true/i,
+    );
+
+    // Nullable device_id on gps_positions
+    expect(sql0002).toMatch(
+      /ALTER\s+TABLE\s+"gps_positions"\s+ALTER\s+COLUMN\s+"device_id"\s+DROP\s+NOT\s+NULL\s*;/i,
+    );
+
+    // Partial index for manual dispatch lookup
+    expect(sql0002).toMatch(
+      /CREATE\s+INDEX\s+IF\s+NOT\s+EXISTS\s+"vehicles_status_manual_dispatch_idx"\s+ON\s+"vehicles"\s*\(\s*"status"\s*,\s*"is_manual_dispatch_enabled"\s*\)\s+WHERE\s+"archived_at"\s+IS\s+NULL\s*;/i,
+    );
+
+    // Idempotent RBAC permission backfill for existing DB upgrades
+    expect(sql0002).toContain("'driver:self:vehicle:update'");
+    expect(sql0002).toMatch(/INSERT\s+INTO\s+"permissions"[\s\S]*?ON\s+CONFLICT\s*\(\s*"code"\s*\)\s+DO\s+NOTHING/i);
+    expect(sql0002).toMatch(
+      /INSERT\s+INTO\s+"role_permissions"[\s\S]*?'DRIVER'[\s\S]*?'ADMIN'[\s\S]*?ON\s+CONFLICT\s*\(\s*"role_id"\s*,\s*"permission_id"\s*\)\s+DO\s+NOTHING/i,
+    );
+
+    // Safety: zero destructive SQL & zero DML referencing newly added enum literals
+    expect(sql0002).not.toMatch(/ON\s+DELETE\s+(CASCADE|SET\s+NULL)/i);
+    expect(sql0002).not.toMatch(/\bDROP\s+(DATABASE|TABLE|COLUMN|TYPE)\b/i);
+    expect(sql0002).not.toMatch(/\bTRUNCATE\b/i);
+    expect(sql0002).not.toMatch(/\bDELETE\s+FROM\b/i);
+    expect(sql0002).not.toMatch(
+      /\b(INSERT|UPDATE|SELECT)\b[\s\S]*?(?:'MANUAL_ADMIN'|'MANUAL_DRIVER')/i,
+    );
   });
 });

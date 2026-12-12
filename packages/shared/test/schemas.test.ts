@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DriverManualCheckInSchema,
+  VehicleManualLocationSchema,
   createBookingSchema,
   createTripRequestSchema,
   decimalMoneySchema,
@@ -187,6 +189,107 @@ describe('Zod validation schemas (Egypt phone, money, bookings, trip requests, s
           timezone: 'Invalid/Zone_Name',
         }).success,
       ).toBe(false);
+    });
+  });
+
+  describe('VehicleManualLocationSchema', () => {
+    it('accepts valid manual coordinates with optional zone/flags or clearLocation=true', () => {
+      const pinned = VehicleManualLocationSchema.parse({
+        latitude: 30.0444,
+        longitude: 31.2357,
+        zoneNameAr: 'ميدان التحرير',
+        markActive: true,
+        isManualDispatchEnabled: true,
+        notes: 'تحديث إداري',
+      });
+      expect(pinned).toMatchObject({
+        latitude: 30.0444,
+        longitude: 31.2357,
+        zoneNameAr: 'ميدان التحرير',
+        markActive: true,
+        isManualDispatchEnabled: true,
+      });
+
+      const cleared = VehicleManualLocationSchema.parse({
+        clearLocation: true,
+        notes: 'مسح التمركز',
+      });
+      expect(cleared).toEqual({
+        clearLocation: true,
+        notes: 'مسح التمركز',
+      });
+    });
+
+    it('rejects Null Island (0, 0), empty objects, and conflicting clearLocation+coords payloads', () => {
+      expect(
+        VehicleManualLocationSchema.safeParse({ latitude: 0, longitude: 0 }).success,
+      ).toBe(false);
+      expect(
+        VehicleManualLocationSchema.safeParse({ latitude: 91, longitude: 31.2357 }).success,
+      ).toBe(false);
+      expect(VehicleManualLocationSchema.safeParse({}).success).toBe(false);
+      expect(VehicleManualLocationSchema.safeParse({ clearLocation: false }).success).toBe(false);
+      expect(
+        VehicleManualLocationSchema.safeParse({
+          clearLocation: true,
+          latitude: 30.0444,
+          longitude: 31.2357,
+        }).success,
+      ).toBe(false);
+    });
+  });
+
+  describe('DriverManualCheckInSchema', () => {
+    it('accepts canonical hubCode presets or explicit device GPS coordinates', () => {
+      const hubCheckIn = DriverManualCheckInSchema.parse({
+        hubCode: 'maadi',
+        notes: 'متمركز عند المحطة',
+      });
+      expect(hubCheckIn).toEqual({
+        hubCode: 'MAADI',
+        notes: 'متمركز عند المحطة',
+      });
+
+      const deviceCheckIn = DriverManualCheckInSchema.parse({
+        useDeviceGps: true,
+        latitude: 30.0626,
+        longitude: 31.2467,
+        accuracyMeters: 12,
+      });
+      expect(deviceCheckIn).toMatchObject({
+        useDeviceGps: true,
+        latitude: 30.0626,
+        longitude: 31.2467,
+        accuracyMeters: 12,
+      });
+    });
+
+    it('rejects unknown hubCode, Null Island (0, 0), missing coords, and mixed hub+device payloads', () => {
+      expect(DriverManualCheckInSchema.safeParse({ hubCode: 'UNKNOWN_HUB' }).success).toBe(false);
+      expect(
+        DriverManualCheckInSchema.safeParse({
+          useDeviceGps: true,
+          latitude: 0,
+          longitude: 0,
+        }).success,
+      ).toBe(false);
+      expect(
+        DriverManualCheckInSchema.safeParse({
+          useDeviceGps: false,
+          latitude: 30.0626,
+          longitude: 31.2467,
+        }).success,
+      ).toBe(false);
+      expect(DriverManualCheckInSchema.safeParse({ useDeviceGps: true }).success).toBe(false);
+      expect(
+        DriverManualCheckInSchema.safeParse({
+          hubCode: 'MAADI',
+          useDeviceGps: true,
+          latitude: 30.0626,
+          longitude: 31.2467,
+        }).success,
+      ).toBe(false);
+      expect(DriverManualCheckInSchema.safeParse({}).success).toBe(false);
     });
   });
 });

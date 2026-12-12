@@ -5,8 +5,10 @@ import {
   BookingStatus,
   BookingType,
   DriverStatus,
+  GPS_PROVIDER_MODES,
   GPS_SOURCES,
   GpsErrorCode,
+  GpsProviderMode,
   GpsSource,
   LOCATION_FRESHNESS_META,
   LOCATION_FRESHNESS_VALUES,
@@ -17,15 +19,18 @@ import {
   PAYMENT_STATUS_META,
   PaymentMethod,
   PaymentStatus,
+  TELEMETRY_MODES,
   TRIP_REQUEST_STATUSES,
   TRIP_REQUEST_STATUS_META,
   TRIP_STATUSES,
   TRIP_STATUS_META,
+  TelemetryMode,
   TripKind,
   TripRequestStatus,
   TripStatus,
   UserRole,
   VehicleStatus,
+  deriveTelemetryMode,
 } from '../src/enums';
 
 describe('Canonical domain enums & Arabic metadata', () => {
@@ -85,8 +90,22 @@ describe('Canonical domain enums & Arabic metadata', () => {
     expect(LOCATION_FRESHNESS_VALUES).toEqual(['LIVE', 'STALE', 'OFFLINE', 'UNKNOWN']);
     expect(Object.values(LocationFreshness)).toEqual([...LOCATION_FRESHNESS_VALUES]);
 
-    expect(GPS_SOURCES).toEqual(['ITRACK_WEBHOOK', 'ITRACK_POLL', 'MOCK_DEV']);
+    expect(GPS_SOURCES).toEqual([
+      'ITRACK_WEBHOOK',
+      'ITRACK_POLL',
+      'MOCK_DEV',
+      'MANUAL_ADMIN',
+      'MANUAL_DRIVER',
+    ]);
     expect(Object.values(GpsSource)).toEqual([...GPS_SOURCES]);
+    expect(GpsSource.MANUAL_ADMIN).toBe('MANUAL_ADMIN');
+    expect(GpsSource.MANUAL_DRIVER).toBe('MANUAL_DRIVER');
+
+    expect(TELEMETRY_MODES).toEqual(['MANUAL', 'GPS', 'UNPINNED']);
+    expect(Object.values(TelemetryMode)).toEqual([...TELEMETRY_MODES]);
+
+    expect(GPS_PROVIDER_MODES).toEqual(['manual', 'mock', 'itrack']);
+    expect(Object.values(GpsProviderMode)).toEqual([...GPS_PROVIDER_MODES]);
 
     expect(NOTIFICATION_TYPES).toHaveLength(11);
     expect(Object.values(NotificationType)).toEqual([
@@ -110,6 +129,34 @@ describe('Canonical domain enums & Arabic metadata', () => {
     expect(Object.values(GpsErrorCode)).toContain('GPS_INVALID_COORDINATES');
     expect(Object.values(GpsErrorCode)).toContain('GPS_CLOCK_SKEW');
     expect(Object.values(GpsErrorCode)).toContain('GPS_TELEPORTATION_SPIKE');
+    expect(Object.values(GpsErrorCode)).toContain('GPS_PROVIDER_MANUAL_MODE');
+  });
+
+  it('derives honest TelemetryMode from freshness, positionSource, and coordinates', () => {
+    expect(
+      deriveTelemetryMode(LocationFreshness.LIVE, GpsSource.MANUAL_ADMIN, true),
+    ).toBe('MANUAL');
+    expect(
+      deriveTelemetryMode(LocationFreshness.LIVE, GpsSource.MANUAL_DRIVER, true),
+    ).toBe('MANUAL');
+    expect(
+      deriveTelemetryMode(LocationFreshness.LIVE, GpsSource.ITRACK_POLL, true),
+    ).toBe('GPS');
+    expect(
+      deriveTelemetryMode(LocationFreshness.STALE, GpsSource.MOCK_DEV, true),
+    ).toBe('GPS');
+    expect(
+      deriveTelemetryMode(LocationFreshness.LIVE, null, true),
+    ).toBe('GPS');
+    expect(
+      deriveTelemetryMode(LocationFreshness.UNKNOWN, null, false),
+    ).toBe('UNPINNED');
+    expect(
+      deriveTelemetryMode(LocationFreshness.LIVE, GpsSource.MANUAL_ADMIN, false),
+    ).toBe('UNPINNED');
+    expect(
+      deriveTelemetryMode(LocationFreshness.UNKNOWN, null, true),
+    ).toBe('UNPINNED');
   });
 
   it('attaches exact Arabic labels and semantic CSS tokens matching docs/DESIGN_SYSTEM.md', () => {

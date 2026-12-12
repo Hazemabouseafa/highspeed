@@ -126,6 +126,8 @@ enum GpsSource {
   ITRACK_WEBHOOK
   ITRACK_POLL
   MOCK_DEV
+  MANUAL_ADMIN
+  MANUAL_DRIVER
 
   @@map("gps_source")
 }
@@ -321,27 +323,30 @@ model Driver {
 }
 
 model Vehicle {
-  id                String                                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  plateNumber       String                                 @unique @map("plate_number") @db.VarChar(32)
-  fleetCode         String                                 @unique @map("fleet_code") @db.VarChar(32)
-  make              String                                 @db.VarChar(80)
-  model             String                                 @db.VarChar(80)
-  modelYear         Int?                                   @map("model_year")
-  color             String?                                @db.VarChar(40)
-  vehicleType       String                                 @map("vehicle_type") @db.VarChar(40)
-  seatCapacity      Int                                    @map("seat_capacity")
-  status            VehicleStatus                          @default(ACTIVE)
-  lastLatitude      Float?                                 @map("last_latitude") @db.DoublePrecision
-  lastLongitude     Float?                                 @map("last_longitude") @db.DoublePrecision
-  lastPoint         Unsupported("geography(Point, 4326)")? @map("last_point")
-  lastSpeedKmh      Float?                                 @map("last_speed_kmh") @db.DoublePrecision
-  lastHeadingDeg    Float?                                 @map("last_heading_deg") @db.DoublePrecision
-  lastGpsRecordedAt DateTime?                              @map("last_gps_recorded_at") @db.Timestamptz(6)
-  lastGpsReceivedAt DateTime?                              @map("last_gps_received_at") @db.Timestamptz(6)
-  locationFreshness LocationFreshness                      @default(UNKNOWN) @map("location_freshness")
-  archivedAt        DateTime?                              @map("archived_at") @db.Timestamptz(6)
-  createdAt         DateTime                               @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt         DateTime                               @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id                      String                                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  plateNumber             String                                 @unique @map("plate_number") @db.VarChar(32)
+  fleetCode               String                                 @unique @map("fleet_code") @db.VarChar(32)
+  make                    String                                 @db.VarChar(80)
+  model                   String                                 @db.VarChar(80)
+  modelYear               Int?                                   @map("model_year")
+  color                   String?                                @db.VarChar(40)
+  vehicleType             String                                 @map("vehicle_type") @db.VarChar(40)
+  seatCapacity            Int                                    @map("seat_capacity")
+  status                  VehicleStatus                          @default(ACTIVE)
+  lastLatitude            Float?                                 @map("last_latitude") @db.DoublePrecision
+  lastLongitude           Float?                                 @map("last_longitude") @db.DoublePrecision
+  lastPoint               Unsupported("geography(Point, 4326)")? @map("last_point")
+  lastSpeedKmh            Float?                                 @map("last_speed_kmh") @db.DoublePrecision
+  lastHeadingDeg          Float?                                 @map("last_heading_deg") @db.DoublePrecision
+  lastGpsRecordedAt       DateTime?                              @map("last_gps_recorded_at") @db.Timestamptz(6)
+  lastGpsReceivedAt       DateTime?                              @map("last_gps_received_at") @db.Timestamptz(6)
+  locationFreshness       LocationFreshness                      @default(UNKNOWN) @map("location_freshness")
+  positionSource          GpsSource?                             @map("position_source")
+  manualZoneNameAr        String?                                @map("manual_zone_name_ar") @db.VarChar(120)
+  isManualDispatchEnabled Boolean                                @default(true) @map("is_manual_dispatch_enabled")
+  archivedAt              DateTime?                              @map("archived_at") @db.Timestamptz(6)
+  createdAt               DateTime                               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime                               @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   assignments     VehicleAssignment[]
   gpsDevice       GPSDevice?
@@ -400,7 +405,7 @@ model GPSDevice {
 model GPSPosition {
   id                String                                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   vehicleId         String                                @map("vehicle_id") @db.Uuid
-  deviceId          String                                @map("device_id") @db.Uuid
+  deviceId          String?                               @map("device_id") @db.Uuid
   latitude          Float                                 @db.DoublePrecision
   longitude         Float                                 @db.DoublePrecision
   point             Unsupported("geography(Point, 4326)")
@@ -413,8 +418,8 @@ model GPSPosition {
   recordedAt        DateTime                              @map("recorded_at") @db.Timestamptz(6)
   receivedAt        DateTime                              @default(now()) @map("received_at") @db.Timestamptz(6)
 
-  vehicle Vehicle   @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
-  device  GPSDevice @relation(fields: [deviceId], references: [id], onDelete: Restrict)
+  vehicle Vehicle    @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  device  GPSDevice? @relation(fields: [deviceId], references: [id], onDelete: Restrict)
 
   @@index([vehicleId, recordedAt(sort: Desc)], map: "gps_positions_vehicle_recorded_idx")
   @@index([deviceId, recordedAt(sort: Desc)], map: "gps_positions_device_recorded_idx")

@@ -13,3 +13,12 @@ export {
   type SystemSettingsPatchInput,
   type SystemSettingsUpdateInput,
 } from './booking.js';
+
+export {
+  DriverManualCheckInSchema,
+  VehicleManualLocationSchema,
+  driverManualCheckInSchema,
+  vehicleManualLocationSchema,
+  type DriverManualCheckInInput,
+  type VehicleManualLocationInput,
+} from './gps.js';

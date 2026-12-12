@@ -112,13 +112,76 @@ export const LocationFreshness = {
 } as const;
 export type LocationFreshness = (typeof LOCATION_FRESHNESS_VALUES)[number];
 
-export const GPS_SOURCES = ['ITRACK_WEBHOOK', 'ITRACK_POLL', 'MOCK_DEV'] as const;
+export const GPS_SOURCES = [
+  'ITRACK_WEBHOOK',
+  'ITRACK_POLL',
+  'MOCK_DEV',
+  'MANUAL_ADMIN',
+  'MANUAL_DRIVER',
+] as const;
 export const GpsSource = {
   ITRACK_WEBHOOK: 'ITRACK_WEBHOOK',
   ITRACK_POLL: 'ITRACK_POLL',
   MOCK_DEV: 'MOCK_DEV',
+  MANUAL_ADMIN: 'MANUAL_ADMIN',
+  MANUAL_DRIVER: 'MANUAL_DRIVER',
 } as const;
 export type GpsSource = (typeof GPS_SOURCES)[number];
+
+export const TELEMETRY_MODES = ['MANUAL', 'GPS', 'UNPINNED'] as const;
+export const TelemetryMode = {
+  MANUAL: 'MANUAL',
+  GPS: 'GPS',
+  UNPINNED: 'UNPINNED',
+} as const;
+export type TelemetryMode = (typeof TELEMETRY_MODES)[number];
+
+export const GPS_PROVIDER_MODES = ['manual', 'mock', 'itrack'] as const;
+export const GpsProviderMode = {
+  MANUAL: 'manual',
+  MOCK: 'mock',
+  ITRACK: 'itrack',
+} as const;
+export type GpsProviderMode = (typeof GPS_PROVIDER_MODES)[number];
+
+/**
+ * Returns true when a GPS source represents an explicit manual admin or driver pin.
+ */
+export function isManualGpsSource(
+  positionSource: GpsSource | string | null | undefined,
+): boolean {
+  return (
+    positionSource === GpsSource.MANUAL_ADMIN ||
+    positionSource === GpsSource.MANUAL_DRIVER
+  );
+}
+
+/**
+ * Derives honest telemetry provenance mode (`MANUAL`, `GPS`, or `UNPINNED`)
+ * from persisted freshness, position source, and coordinate presence.
+ */
+export function deriveTelemetryMode(
+  freshness: LocationFreshness,
+  positionSource: GpsSource | null | undefined,
+  hasCoordinates: boolean,
+): TelemetryMode {
+  if (!hasCoordinates) {
+    return TelemetryMode.UNPINNED;
+  }
+  if (isManualGpsSource(positionSource)) {
+    return TelemetryMode.MANUAL;
+  }
+  if (
+    positionSource === GpsSource.ITRACK_POLL ||
+    positionSource === GpsSource.ITRACK_WEBHOOK ||
+    positionSource === GpsSource.MOCK_DEV
+  ) {
+    return TelemetryMode.GPS;
+  }
+  return freshness === LocationFreshness.UNKNOWN
+    ? TelemetryMode.UNPINNED
+    : TelemetryMode.GPS;
+}
 
 export const NOTIFICATION_TYPES = [
   'BOOKING_REQUESTED',
@@ -177,6 +240,7 @@ export const GPS_ERROR_CODES = [
   'GPS_CIRCUIT_OPEN',
   'GPS_WEBHOOK_INVALID',
   'GPS_UNSUPPORTED_OPERATION',
+  'GPS_PROVIDER_MANUAL_MODE',
 ] as const;
 export const GpsErrorCode = {
   GPS_INVALID_COORDINATES: 'GPS_INVALID_COORDINATES',
@@ -190,6 +254,7 @@ export const GpsErrorCode = {
   GPS_CIRCUIT_OPEN: 'GPS_CIRCUIT_OPEN',
   GPS_WEBHOOK_INVALID: 'GPS_WEBHOOK_INVALID',
   GPS_UNSUPPORTED_OPERATION: 'GPS_UNSUPPORTED_OPERATION',
+  GPS_PROVIDER_MANUAL_MODE: 'GPS_PROVIDER_MANUAL_MODE',
 } as const;
 export type GpsErrorCode = (typeof GPS_ERROR_CODES)[number];
 
