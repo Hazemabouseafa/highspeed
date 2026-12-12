@@ -43,6 +43,7 @@ import {
 } from '../src/modules/realtime/realtime.types';
 import { RealtimeBridgeService } from '../src/modules/realtime/realtime-bridge.service';
 import { RealtimePublisherService } from '../src/modules/realtime/realtime-publisher.service';
+import { workerGpsPositionUpdatedSchema } from '../src/modules/realtime/realtime.schemas';
 import { RedisIoAdapter } from '../src/modules/realtime/redis-io.adapter';
 import { RedisService } from '../src/modules/redis/redis.service';
 
@@ -95,6 +96,15 @@ interface MockVehicleRow {
   lastGpsRecordedAt: Date | null;
   lastGpsReceivedAt: Date | null;
   locationFreshness: 'LIVE' | 'STALE' | 'OFFLINE' | 'UNKNOWN';
+  positionSource?:
+    | 'ITRACK_WEBHOOK'
+    | 'ITRACK_POLL'
+    | 'MOCK_DEV'
+    | 'MANUAL_ADMIN'
+    | 'MANUAL_DRIVER'
+    | null;
+  manualZoneNameAr?: string | null;
+  isManualDispatchEnabled?: boolean;
   archivedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
@@ -2759,5 +2769,179 @@ describe('RealtimeModule — Socket.IO Gateway, Redis Pub/Sub Bridge & Reconnect
     expect(nonOwnedSubClient.unsubscribe).toHaveBeenCalledWith('fleet:realtime:events');
     expect(nonOwnedSubClient.quit).not.toHaveBeenCalled();
     expect(nonOwnedSubClient.disconnect).not.toHaveBeenCalled();
+  });
+
+  it('supports nullable deviceId/externalDeviceId for manual position events and keeps MANUAL_ADMIN/MANUAL_DRIVER snapshots LIVE indefinitely', async () => {
+    const parsedNullable = workerGpsPositionUpdatedSchema.parse({
+      type: 'gps.position.updated',
+      vehicleId: randomUUID(),
+      deviceId: null,
+      externalDeviceId: null,
+      latitude: 30.0561,
+      longitude: 31.3301,
+      speedKmh: null,
+      headingDeg: null,
+      locationFreshness: 'LIVE',
+      source: 'MANUAL_ADMIN',
+      isSpikeFlagged: false,
+      recordedAt: '2026-12-12T10:00:00.000Z',
+      receivedAt: '2026-12-12T10:00:01.000Z',
+    });
+    expect(parsedNullable.deviceId).toBeNull();
+    expect(parsedNullable.externalDeviceId).toBeNull();
+
+    const booted = await bootAppWithSocketServer();
+    const bridge = booted.get(RealtimeBridgeService);
+    const admin = await seedUserWithToken(booted, prisma, { role: 'ADMIN' });
+    const driver = await seedUserWithToken(booted, prisma, { role: 'DRIVER' });
+    const customer = await seedUserWithToken(booted, prisma, { role: 'CUSTOMER' });
+
+    const now = new Date();
+    const oldPinTime = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+    const vehicleId = randomUUID();
+    const tripId = randomUUID();
+
+    prisma._state.vehicles.push({
+      id: vehicleId,
+      plateNumber: 'ي د 7777',
+      fleetCode: 'FLT-MAN-RT',
+      make: 'Toyota',
+      model: 'HiAce',
+      modelYear: 2025,
+      color: 'White',
+      vehicleType: 'MICROBUS',
+      seatCapacity: 14,
+      status: 'ACTIVE',
+      lastLatitude: 30.0561,
+      lastLongitude: 31.3301,
+      lastSpeedKmh: null,
+      lastHeadingDeg: null,
+      lastGpsRecordedAt: oldPinTime,
+      lastGpsReceivedAt: oldPinTime,
+      locationFreshness: 'LIVE',
+      positionSource: GpsSource.MANUAL_ADMIN,
+      manualZoneNameAr: 'مدينة نصر',
+      isManualDispatchEnabled: true,
+      archivedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    prisma._state.vehicleAssignments.push({
+      id: randomUUID(),
+      vehicleId,
+      driverId: driver.driverId!,
+      assignedByUserId: admin.userId,
+      assignedAt: now,
+      unassignedAt: null,
+      isCurrent: true,
+      notes: null,
+      createdAt: now,
+    });
+
+    prisma._state.trips.push({
+      id: tripId,
+      tripKind: 'FIXED_ROUTE',
+      status: 'IN_PROGRESS',
+      routeId: null,
+      vehicleId,
+      driverId: driver.driverId!,
+      originNameAr: 'مدينة نصر',
+      originLat: 30.0561,
+      originLng: 31.3301,
+      destinationNameAr: 'المعادي',
+      destinationLat: 29.96,
+      destinationLng: 31.25,
+      scheduledDepartureAt: now,
+      scheduledArrivalAt: null,
+      actualDepartureAt: now,
+      actualArrivalAt: null,
+      totalSeatCapacity: 14,
+      bookedSeatsCount: 1,
+      seatPrice: '50.00',
+      fullVehiclePrice: '600.00',
+      allowSeatBooking: true,
+      allowFullVehicleBooking: true,
+      cancellationReason: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    prisma._state.bookings.push({
+      id: randomUUID(),
+      bookingCode: 'BK-MANUAL-RT-01',
+      customerId: customer.userId,
+      tripId,
+      tripRequestId: null,
+      bookingType: 'SEAT',
+      seatCount: 1,
+      unitPrice: '50.00',
+      totalAmount: '50.00',
+      currency: 'EGP',
+      status: 'CONFIRMED',
+      paymentStatus: 'UNPAID',
+      paymentMethod: 'CASH',
+      holdExpiresAt: null,
+      confirmedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    // 1. Bridge broadcasts Redis Pub/Sub manual position (deviceId=null, externalDeviceId=null)
+    const adminSock = trackSocket(connectSocket(baseUrl, { token: admin.token }));
+    const driverSock = trackSocket(connectSocket(baseUrl, { token: driver.token }));
+    const custSock = trackSocket(connectSocket(baseUrl, { token: customer.token }));
+    await Promise.all([
+      waitForConnectAndReady(adminSock),
+      waitForConnectAndReady(driverSock),
+      waitForConnectAndReady(custSock),
+    ]);
+    await custSock.emitWithAck(REALTIME_CLIENT_EVENTS.SUBSCRIBE_TRIP, { tripId });
+
+    const adminPosP = waitForEvent<Record<string, unknown>>(adminSock, 'gps.position.updated');
+    const driverPosP = waitForEvent<Record<string, unknown>>(driverSock, 'gps.position.updated');
+    const custPosP = waitForEvent<Record<string, unknown>>(custSock, 'gps.position.updated');
+
+    await bridge.handleRedisMessage(
+      JSON.stringify({
+        type: 'gps.position.updated',
+        vehicleId,
+        deviceId: null,
+        externalDeviceId: null,
+        latitude: 30.0561,
+        longitude: 31.3301,
+        speedKmh: null,
+        headingDeg: null,
+        locationFreshness: 'LIVE',
+        source: 'MANUAL_ADMIN',
+        isSpikeFlagged: false,
+        recordedAt: now.toISOString(),
+        receivedAt: now.toISOString(),
+      }),
+    );
+
+    const adminEvt = await adminPosP;
+    const driverEvt = await driverPosP;
+    const custEvt = await custPosP;
+    expect(adminEvt.deviceId).toBeNull();
+    expect(adminEvt.externalDeviceId).toBeNull();
+    expect(adminEvt.source).toBe('MANUAL_ADMIN');
+    expect(driverEvt.vehicleId).toBe(vehicleId);
+    expect(custEvt.locationFreshness).toBe('LIVE');
+    expect(custEvt.vehicleId).toBeUndefined();
+    expect(custEvt.deviceId).toBeUndefined();
+
+    // 2. Snapshot stays LIVE for MANUAL_ADMIN even with 7-day-old recordedAt
+    const driverSnapRes = await request(booted.getHttpServer())
+      .get('/api/v1/realtime/snapshot')
+      .set('Authorization', `Bearer ${driver.token}`)
+      .expect(200);
+    expect(driverSnapRes.body.vehicle.locationFreshness).toBe('LIVE');
+
+    const custSnapRes = await request(booted.getHttpServer())
+      .get('/api/v1/realtime/snapshot')
+      .set('Authorization', `Bearer ${customer.token}`)
+      .expect(200);
+    expect(custSnapRes.body.trackedTrips[0]?.marker?.locationFreshness).toBe('LIVE');
   });
 });

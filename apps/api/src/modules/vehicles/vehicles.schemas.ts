@@ -1,10 +1,22 @@
 import type {
   DriverStatus,
+  GpsSource as PrismaGpsSource,
   LocationFreshness,
   UserAccountStatus,
   VehicleStatus,
 } from '@prisma/client';
-import { VEHICLE_STATUSES, type UserRole } from '@smart-fleet/shared/enums';
+import {
+  VEHICLE_STATUSES,
+  deriveTelemetryMode,
+  type GpsSource as SharedGpsSource,
+  type LocationFreshness as SharedLocationFreshness,
+  type TelemetryMode,
+  type UserRole,
+} from '@smart-fleet/shared/enums';
+export {
+  VehicleManualLocationSchema,
+  type VehicleManualLocationInput,
+} from '@smart-fleet/shared/schemas/gps';
 import { z } from 'zod';
 
 export const VEHICLE_CREATE_STATUSES = ['ACTIVE', 'MAINTENANCE'] as const;
@@ -108,6 +120,9 @@ export const SAFE_VEHICLE_SELECT = {
   lastGpsRecordedAt: true,
   lastGpsReceivedAt: true,
   locationFreshness: true,
+  positionSource: true,
+  manualZoneNameAr: true,
+  isManualDispatchEnabled: true,
   archivedAt: true,
   createdAt: true,
   updatedAt: true,
@@ -148,6 +163,10 @@ export interface VehicleDto {
   lastGpsRecordedAt: Date | null;
   lastGpsReceivedAt: Date | null;
   locationFreshness: LocationFreshness;
+  positionSource: SharedGpsSource | null;
+  manualZoneNameAr: string | null;
+  isManualDispatchEnabled: boolean;
+  telemetryMode: TelemetryMode;
   archivedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
@@ -228,6 +247,9 @@ export interface VehicleRowForDto {
   lastGpsRecordedAt: Date | null;
   lastGpsReceivedAt: Date | null;
   locationFreshness: LocationFreshness;
+  positionSource?: PrismaGpsSource | SharedGpsSource | null;
+  manualZoneNameAr?: string | null;
+  isManualDispatchEnabled?: boolean;
   archivedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
@@ -270,6 +292,8 @@ export interface VehicleAssignmentRowForDto {
 }
 
 export function toVehicleDto(row: VehicleRowForDto): VehicleDto {
+  const positionSource = (row.positionSource ?? null) as SharedGpsSource | null;
+  const hasCoordinates = row.lastLatitude != null && row.lastLongitude != null;
   return {
     id: row.id,
     plateNumber: row.plateNumber,
@@ -288,6 +312,14 @@ export function toVehicleDto(row: VehicleRowForDto): VehicleDto {
     lastGpsRecordedAt: row.lastGpsRecordedAt ?? null,
     lastGpsReceivedAt: row.lastGpsReceivedAt ?? null,
     locationFreshness: row.locationFreshness,
+    positionSource,
+    manualZoneNameAr: row.manualZoneNameAr ?? null,
+    isManualDispatchEnabled: row.isManualDispatchEnabled ?? true,
+    telemetryMode: deriveTelemetryMode(
+      row.locationFreshness as SharedLocationFreshness,
+      positionSource,
+      hasCoordinates,
+    ),
     archivedAt: row.archivedAt ?? null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,

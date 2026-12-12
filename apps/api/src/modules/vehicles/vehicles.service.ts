@@ -5,12 +5,15 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import type { Prisma, VehicleStatus } from '@prisma/client';
-import type { UserRole } from '@smart-fleet/shared/enums';
+import type { GpsSource as PrismaGpsSource, Prisma, VehicleStatus } from '@prisma/client';
+import { GpsSource, LocationFreshness, type UserRole } from '@smart-fleet/shared/enums';
 import { closeActiveAssignmentInTx } from '../../common/utils/fleet-assignment-tx';
 import { isUniqueConstraintError } from '../../common/utils/prisma-errors';
 import { lockRowForUpdate } from '../../common/utils/prisma-locks';
 import { AuditService } from '../audit/audit.service';
+import { GpsEventsService } from '../gps/gps.events';
+import { GpsIngestionService } from '../gps/gps-ingestion.service';
+import { GpsSqlRepository } from '../gps/gps.sql';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   SAFE_ASSIGNED_BY_USER_SELECT,
@@ -26,6 +29,7 @@ import {
   type UpdateVehicleInput,
   type VehicleAssignmentDto,
   type VehicleAssignmentRowForDto,
+  type VehicleManualLocationInput,
   type VehicleRowForDto,
   type VehicleWithCurrentAssignmentDto,
 } from './vehicles.schemas';
@@ -84,6 +88,9 @@ export class VehiclesService {
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(AuditService) private readonly auditService: AuditService,
+    @Inject(GpsSqlRepository) private readonly gpsSql: GpsSqlRepository,
+    @Inject(GpsIngestionService) private readonly gpsIngestion: GpsIngestionService,
+    @Inject(GpsEventsService) private readonly gpsEvents: GpsEventsService,
   ) {}
 
   /**
@@ -647,6 +654,247 @@ export class VehiclesService {
       limit: query.limit,
       totalPages: Math.max(1, Math.ceil(total / query.limit)),
     };
+  }
+
+  /**
+   * Manually pins or clears a vehicle's operational location (`MANUAL_ADMIN` or `MANUAL_DRIVER`),
+   * updating PostGIS geometry, appending `GPSPosition` history when pinning, auditing changes,
+   * syncing Redis snapshot cache, and emitting realtime events after transaction commit.
+   */
+  async updateManualLocation(
+    vehicleId: string,
+    input: VehicleManualLocationInput,
+    actor: VehiclesActorContext,
+    sourceOverride: GpsSource = GpsSource.MANUAL_ADMIN,
+  ): Promise<VehicleWithCurrentAssignmentDto> {
+    const nowUtc = new Date();
+    const normalizedNotes = input.notes?.trim() || null;
+    const isManualDispatchEnabled =
+      input.isManualDispatchEnabled !== undefined ? input.isManualDispatchEnabled : null;
+
+    if ('clearLocation' in input && input.clearLocation === true) {
+      const clearOutcome = await this.prisma.$transaction(async (tx) => {
+        const existing = await this.lockAndRequireActiveVehicleInTx(
+          tx,
+          vehicleId,
+          'لا يمكن تعديل موقع مركبة مؤرشفة',
+        );
+
+        await this.gpsSql.clearVehicleManualPosition(tx, {
+          vehicleId,
+          isManualDispatchEnabled,
+        });
+
+        const updated = await this.loadVehicleWithAssignmentInTx(tx, vehicleId);
+
+        await this.auditService.record(
+          {
+            actorUserId: actor.userId ?? null,
+            actorRole: actor.actorRole ?? null,
+            action: 'VEHICLE_MANUAL_LOCATION_CLEARED',
+            entityType: 'Vehicle',
+            entityId: vehicleId,
+            beforeState: {
+              lastLatitude: existing.lastLatitude,
+              lastLongitude: existing.lastLongitude,
+              locationFreshness: existing.locationFreshness,
+              positionSource: existing.positionSource ?? null,
+              manualZoneNameAr: existing.manualZoneNameAr ?? null,
+              isManualDispatchEnabled: existing.isManualDispatchEnabled ?? true,
+            },
+            afterState: {
+              lastLatitude: null,
+              lastLongitude: null,
+              locationFreshness: LocationFreshness.UNKNOWN,
+              positionSource: null,
+              manualZoneNameAr: null,
+              isManualDispatchEnabled: updated.isManualDispatchEnabled,
+              ...(normalizedNotes ? { notes: normalizedNotes } : {}),
+            },
+            ipAddress: actor.ipAddress ?? null,
+            userAgent: actor.userAgent ?? null,
+            traceId: actor.traceId ?? null,
+          },
+          tx,
+        );
+
+        return {
+          dto: toVehicleWithAssignmentDto(updated as unknown as VehicleRowForDto),
+          previousFreshness: existing.locationFreshness as LocationFreshness,
+        };
+      });
+
+      await this.gpsIngestion.deleteVehicleSnapshotCache(vehicleId);
+      if (clearOutcome.previousFreshness !== LocationFreshness.UNKNOWN) {
+        this.gpsEvents.emitFreshnessChanged({
+          vehicleId,
+          deviceId: null,
+          previousFreshness: clearOutcome.previousFreshness,
+          nextFreshness: LocationFreshness.UNKNOWN,
+          lastGpsRecordedAt: null,
+          evaluatedAt: nowUtc,
+        });
+      }
+
+      return clearOutcome.dto;
+    }
+
+    const { latitude, longitude } = input;
+    if (latitude === 0 && longitude === 0) {
+      throw new BadRequestException({
+        errorCode: 'GPS_INVALID_COORDINATES',
+        message: 'لا يمكن تثبيت المركبة عند إحداثيات (0, 0)',
+      });
+    }
+
+    const manualZoneNameAr = input.zoneNameAr?.trim() || null;
+    const nextStatus: VehicleStatus | null = input.markActive ? 'ACTIVE' : null;
+    const prismaSource = sourceOverride as unknown as PrismaGpsSource;
+
+    const updatedDto = await this.prisma.$transaction(async (tx) => {
+      const existing = await this.lockAndRequireActiveVehicleInTx(
+        tx,
+        vehicleId,
+        'لا يمكن تحديث موقع مركبة مؤرشفة',
+      );
+
+      await this.gpsSql.insertGpsPosition(tx, {
+        vehicleId,
+        deviceId: null,
+        latitude,
+        longitude,
+        speedKmh: null,
+        headingDeg: null,
+        source: prismaSource,
+        freshnessAtIngest: LocationFreshness.LIVE,
+        isSpikeFlagged: false,
+        rawPayloadHash: null,
+        recordedAt: nowUtc,
+        receivedAt: nowUtc,
+      });
+
+      await this.gpsSql.updateVehicleManualPosition(tx, {
+        vehicleId,
+        latitude,
+        longitude,
+        recordedAt: nowUtc,
+        receivedAt: nowUtc,
+        source: prismaSource,
+        manualZoneNameAr,
+        isManualDispatchEnabled,
+        nextStatus,
+      });
+
+      const updated = await this.loadVehicleWithAssignmentInTx(tx, vehicleId);
+
+      await this.auditService.record(
+        {
+          actorUserId: actor.userId ?? null,
+          actorRole: actor.actorRole ?? null,
+          action: 'VEHICLE_MANUAL_LOCATION_UPDATED',
+          entityType: 'Vehicle',
+          entityId: vehicleId,
+          beforeState: {
+            status: existing.status,
+            lastLatitude: existing.lastLatitude,
+            lastLongitude: existing.lastLongitude,
+            locationFreshness: existing.locationFreshness,
+            positionSource: existing.positionSource ?? null,
+            manualZoneNameAr: existing.manualZoneNameAr ?? null,
+            isManualDispatchEnabled: existing.isManualDispatchEnabled ?? true,
+          },
+          afterState: {
+            status: updated.status,
+            lastLatitude: latitude,
+            lastLongitude: longitude,
+            locationFreshness: LocationFreshness.LIVE,
+            positionSource: sourceOverride,
+            manualZoneNameAr,
+            isManualDispatchEnabled: updated.isManualDispatchEnabled,
+            ...(normalizedNotes ? { notes: normalizedNotes } : {}),
+          },
+          ipAddress: actor.ipAddress ?? null,
+          userAgent: actor.userAgent ?? null,
+          traceId: actor.traceId ?? null,
+        },
+        tx,
+      );
+
+      return toVehicleWithAssignmentDto(updated as unknown as VehicleRowForDto);
+    });
+
+    await this.gpsIngestion.cacheManualVehicleSnapshot({
+      vehicleId,
+      deviceId: null,
+      externalDeviceId: null,
+      latitude,
+      longitude,
+      speedKmh: null,
+      headingDeg: null,
+      locationFreshness: LocationFreshness.LIVE,
+      source: sourceOverride,
+      recordedAt: nowUtc.toISOString(),
+      receivedAt: nowUtc.toISOString(),
+    });
+
+    this.gpsEvents.emitPositionUpdated({
+      vehicleId,
+      deviceId: null,
+      externalDeviceId: null,
+      latitude,
+      longitude,
+      speedKmh: null,
+      headingDeg: null,
+      locationFreshness: LocationFreshness.LIVE,
+      source: sourceOverride,
+      isSpikeFlagged: false,
+      recordedAt: nowUtc,
+      receivedAt: nowUtc,
+    });
+
+    return updatedDto;
+  }
+
+  private async lockAndRequireActiveVehicleInTx(
+    tx: Prisma.TransactionClient,
+    vehicleId: string,
+    archivedMessage: string,
+  ) {
+    await lockRowForUpdate(tx, 'vehicles', vehicleId);
+    const existing = await tx.vehicle.findUnique({
+      where: { id: vehicleId },
+      select: SAFE_VEHICLE_SELECT,
+    });
+    if (!existing) {
+      throw new NotFoundException({
+        errorCode: 'VEHICLE_NOT_FOUND',
+        message: 'المركبة غير موجودة',
+      });
+    }
+    if (existing.status === 'ARCHIVED' || existing.archivedAt !== null) {
+      throw new ConflictException({
+        errorCode: 'VEHICLE_ARCHIVED',
+        message: archivedMessage,
+      });
+    }
+    return existing;
+  }
+
+  private async loadVehicleWithAssignmentInTx(tx: Prisma.TransactionClient, vehicleId: string) {
+    const updated = await tx.vehicle.findUnique({
+      where: { id: vehicleId },
+      select: {
+        ...SAFE_VEHICLE_SELECT,
+        ...VEHICLE_WITH_CURRENT_ASSIGNMENT_INCLUDE,
+      },
+    });
+    if (!updated) {
+      throw new NotFoundException({
+        errorCode: 'VEHICLE_NOT_FOUND',
+        message: 'المركبة غير موجودة',
+      });
+    }
+    return updated;
   }
 
   private async assertAssignmentEligibleInTx(

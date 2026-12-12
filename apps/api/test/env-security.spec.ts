@@ -34,6 +34,32 @@ describe('Environment & Production Security Guards (env.ts)', () => {
     expect(parsed.cookieSecure).toBe(true);
   });
 
+  it('accepts GPS_PROVIDER=manual in production and defaults omitted production GPS_PROVIDER to manual', () => {
+    const explicitManual = validateEnv({
+      ...VALID_PROD_ENV,
+      GPS_PROVIDER: 'manual',
+    });
+    expect(explicitManual.gpsProvider).toBe('manual');
+
+    const uppercaseManual = validateEnv({
+      ...VALID_PROD_ENV,
+      GPS_PROVIDER: 'MANUAL',
+    });
+    expect(uppercaseManual.gpsProvider).toBe('manual');
+
+    const omittedProd = { ...VALID_PROD_ENV } as Record<string, string>;
+    delete omittedProd.GPS_PROVIDER;
+    const defaultedManual = validateEnv(omittedProd);
+    expect(defaultedManual.gpsProvider).toBe('manual');
+
+    expect(() =>
+      validateEnv({
+        ...VALID_PROD_ENV,
+        GPS_PROVIDER: 'unknown_provider',
+      }),
+    ).toThrow(/GPS_PROVIDER/);
+  });
+
   it('rejects GPS_PROVIDER=mock when NODE_ENV=production', () => {
     expect(() =>
       validateEnv({
@@ -621,7 +647,7 @@ describe('Phase 6 Static Security & Controller RBAC Audit', () => {
       totalApiTaggedCalls += res.taggedCalls;
       expect(res.violations, `Unsafe Prisma raw SQL in ${file}`).toEqual([]);
     }
-    expect(totalApiTaggedCalls).toBe(23);
+    expect(totalApiTaggedCalls).toBe(25);
 
     const workerFiles = walkSourceFiles(path.join(repoRoot, 'apps/worker/src'));
     expect(workerFiles.length).toBeGreaterThan(5);
@@ -693,8 +719,8 @@ describe('Phase 6 Static Security & Controller RBAC Audit', () => {
     }
 
     expect(totalControllerClasses).toBe(32);
-    expect(totalRoutes).toBe(96);
-    expect(protectedRoutes).toHaveLength(83);
+    expect(totalRoutes).toBe(98);
+    expect(protectedRoutes).toHaveLength(85);
     expect(orphanDecorators).toEqual([]);
     expect(unprotectedRoutes).toEqual([]);
     expect(publicRoutes.sort()).toEqual([

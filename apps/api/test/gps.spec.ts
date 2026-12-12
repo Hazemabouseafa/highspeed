@@ -8,7 +8,9 @@ import { Prisma } from '@prisma/client';
 import {
   GpsErrorCode,
   GpsSource,
+  LocationFreshness,
 } from '@smart-fleet/shared/enums';
+import { CAIRO_HUB_PRESETS } from '@smart-fleet/shared/contracts/gps';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module';
@@ -81,9 +83,27 @@ interface MockVehicleRow {
   lastGpsRecordedAt: Date | null;
   lastGpsReceivedAt: Date | null;
   locationFreshness: 'LIVE' | 'STALE' | 'OFFLINE' | 'UNKNOWN';
+  positionSource:
+    | 'ITRACK_WEBHOOK'
+    | 'ITRACK_POLL'
+    | 'MOCK_DEV'
+    | 'MANUAL_ADMIN'
+    | 'MANUAL_DRIVER'
+    | null;
+  manualZoneNameAr: string | null;
+  isManualDispatchEnabled: boolean;
   archivedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
+}
+
+interface MockTripRow {
+  id: string;
+  driverId: string | null;
+  vehicleId: string | null;
+  status: string;
+  scheduledDepartureAt: Date;
+  createdAt: Date;
 }
 
 interface MockVehicleAssignmentRow {
@@ -116,12 +136,12 @@ interface MockGpsDeviceRow {
 interface MockGpsPositionRow {
   id: string;
   vehicleId: string;
-  deviceId: string;
+  deviceId: string | null;
   latitude: number;
   longitude: number;
   speedKmh: number | null;
   headingDeg: number | null;
-  source: 'ITRACK_WEBHOOK' | 'ITRACK_POLL' | 'MOCK_DEV';
+  source: 'ITRACK_WEBHOOK' | 'ITRACK_POLL' | 'MOCK_DEV' | 'MANUAL_ADMIN' | 'MANUAL_DRIVER';
   freshnessAtIngest: 'LIVE' | 'STALE' | 'OFFLINE' | 'UNKNOWN';
   isSpikeFlagged: boolean;
   rawPayloadHash: string | null;
@@ -181,6 +201,7 @@ function createInMemoryGpsPrisma() {
   const drivers: MockDriverRow[] = [];
   const vehicles: MockVehicleRow[] = [];
   const vehicleAssignments: MockVehicleAssignmentRow[] = [];
+  const trips: MockTripRow[] = [];
   const gpsDevices: MockGpsDeviceRow[] = [];
   const gpsPositions: MockGpsPositionRow[] = [];
   const gpsProviderOutages: MockGpsProviderOutageRow[] = [];
@@ -445,6 +466,15 @@ function createInMemoryGpsPrisma() {
     }
     if (where.archivedAt === null && v.archivedAt !== null) return false;
     if (where.locationFreshness && v.locationFreshness !== where.locationFreshness) return false;
+    if (where.positionSource && typeof where.positionSource === 'object') {
+      const ps = where.positionSource as { in?: unknown[]; notIn?: unknown[] };
+      if (Array.isArray(ps.in) && !ps.in.includes(v.positionSource)) return false;
+      if (Array.isArray(ps.notIn) && ps.notIn.includes(v.positionSource)) return false;
+    }
+    if (where.NOT && typeof where.NOT === 'object') {
+      const notObj = where.NOT as Record<string, unknown>;
+      if (matchesVehicleWhere(v, notObj)) return false;
+    }
     if ('lastGpsRecordedAt' in where) {
       const expected = where.lastGpsRecordedAt;
       if (expected === null) {
@@ -541,7 +571,7 @@ function createInMemoryGpsPrisma() {
       gpsPositions.push({
         id,
         vehicleId: String(vehicleId),
-        deviceId: String(deviceId),
+        deviceId: deviceId === null || deviceId === undefined ? null : String(deviceId),
         latitude: lat,
         longitude: lng,
         speedKmh: speedKmh === null || speedKmh === undefined ? null : Number(speedKmh),
@@ -573,6 +603,77 @@ function createInMemoryGpsPrisma() {
   ): Promise<number> => {
     const sql = strings.join(' ? ');
 
+    if (sql.includes('UPDATE "vehicles"') && sql.includes('"last_latitude" = NULL')) {
+      const [isManualDispatchEnabled, vehicleId] = values;
+      const v = vehicles.find((item) => item.id === String(vehicleId));
+      if (!v) return 0;
+      v.lastLatitude = null;
+      v.lastLongitude = null;
+      v.lastSpeedKmh = null;
+      v.lastHeadingDeg = null;
+      v.lastGpsRecordedAt = null;
+      v.lastGpsReceivedAt = null;
+      v.positionSource = null;
+      v.manualZoneNameAr = null;
+      v.locationFreshness = 'UNKNOWN';
+      if (isManualDispatchEnabled !== null && isManualDispatchEnabled !== undefined) {
+        v.isManualDispatchEnabled = Boolean(isManualDispatchEnabled);
+      }
+      v.updatedAt = new Date();
+      return 1;
+    }
+
+    if (sql.includes('/* manual_position_update */') && sql.includes('"vehicles"')) {
+      const [
+        latitude,
+        longitude,
+        _ptLng,
+        _ptLat,
+        recordedAt,
+        receivedAt,
+        positionSource,
+        manualZoneNameAr,
+        isManualDispatchEnabled,
+        nextStatus,
+        vehicleId,
+      ] = values;
+      const lat = Number(latitude);
+      const lng = Number(longitude);
+      if (
+        !Number.isFinite(lat) ||
+        !Number.isFinite(lng) ||
+        lat < -90 ||
+        lat > 90 ||
+        lng < -180 ||
+        lng > 180 ||
+        (lat === 0 && lng === 0)
+      ) {
+        throw new Error('Check constraint vehicles_lat_lng_bounds_chk violated');
+      }
+      const v = vehicles.find((item) => item.id === String(vehicleId));
+      if (!v) return 0;
+      v.lastLatitude = lat;
+      v.lastLongitude = lng;
+      v.lastSpeedKmh = null;
+      v.lastHeadingDeg = null;
+      v.lastGpsRecordedAt = recordedAt instanceof Date ? recordedAt : new Date(String(recordedAt));
+      v.lastGpsReceivedAt = receivedAt instanceof Date ? receivedAt : new Date(String(receivedAt));
+      v.locationFreshness = 'LIVE';
+      v.positionSource = String(positionSource) as MockVehicleRow['positionSource'];
+      v.manualZoneNameAr =
+        manualZoneNameAr === null || manualZoneNameAr === undefined
+          ? null
+          : String(manualZoneNameAr);
+      if (isManualDispatchEnabled !== null && isManualDispatchEnabled !== undefined) {
+        v.isManualDispatchEnabled = Boolean(isManualDispatchEnabled);
+      }
+      if (nextStatus !== null && nextStatus !== undefined) {
+        v.status = String(nextStatus) as MockVehicleRow['status'];
+      }
+      v.updatedAt = new Date();
+      return 1;
+    }
+
     if (sql.includes('UPDATE "vehicles"') && sql.includes('"last_latitude"')) {
       const [
         latitude,
@@ -584,6 +685,7 @@ function createInMemoryGpsPrisma() {
         recordedAt,
         receivedAt,
         locationFreshness,
+        positionSource,
         vehicleId,
         guardRecordedAt,
       ] = values;
@@ -623,6 +725,9 @@ function createInMemoryGpsPrisma() {
       v.lastGpsRecordedAt = recDate;
       v.lastGpsReceivedAt = receivedAt instanceof Date ? receivedAt : new Date(String(receivedAt));
       v.locationFreshness = String(locationFreshness) as MockVehicleRow['locationFreshness'];
+      if (positionSource !== null && positionSource !== undefined) {
+        v.positionSource = String(positionSource) as MockVehicleRow['positionSource'];
+      }
       v.updatedAt = new Date();
       return 1;
     }
@@ -636,6 +741,7 @@ function createInMemoryGpsPrisma() {
       drivers,
       vehicles,
       vehicleAssignments,
+      trips,
       gpsDevices,
       gpsPositions,
       gpsProviderOutages,
@@ -766,6 +872,94 @@ function createInMemoryGpsPrisma() {
               },
             };
           }),
+      ),
+    },
+    driver: {
+      findUnique: vi.fn(
+        async ({
+          where,
+          include,
+          select,
+        }: {
+          where: { id?: string; userId?: string };
+          include?: Record<string, unknown>;
+          select?: Record<string, unknown>;
+        }) => {
+          const found =
+            drivers.find(
+              (d) => (where.id && d.id === where.id) || (where.userId && d.userId === where.userId),
+            ) ?? null;
+          if (!found) return null;
+          const out: Record<string, unknown> = { ...found };
+          const userCfg = include?.user ?? select?.user;
+          if (userCfg) {
+            const u = users.find((item) => item.id === found.userId) ?? null;
+            const cfg = typeof userCfg === 'object' ? (userCfg as { select?: Record<string, unknown> }) : undefined;
+            out.user = u ? (cfg?.select ? applySelect({ ...u }, cfg.select) : { ...u }) : null;
+          }
+          const assignCfg = include?.vehicleAssignments ?? select?.vehicleAssignments;
+          if (assignCfg) {
+            const cfg =
+              typeof assignCfg === 'object'
+                ? (assignCfg as {
+                    where?: { isCurrent?: boolean };
+                    take?: number;
+                    include?: { vehicle?: { select?: Record<string, unknown> } };
+                  })
+                : undefined;
+            let matched = vehicleAssignments.filter((a) => a.driverId === found.id);
+            if (cfg?.where?.isCurrent !== undefined) {
+              matched = matched.filter((a) => a.isCurrent === cfg.where?.isCurrent);
+            }
+            if (cfg?.take !== undefined) matched = matched.slice(0, cfg.take);
+            out.vehicleAssignments = matched.map((a) => {
+              const aOut: Record<string, unknown> = { ...a };
+              if (cfg?.include?.vehicle) {
+                const v = vehicles.find((item) => item.id === a.vehicleId) ?? null;
+                aOut.vehicle = v
+                  ? cfg.include.vehicle.select
+                    ? applySelect({ ...v }, cfg.include.vehicle.select)
+                    : { ...v }
+                  : null;
+              }
+              return aOut;
+            });
+          }
+          return select ? applySelect(out, select) : out;
+        },
+      ),
+    },
+    trip: {
+      findFirst: vi.fn(
+        async ({
+          where,
+          select,
+        }: {
+          where?: {
+            driverId?: string;
+            status?: { in?: string[] };
+            vehicleId?: { not?: null };
+            vehicle?: { archivedAt?: null; status?: { not?: string } };
+          };
+          select?: Record<string, unknown>;
+        } = {}) => {
+          const matched = trips
+            .filter((t) => {
+              if (where?.driverId && t.driverId !== where.driverId) return false;
+              if (where?.status?.in && !where.status.in.includes(t.status)) return false;
+              if (where?.vehicleId?.not === null && t.vehicleId === null) return false;
+              if (where?.vehicle) {
+                const v = t.vehicleId ? vehicles.find((item) => item.id === t.vehicleId) : null;
+                if (!v) return false;
+                if (where.vehicle.archivedAt === null && v.archivedAt !== null) return false;
+                if (where.vehicle.status?.not && v.status === where.vehicle.status.not) return false;
+              }
+              return true;
+            })
+            .sort((a, b) => a.scheduledDepartureAt.getTime() - b.scheduledDepartureAt.getTime());
+          const first = matched[0] ?? null;
+          return first ? (select ? applySelect({ ...first }, select) : { ...first }) : null;
+        },
       ),
     },
     vehicle: {
@@ -1249,6 +1443,9 @@ function addVehicleToState(
     lastGpsRecordedAt: null,
     lastGpsReceivedAt: null,
     locationFreshness: 'UNKNOWN',
+    positionSource: null,
+    manualZoneNameAr: null,
+    isManualDispatchEnabled: true,
     archivedAt: null,
     createdAt: now,
     updatedAt: now,
@@ -2522,5 +2719,358 @@ describe('GpsModule, MockGpsProvider, ITrackGpsAdapter & Readiness GPS Telemetry
       .expect(503);
     expect(res.body.statusCode).toBe(503);
     expect(res.body.errorCode).toBe('GPS_PROVIDER_UNCONFIGURED');
+  });
+
+  it('supports PATCH /admin/vehicles/:id/manual-location pinning & clearing with RBAC, audit logs, cache, and realtime emission', async () => {
+    const booted = await bootFullApp({ GPS_PROVIDER: 'manual' });
+    const { admin, driver, customer } = await seedActors(booted, prisma);
+    const gpsEvents = booted.get(GpsEventsService);
+    const vehicle = addVehicleToState(prisma, {
+      fleetCode: 'FLT-PIN-1',
+      status: 'MAINTENANCE',
+    });
+
+    const emittedUpdates: Array<Record<string, unknown>> = [];
+    const emittedFreshness: Array<Record<string, unknown>> = [];
+    gpsEvents.onPositionUpdated((evt) => {
+      emittedUpdates.push(evt as unknown as Record<string, unknown>);
+    });
+    gpsEvents.onFreshnessChanged((evt) => {
+      emittedFreshness.push(evt as unknown as Record<string, unknown>);
+    });
+
+    // Unauthenticated & non-ADMIN rejected
+    await request(booted.getHttpServer())
+      .patch(`/api/v1/admin/vehicles/${vehicle.id}/manual-location`)
+      .send({ latitude: 30.0561, longitude: 31.3301 })
+      .expect(401);
+    for (const actor of [driver, customer]) {
+      await request(booted.getHttpServer())
+        .patch(`/api/v1/admin/vehicles/${vehicle.id}/manual-location`)
+        .set('Authorization', `Bearer ${actor.token}`)
+        .send({ latitude: 30.0561, longitude: 31.3301 })
+        .expect(403);
+    }
+
+    // Null Island rejected
+    await request(booted.getHttpServer())
+      .patch(`/api/v1/admin/vehicles/${vehicle.id}/manual-location`)
+      .set('Authorization', `Bearer ${admin.token}`)
+      .send({ latitude: 0, longitude: 0 })
+      .expect(400);
+
+    // Pin coords with zoneNameAr & markActive
+    const pinRes = await request(booted.getHttpServer())
+      .patch(`/api/v1/admin/vehicles/${vehicle.id}/manual-location`)
+      .set('Authorization', `Bearer ${admin.token}`)
+      .send({
+        latitude: 30.0561,
+        longitude: 31.3301,
+        zoneNameAr: 'مدينة نصر',
+        markActive: true,
+        isManualDispatchEnabled: true,
+        notes: 'تثبيت نقطة تشغيل يدوية',
+      })
+      .expect(200);
+
+    expect(pinRes.body.id).toBe(vehicle.id);
+    expect(pinRes.body.status).toBe('ACTIVE');
+    expect(pinRes.body.lastLatitude).toBeCloseTo(30.0561, 4);
+    expect(pinRes.body.lastLongitude).toBeCloseTo(31.3301, 4);
+    expect(pinRes.body.locationFreshness).toBe('LIVE');
+    expect(pinRes.body.positionSource).toBe(GpsSource.MANUAL_ADMIN);
+    expect(pinRes.body.manualZoneNameAr).toBe('مدينة نصر');
+    expect(pinRes.body.isManualDispatchEnabled).toBe(true);
+    expect(pinRes.body.telemetryMode).toBe('MANUAL');
+
+    // GPSPosition row written with nullable deviceId = null & source = MANUAL_ADMIN
+    const insertedPos = prisma._state.gpsPositions.find((p) => p.vehicleId === vehicle.id);
+    expect(insertedPos).toBeDefined();
+    expect(insertedPos?.deviceId).toBeNull();
+    expect(insertedPos?.source).toBe(GpsSource.MANUAL_ADMIN);
+
+    // AuditLog + Redis snapshot + post-commit realtime event
+    expect(
+      prisma._state.auditLogs.some(
+        (a) => a.action === 'VEHICLE_MANUAL_LOCATION_UPDATED' && a.entityId === vehicle.id,
+      ),
+    ).toBe(true);
+    expect(redisMock.store.has(`gps:vehicle:latest:${vehicle.id}`)).toBe(true);
+    expect(emittedUpdates).toHaveLength(1);
+    expect(emittedUpdates[0]).toMatchObject({
+      vehicleId: vehicle.id,
+      deviceId: null,
+      externalDeviceId: null,
+      latitude: 30.0561,
+      longitude: 31.3301,
+      locationFreshness: LocationFreshness.LIVE,
+      source: GpsSource.MANUAL_ADMIN,
+    });
+
+    // Clear location resets position, source, zone, freshness = UNKNOWN, deletes cache, logs audit
+    const clearRes = await request(booted.getHttpServer())
+      .patch(`/api/v1/admin/vehicles/${vehicle.id}/manual-location`)
+      .set('Authorization', `Bearer ${admin.token}`)
+      .send({
+        clearLocation: true,
+        isManualDispatchEnabled: false,
+        notes: 'إلغاء التثبيت بعد الصيانة',
+      })
+      .expect(200);
+
+    expect(clearRes.body.lastLatitude).toBeNull();
+    expect(clearRes.body.lastLongitude).toBeNull();
+    expect(clearRes.body.positionSource).toBeNull();
+    expect(clearRes.body.manualZoneNameAr).toBeNull();
+    expect(clearRes.body.locationFreshness).toBe('UNKNOWN');
+    expect(clearRes.body.isManualDispatchEnabled).toBe(false);
+    expect(clearRes.body.telemetryMode).toBe('UNPINNED');
+    expect(redisMock.store.has(`gps:vehicle:latest:${vehicle.id}`)).toBe(false);
+    expect(
+      prisma._state.auditLogs.some(
+        (a) => a.action === 'VEHICLE_MANUAL_LOCATION_CLEARED' && a.entityId === vehicle.id,
+      ),
+    ).toBe(true);
+    expect(emittedFreshness.some((f) => f.nextFreshness === LocationFreshness.UNKNOWN)).toBe(true);
+  });
+
+  it('supports PATCH /driver/me/vehicle/location with trip-first vehicle resolution, hub presets, anti-spoofing, and 409/403 guards', async () => {
+    const booted = await bootFullApp({ GPS_PROVIDER: 'manual' });
+    const passwordService = booted.get(PasswordService);
+    const hash = await passwordService.hashPassword('StrongPass!2026');
+
+    const createDriverAndLogin = async (email: string, phone: string, driverStatus: 'ACTIVE' | 'OFF_DUTY' = 'ACTIVE') => {
+      const user = await prisma.user.create({
+        data: {
+          email,
+          phone,
+          passwordHash: hash,
+          fullName: `Driver ${email}`,
+          primaryRole: 'DRIVER',
+          status: 'ACTIVE',
+        },
+      });
+      const driverRow: MockDriverRow = {
+        id: randomUUID(),
+        userId: user.id as string,
+        licenseNumber: `LIC-${Math.floor(10000 + Math.random() * 89999)}`,
+        licenseExpiryAt: new Date(Date.now() + 86_400_000 * 365),
+        nationalIdLast4: '1234',
+        status: driverStatus,
+        isAvailableForFlexible: true,
+        notes: null,
+        archivedAt: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
+      prisma._state.drivers.push(driverRow);
+      const loginRes = await request(booted.getHttpServer())
+        .post('/api/v1/auth/login')
+        .send({ identifier: email, password: 'StrongPass!2026' })
+        .expect(200);
+      return { userId: user.id as string, driverRow, token: loginRes.body.accessToken as string };
+    };
+
+    const { admin, customer } = await seedActors(booted, prisma);
+    const assignedDriver = await createDriverAndLogin('drv.checkin@smartfleet.eg', '+201055551111', 'ACTIVE');
+    const unassignedDriver = await createDriverAndLogin('drv.idle@smartfleet.eg', '+201055552222', 'ACTIVE');
+    const offDutyDriver = await createDriverAndLogin('drv.offduty@smartfleet.eg', '+201055553333', 'OFF_DUTY');
+
+    const standingVehicle = addVehicleToState(prisma, { fleetCode: 'FLT-STAND-1' });
+    const tripVehicle = addVehicleToState(prisma, { fleetCode: 'FLT-TRIP-1' });
+    const victimVehicle = addVehicleToState(prisma, { fleetCode: 'FLT-VICTIM-1' });
+
+    prisma._state.vehicleAssignments.push({
+      id: randomUUID(),
+      vehicleId: standingVehicle.id,
+      driverId: assignedDriver.driverRow.id,
+      assignedByUserId: admin.userId,
+      assignedAt: new Date(),
+      unassignedAt: null,
+      isCurrent: true,
+      notes: null,
+      createdAt: new Date(),
+    });
+    prisma._state.vehicleAssignments.push({
+      id: randomUUID(),
+      vehicleId: victimVehicle.id,
+      driverId: offDutyDriver.driverRow.id,
+      assignedByUserId: admin.userId,
+      assignedAt: new Date(),
+      unassignedAt: null,
+      isCurrent: true,
+      notes: null,
+      createdAt: new Date(),
+    });
+
+    // CUSTOMER & ADMIN cannot invoke driver check-in
+    for (const actor of [customer, admin]) {
+      await request(booted.getHttpServer())
+        .patch('/api/v1/driver/me/vehicle/location')
+        .set('Authorization', `Bearer ${actor.token}`)
+        .send({ hubCode: 'RAMSES' })
+        .expect(403);
+    }
+
+    // Off-duty driver rejected
+    await request(booted.getHttpServer())
+      .patch('/api/v1/driver/me/vehicle/location')
+      .set('Authorization', `Bearer ${offDutyDriver.token}`)
+      .send({ hubCode: 'RAMSES' })
+      .expect(403);
+
+    // Unassigned driver receives 409 Conflict
+    const idleRes = await request(booted.getHttpServer())
+      .patch('/api/v1/driver/me/vehicle/location')
+      .set('Authorization', `Bearer ${unassignedDriver.token}`)
+      .send({ hubCode: 'RAMSES' })
+      .expect(409);
+    expect(idleRes.body.errorCode).toBe('DRIVER_NO_ACTIVE_VEHICLE');
+
+    // Standing assignment check-in with Cairo hub preset + spoofed vehicleId ignored
+    const ramses = CAIRO_HUB_PRESETS.find((h) => h.code === 'RAMSES')!;
+    const standingRes = await request(booted.getHttpServer())
+      .patch('/api/v1/driver/me/vehicle/location')
+      .set('Authorization', `Bearer ${assignedDriver.token}`)
+      .send({
+        hubCode: 'RAMSES',
+        vehicleId: victimVehicle.id, // Attempted IDOR spoof must be ignored
+        notes: 'وصلت موقف رمسيس',
+      })
+      .expect(200);
+
+    expect(standingRes.body.id).toBe(standingVehicle.id);
+    expect(standingRes.body.lastLatitude).toBeCloseTo(ramses.latitude, 4);
+    expect(standingRes.body.lastLongitude).toBeCloseTo(ramses.longitude, 4);
+    expect(standingRes.body.positionSource).toBe(GpsSource.MANUAL_DRIVER);
+    expect(standingRes.body.manualZoneNameAr).toBe(ramses.nameAr);
+    expect(victimVehicle.lastLatitude).toBeNull();
+
+    // When driver has an active Trip (IN_PROGRESS), trip vehicle takes precedence over standing assignment
+    prisma._state.trips.push({
+      id: randomUUID(),
+      driverId: assignedDriver.driverRow.id,
+      vehicleId: tripVehicle.id,
+      status: 'IN_PROGRESS',
+      scheduledDepartureAt: new Date(Date.now() + 600_000),
+      createdAt: new Date(),
+    });
+
+    const gpsCheckInRes = await request(booted.getHttpServer())
+      .patch('/api/v1/driver/me/vehicle/location')
+      .set('Authorization', `Bearer ${assignedDriver.token}`)
+      .send({
+        useDeviceGps: true,
+        latitude: 30.0131,
+        longitude: 31.2089,
+        accuracyMeters: 15,
+        zoneNameAr: 'ميدان الجيزة',
+        vehicleId: victimVehicle.id,
+      })
+      .expect(200);
+
+    expect(gpsCheckInRes.body.id).toBe(tripVehicle.id);
+    expect(gpsCheckInRes.body.lastLatitude).toBeCloseTo(30.0131, 4);
+    expect(gpsCheckInRes.body.lastLongitude).toBeCloseTo(31.2089, 4);
+    expect(gpsCheckInRes.body.positionSource).toBe(GpsSource.MANUAL_DRIVER);
+    expect(gpsCheckInRes.body.manualZoneNameAr).toBe('ميدان الجيزة');
+    expect(victimVehicle.lastLatitude).toBeNull();
+  });
+
+  it('keeps manual pins LIVE indefinitely during staleness sweeps and live position queries while expiring hardware fixes', async () => {
+    const booted = await bootFullApp({ GPS_PROVIDER: 'manual' });
+    const { admin } = await seedActors(booted, prisma);
+    const ingestion = booted.get(GpsIngestionService);
+
+    const oldDate = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000); // 14 days ago
+    const manualAdminVehicle = addVehicleToState(prisma, {
+      fleetCode: 'FLT-MAN-ADM',
+      lastLatitude: 30.05,
+      lastLongitude: 31.25,
+      lastGpsRecordedAt: oldDate,
+      lastGpsReceivedAt: oldDate,
+      locationFreshness: 'LIVE',
+      positionSource: GpsSource.MANUAL_ADMIN,
+      manualZoneNameAr: 'مدينة نصر',
+    });
+    const manualDriverVehicle = addVehicleToState(prisma, {
+      fleetCode: 'FLT-MAN-DRV',
+      lastLatitude: 30.06,
+      lastLongitude: 31.24,
+      lastGpsRecordedAt: oldDate,
+      lastGpsReceivedAt: oldDate,
+      locationFreshness: 'LIVE',
+      positionSource: GpsSource.MANUAL_DRIVER,
+      manualZoneNameAr: 'رمسيس',
+    });
+    const hardwareVehicle = addVehicleToState(prisma, {
+      fleetCode: 'FLT-HW-OLD',
+      lastLatitude: 30.07,
+      lastLongitude: 31.23,
+      lastGpsRecordedAt: oldDate,
+      lastGpsReceivedAt: oldDate,
+      locationFreshness: 'LIVE',
+      positionSource: GpsSource.ITRACK_POLL,
+    });
+
+    const sweepRes = await ingestion.sweepStaleness(new Date());
+    expect(sweepRes.transitions).toHaveLength(1);
+    expect(sweepRes.transitionedToOffline).toBe(1);
+    expect(manualAdminVehicle.locationFreshness).toBe('LIVE');
+    expect(manualDriverVehicle.locationFreshness).toBe('LIVE');
+    expect(hardwareVehicle.locationFreshness).toBe('OFFLINE');
+
+    const liveRes = await request(booted.getHttpServer())
+      .get('/api/v1/admin/gps/positions/live')
+      .set('Authorization', `Bearer ${admin.token}`)
+      .expect(200);
+
+    const items = liveRes.body.items as Array<Record<string, unknown>>;
+    const adminItem = items.find((i) => i.vehicleId === manualAdminVehicle.id);
+    const driverItem = items.find((i) => i.vehicleId === manualDriverVehicle.id);
+    const hwItem = items.find((i) => i.vehicleId === hardwareVehicle.id);
+
+    expect(adminItem?.locationFreshness).toBe('LIVE');
+    expect(adminItem?.positionSource).toBe(GpsSource.MANUAL_ADMIN);
+    expect(adminItem?.telemetryMode).toBe('MANUAL');
+    expect(driverItem?.locationFreshness).toBe('LIVE');
+    expect(driverItem?.positionSource).toBe(GpsSource.MANUAL_DRIVER);
+    expect(driverItem?.telemetryMode).toBe('MANUAL');
+    expect(hwItem?.locationFreshness).toBe('OFFLINE');
+    expect(hwItem?.telemetryMode).toBe('GPS');
+  });
+
+  it('reports healthy MANUAL_OPERATIONS_MODE telemetry and returns 409 GPS_PROVIDER_MANUAL_MODE on external poll/webhook in manual mode', async () => {
+    const booted = await bootFullApp({ GPS_PROVIDER: 'manual' });
+    const { admin } = await seedActors(booted, prisma);
+    const gpsService = booted.get(GpsService);
+
+    const readiness = await gpsService.getReadinessTelemetry();
+    expect(readiness.provider).toBe('manual');
+    expect(readiness.configured).toBe(true);
+    expect(readiness.healthy).toBe(true);
+    expect(readiness.circuitState).toBe('CLOSED');
+    expect(readiness.reasonCode).toBe('MANUAL_OPERATIONS_MODE');
+
+    const healthRes = await request(booted.getHttpServer())
+      .get('/api/v1/admin/gps/health')
+      .set('Authorization', `Bearer ${admin.token}`)
+      .expect(200);
+    expect(healthRes.body.provider).toBe('manual');
+    expect(healthRes.body.healthy).toBe(true);
+
+    const pollRes = await request(booted.getHttpServer())
+      .post('/api/v1/admin/gps/poll-now')
+      .set('Authorization', `Bearer ${admin.token}`)
+      .expect(409);
+    expect(pollRes.body.errorCode).toBe(GpsErrorCode.GPS_PROVIDER_MANUAL_MODE);
+    expect(prisma._state.gpsProviderOutages).toHaveLength(0);
+
+    await expect(
+      gpsService.ingestProviderWebhook({ payload: {}, nowUtc: new Date() }),
+    ).rejects.toMatchObject({
+      status: 409,
+    });
+    expect(prisma._state.gpsProviderOutages).toHaveLength(0);
   });
 });

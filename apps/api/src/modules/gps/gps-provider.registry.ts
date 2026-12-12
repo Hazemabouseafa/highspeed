@@ -8,11 +8,13 @@ import {
   type GpsProviderConfigStatus,
 } from './gps-provider.interface';
 import { ITrackGpsAdapter } from './providers/itrack-gps.adapter';
+import { ManualGpsProvider } from './providers/manual-gps.provider';
 import { MockGpsProvider } from './providers/mock-gps.provider';
 
 @Injectable()
 export class GpsProviderRegistry {
   constructor(
+    @Inject(ManualGpsProvider) private readonly manualProvider: ManualGpsProvider,
     @Inject(MockGpsProvider) private readonly mockProvider: MockGpsProvider,
     @Inject(ITrackGpsAdapter) private readonly itrackAdapter: ITrackGpsAdapter,
     @Optional()
@@ -22,11 +24,14 @@ export class GpsProviderRegistry {
 
   getConfiguredProviderKey(): GpsProviderMode {
     const fromConfig = this.configService?.get('gpsProvider', { infer: true });
-    if (fromConfig === 'mock' || fromConfig === 'itrack') {
+    if (fromConfig === 'manual' || fromConfig === 'mock' || fromConfig === 'itrack') {
       return fromConfig;
     }
 
     const raw = process.env.GPS_PROVIDER?.trim().toLowerCase();
+    if (raw === 'manual') {
+      return 'manual';
+    }
     if (raw === 'itrack') {
       return 'itrack';
     }
@@ -51,6 +56,16 @@ export class GpsProviderRegistry {
 
   getConfigStatus(): GpsProviderConfigStatus {
     const providerKey = this.getConfiguredProviderKey();
+    if (providerKey === 'manual') {
+      return {
+        provider: 'manual',
+        configured: true,
+        contractFinalized: true,
+        missingKeys: [],
+        reasonCode: 'MANUAL_OPERATIONS_MODE',
+      };
+    }
+
     if (providerKey === 'mock') {
       const allowed = this.mockProvider.isAllowedInCurrentEnv();
       return {
@@ -74,6 +89,9 @@ export class GpsProviderRegistry {
 
   getProvider(providerKey: string): GpsProviderAdapter {
     const normalized = providerKey.trim().toLowerCase();
+    if (normalized === 'manual') {
+      return this.manualProvider;
+    }
     if (normalized === 'mock') {
       this.mockProvider.assertAllowedInCurrentEnv();
       return this.mockProvider;

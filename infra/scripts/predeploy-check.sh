@@ -85,6 +85,8 @@ fi
 gps_provider_lc="$(printf '%s' "${GPS_PROVIDER:-}" | tr '[:upper:]' '[:lower:]')"
 if [ "${NODE_ENV:-}" = "production" ] && [ "${gps_provider_lc}" = "mock" ]; then
   fail "GPS_PROVIDER=mock is strictly forbidden when NODE_ENV=production."
+elif [ "${gps_provider_lc}" != "manual" ] && [ "${gps_provider_lc}" != "itrack" ]; then
+  fail "GPS_PROVIDER must be 'manual' or 'itrack' in production (got '${GPS_PROVIDER:-}')."
 fi
 
 if [ "${APP_TIMEZONE:-}" != "Africa/Cairo" ]; then

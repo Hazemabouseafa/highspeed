@@ -8,8 +8,8 @@ export const REDIS_GPS_LATEST_TTL_SECONDS = 3600;
 
 export interface CachedVehicleGpsSnapshot {
   vehicleId: string;
-  deviceId: string;
-  externalDeviceId: string;
+  deviceId: string | null;
+  externalDeviceId: string | null;
   latitude: number;
   longitude: number;
   speedKmh: number | null;
@@ -23,8 +23,8 @@ export interface CachedVehicleGpsSnapshot {
 export interface GpsPositionUpdatedRealtimeEvent {
   type: 'gps.position.updated';
   vehicleId: string;
-  deviceId: string;
-  externalDeviceId: string;
+  deviceId: string | null;
+  externalDeviceId: string | null;
   latitude: number;
   longitude: number;
   speedKmh: number | null;

@@ -12,7 +12,12 @@ import type {
 import { GpsErrorCode, GpsSource, LocationFreshness } from '@smart-fleet/shared/enums';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { QueryResultRow, SqlPool, SqlPoolClient, SqlQueryResult } from '../src/common/db';
-import { REDIS_GPS_LATEST_KEY_PREFIX, REDIS_REALTIME_CHANNEL } from '../src/common/events';
+import {
+  REDIS_GPS_LATEST_KEY_PREFIX,
+  REDIS_REALTIME_CHANNEL,
+  publishRealtimeEvent,
+  writeVehicleSnapshotCache,
+} from '../src/common/events';
 import { validateWorkerEnv } from '../src/config/env';
 import { WorkerHealthServer, touchHeartbeat } from '../src/health';
 import { runExpirySweepJob } from '../src/jobs/expiry-sweep.processor';
@@ -21,7 +26,9 @@ import { runGpsPollJob } from '../src/jobs/gps-poll.processor';
 import { runGpsRetentionPrunerJob } from '../src/jobs/gps-retention-pruner.processor';
 import { runGpsStalenessSweepJob } from '../src/jobs/gps-staleness-sweep.processor';
 import { WorkerITrackGpsAdapter } from '../src/providers/itrack-gps.adapter';
+import { WorkerManualGpsAdapter } from '../src/providers/manual-gps.adapter';
 import { WorkerMockGpsAdapter } from '../src/providers/mock-gps.adapter';
+import { WorkerGpsProviderRegistry } from '../src/providers/provider-registry';
 import { WorkerGpsProviderError } from '../src/providers/worker-gps-provider';
 import { CircuitBreaker } from '../src/resilience/circuit-breaker';
 import { TokenBucketRateLimiter } from '../src/resilience/rate-limiter';
@@ -1635,5 +1642,189 @@ describe('Task 3.2 — Worker Health HTTP Server, Heartbeat & Schedule Registry'
     } finally {
       await verifyServer.close();
     }
+  });
+});
+
+describe('Task 2 — Worker Manual Operations Mode, Schedules, Nullable Device & Sweep/Pruner Guards', () => {
+  it('accepts GPS_PROVIDER=manual in production and defaults omitted production GPS_PROVIDER to manual while rejecting mock', () => {
+    const baseProd = {
+      NODE_ENV: 'production',
+      DATABASE_URL: 'postgresql://fleet_prod:StrongRandomPass_98765@postgres:5432/smart_fleet_prod',
+      REDIS_URL: 'redis://:StrongRandomRedisPass_98765@redis:6379',
+      APP_TIMEZONE: 'Africa/Cairo',
+      DEFAULT_CURRENCY: 'EGP',
+    };
+
+    expect(validateWorkerEnv({ ...baseProd, GPS_PROVIDER: 'manual' }).gpsProvider).toBe('manual');
+    expect(validateWorkerEnv({ ...baseProd }).gpsProvider).toBe('manual');
+    expect(() => validateWorkerEnv({ ...baseProd, GPS_PROVIDER: 'mock' })).toThrow(/GPS_PROVIDER=mock/i);
+  });
+
+  it('skips gps-poll schedule in manual mode, reports healthy MANUAL_OPERATIONS_MODE, and rejects polling with GPS_PROVIDER_MANUAL_MODE', async () => {
+    const manualEnv = validateWorkerEnv({
+      NODE_ENV: 'production',
+      DATABASE_URL: 'postgresql://fleet_prod:StrongRandomPass_98765@postgres:5432/smart_fleet_prod',
+      REDIS_URL: 'redis://:StrongRandomRedisPass_98765@redis:6379',
+      APP_TIMEZONE: 'Africa/Cairo',
+      DEFAULT_CURRENCY: 'EGP',
+      GPS_PROVIDER: 'manual',
+    });
+
+    const registry = new WorkerGpsProviderRegistry(manualEnv);
+    const configStatus = registry.getConfigStatus();
+    expect(configStatus.provider).toBe('manual');
+    expect(configStatus.configured).toBe(true);
+    expect(configStatus.reasonCode).toBe('MANUAL_OPERATIONS_MODE');
+
+    const adapter = registry.getActiveProvider();
+    expect(adapter).toBeInstanceOf(WorkerManualGpsAdapter);
+    const health = await adapter.healthCheck();
+    expect(health.provider).toBe('manual');
+    expect(health.healthy).toBe(true);
+    expect(health.circuitState).toBe('CLOSED');
+
+    await expect(adapter.fetchLatestPositions()).rejects.toMatchObject({
+      errorCode: GpsErrorCode.GPS_PROVIDER_MANUAL_MODE,
+    });
+
+    const schedules = buildWorkerSchedules(manualEnv, adapter.getCapabilities(), configStatus.configured);
+    const queueNames = schedules.map((s) => s.queueName);
+    expect(queueNames).not.toContain(WORKER_QUEUE_NAMES.GPS_POLL);
+    expect(queueNames).toContain(WORKER_QUEUE_NAMES.GPS_STALENESS_SWEEP);
+    expect(queueNames).toContain(WORKER_QUEUE_NAMES.FIXED_TRIP_SCHEDULER);
+    expect(queueNames).toContain(WORKER_QUEUE_NAMES.GPS_RETENTION_PRUNER);
+    expect(queueNames).toContain(WORKER_QUEUE_NAMES.EXPIRY_SWEEP);
+  });
+
+  it('never decays MANUAL_ADMIN/MANUAL_DRIVER in gps-staleness-sweep and excludes manual history in gps-retention-pruner', async () => {
+    const nowUtc = new Date('2026-12-12T12:00:00.000Z');
+    const oldRecordedAt = new Date('2026-12-01T12:00:00.000Z');
+    const manualAdminVehicleId = '11111111-1111-4111-8111-111111111111';
+    const manualDriverVehicleId = '22222222-2222-4222-8222-222222222222';
+    const hardwareVehicleId = '33333333-3333-4333-8333-333333333333';
+
+    const updatedVehicleIds: string[] = [];
+    const { pool, queries } = createMockSqlPool((sql, params) => {
+      if (sql.includes('FROM "system_settings"')) return { rows: [], rowCount: 0 };
+      if (sql.includes('FROM "vehicles" v') && sql.includes('LEFT JOIN "gps_devices"')) {
+        return {
+          rows: [
+            {
+              vehicle_id: manualAdminVehicleId,
+              last_gps_recorded_at: oldRecordedAt,
+              location_freshness: 'LIVE',
+              position_source: 'MANUAL_ADMIN',
+              device_id: null,
+              device_last_freshness: null,
+            },
+            {
+              vehicle_id: manualDriverVehicleId,
+              last_gps_recorded_at: oldRecordedAt,
+              location_freshness: 'LIVE',
+              position_source: 'MANUAL_DRIVER',
+              device_id: null,
+              device_last_freshness: null,
+            },
+            {
+              vehicle_id: hardwareVehicleId,
+              last_gps_recorded_at: oldRecordedAt,
+              location_freshness: 'LIVE',
+              position_source: 'ITRACK_POLL',
+              device_id: null,
+              device_last_freshness: null,
+            },
+          ],
+          rowCount: 3,
+        };
+      }
+      if (sql.includes('FOR UPDATE')) return { rows: [{ id: params[0] }], rowCount: 1 };
+      if (sql.includes('UPDATE "vehicles"')) {
+        updatedVehicleIds.push(String(params[0]));
+        return { rows: [{ id: params[0] }], rowCount: 1 };
+      }
+      if (sql.includes('DELETE FROM "gps_positions"') || sql.includes('WITH expired AS')) {
+        return { rows: [], rowCount: 0 };
+      }
+      return { rows: [], rowCount: 0 };
+    });
+
+    const redis = createMockRedis();
+    const sweepRes = await runGpsStalenessSweepJob({ db: pool, redis: redis.client, nowUtc });
+
+    expect(updatedVehicleIds).toEqual([hardwareVehicleId]);
+    expect(sweepRes.transitions).toHaveLength(1);
+    expect(sweepRes.transitions[0]?.vehicleId).toBe(hardwareVehicleId);
+    const selectQuery = queries.find((q) => q.sql.includes('FROM "vehicles" v'))?.sql ?? '';
+    expect(selectQuery).toContain("NOT IN ('MANUAL_ADMIN', 'MANUAL_DRIVER')");
+    const updateQuery = queries.find((q) => q.sql.includes('UPDATE "vehicles"'))?.sql ?? '';
+    expect(updateQuery).toContain("NOT IN ('MANUAL_ADMIN', 'MANUAL_DRIVER')");
+
+    await runGpsRetentionPrunerJob({ db: pool, retentionDays: 30, nowUtc });
+    const pruneQuery = queries.find((q) => q.sql.includes('WITH expired AS'))?.sql ?? '';
+    expect(pruneQuery).toContain("NOT IN ('MANUAL_ADMIN', 'MANUAL_DRIVER')");
+  });
+
+  it('supports nullable deviceId and externalDeviceId in WorkerCachedGpsSnapshot and realtime events, and skips external poll in manual mode', async () => {
+    const nowUtc = new Date('2026-12-12T12:05:00.000Z');
+    const vehicleId = '44444444-4444-4444-8444-444444444444';
+    const redis = createMockRedis();
+
+    const cachedOk = await writeVehicleSnapshotCache(redis.client, {
+      vehicleId,
+      deviceId: null,
+      externalDeviceId: null,
+      latitude: 30.0561,
+      longitude: 31.3301,
+      speedKmh: null,
+      headingDeg: null,
+      locationFreshness: LocationFreshness.LIVE,
+      source: GpsSource.MANUAL_DRIVER,
+      recordedAt: nowUtc.toISOString(),
+      receivedAt: nowUtc.toISOString(),
+    });
+    expect(cachedOk).toBe(true);
+    const cachedRaw = redis.kv.get(`${REDIS_GPS_LATEST_KEY_PREFIX}${vehicleId}`);
+    expect(cachedRaw).toBeDefined();
+    expect(JSON.parse(cachedRaw!)).toMatchObject({
+      vehicleId,
+      deviceId: null,
+      externalDeviceId: null,
+      source: GpsSource.MANUAL_DRIVER,
+    });
+
+    const publishedOk = await publishRealtimeEvent(redis.client, {
+      type: 'gps.position.updated',
+      vehicleId,
+      deviceId: null,
+      externalDeviceId: null,
+      latitude: 30.0561,
+      longitude: 31.3301,
+      speedKmh: null,
+      headingDeg: null,
+      locationFreshness: LocationFreshness.LIVE,
+      source: GpsSource.MANUAL_DRIVER,
+      isSpikeFlagged: false,
+      recordedAt: nowUtc.toISOString(),
+      receivedAt: nowUtc.toISOString(),
+    });
+    expect(publishedOk).toBe(true);
+    const posEvt = redis.published.find((e) => e.payload.type === 'gps.position.updated')?.payload as
+      | { deviceId: string | null; externalDeviceId: string | null }
+      | undefined;
+    expect(posEvt?.deviceId).toBeNull();
+    expect(posEvt?.externalDeviceId).toBeNull();
+
+    const { pool, queries } = createMockSqlPool(() => ({ rows: [], rowCount: 0 }));
+    const manualPollRes = await runGpsPollJob({
+      provider: new WorkerManualGpsAdapter(),
+      db: pool,
+      redis: redis.client,
+      circuitBreaker: new CircuitBreaker({ failureThreshold: 3 }),
+      rateLimiter: new TokenBucketRateLimiter({ maxRequestsPerMinute: 60 }),
+      nowUtc,
+    });
+    expect(manualPollRes.ok).toBe(false);
+    expect(manualPollRes.errorCode).toBe(GpsErrorCode.GPS_PROVIDER_MANUAL_MODE);
+    expect(queries).toHaveLength(0);
   });
 });

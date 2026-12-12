@@ -9,6 +9,7 @@ import { GpsEventsService } from './gps.events';
 import { GpsService } from './gps.service';
 import { GpsSqlRepository } from './gps.sql';
 import { ITrackGpsAdapter } from './providers/itrack-gps.adapter';
+import { ManualGpsProvider } from './providers/manual-gps.provider';
 import { MockGpsProvider } from './providers/mock-gps.provider';
 
 @Module({
@@ -17,6 +18,7 @@ import { MockGpsProvider } from './providers/mock-gps.provider';
   providers: [
     GpsSqlRepository,
     GpsEventsService,
+    ManualGpsProvider,
     MockGpsProvider,
     ITrackGpsAdapter,
     GpsProviderRegistry,
@@ -26,6 +28,7 @@ import { MockGpsProvider } from './providers/mock-gps.provider';
   exports: [
     GpsSqlRepository,
     GpsEventsService,
+    ManualGpsProvider,
     MockGpsProvider,
     ITrackGpsAdapter,
     GpsProviderRegistry,

@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import type { GpsSource, LocationFreshness, Prisma } from '@prisma/client';
+import type { GpsSource, LocationFreshness, Prisma, VehicleStatus } from '@prisma/client';
 
 type RawCapableTx = Prisma.TransactionClient & {
   $queryRaw: <T = unknown>(query: TemplateStringsArray, ...values: unknown[]) => Promise<T>;
@@ -8,7 +8,7 @@ type RawCapableTx = Prisma.TransactionClient & {
 
 export interface InsertGpsPositionSqlParams {
   vehicleId: string;
-  deviceId: string;
+  deviceId: string | null;
   latitude: number;
   longitude: number;
   speedKmh: number | null;
@@ -30,6 +30,24 @@ export interface UpdateVehicleLatestPositionSqlParams {
   recordedAt: Date;
   receivedAt: Date;
   locationFreshness: LocationFreshness;
+  source?: GpsSource | null;
+}
+
+export interface UpdateVehicleManualPositionSqlParams {
+  vehicleId: string;
+  latitude: number;
+  longitude: number;
+  recordedAt: Date;
+  receivedAt: Date;
+  source: GpsSource;
+  manualZoneNameAr: string | null;
+  isManualDispatchEnabled?: boolean | null;
+  nextStatus?: VehicleStatus | null;
+}
+
+export interface ClearVehicleManualPositionSqlParams {
+  vehicleId: string;
+  isManualDispatchEnabled?: boolean | null;
 }
 
 @Injectable()
@@ -103,9 +121,69 @@ export class GpsSqlRepository {
         "last_gps_recorded_at" = ${params.recordedAt}::timestamptz,
         "last_gps_received_at" = ${params.receivedAt}::timestamptz,
         "location_freshness" = CAST(${params.locationFreshness} AS "location_freshness"),
+        "position_source" = COALESCE(CAST(${params.source ?? null} AS "gps_source"), "position_source"),
         "updated_at" = NOW()
       WHERE "id" = ${params.vehicleId}::uuid
         AND ("last_gps_recorded_at" IS NULL OR "last_gps_recorded_at" < ${params.recordedAt}::timestamptz)
+    `;
+  }
+
+  /**
+   * Explicitly pins a vehicle location manually (Admin override or Driver check-in),
+   * setting PostGIS `last_point`, `position_source`, `manual_zone_name_ar`, and `LIVE` freshness.
+   */
+  async updateVehicleManualPosition(
+    tx: Prisma.TransactionClient,
+    params: UpdateVehicleManualPositionSqlParams,
+  ): Promise<number> {
+    const rawTx = tx as RawCapableTx;
+
+    return rawTx.$executeRaw`
+      UPDATE /* manual_position_update */ "vehicles"
+      SET
+        "last_latitude" = ${params.latitude}::double precision,
+        "last_longitude" = ${params.longitude}::double precision,
+        "last_point" = ST_SetSRID(ST_MakePoint(${params.longitude}::double precision, ${params.latitude}::double precision), 4326)::geography,
+        "last_speed_kmh" = NULL,
+        "last_heading_deg" = NULL,
+        "last_gps_recorded_at" = ${params.recordedAt}::timestamptz,
+        "last_gps_received_at" = ${params.receivedAt}::timestamptz,
+        "location_freshness" = 'LIVE'::"location_freshness",
+        "position_source" = CAST(${params.source} AS "gps_source"),
+        "manual_zone_name_ar" = ${params.manualZoneNameAr},
+        "is_manual_dispatch_enabled" = COALESCE(${params.isManualDispatchEnabled ?? null}::boolean, "is_manual_dispatch_enabled"),
+        "status" = COALESCE(CAST(${params.nextStatus ?? null} AS "vehicle_status"), "status"),
+        "updated_at" = NOW()
+      WHERE "id" = ${params.vehicleId}::uuid
+    `;
+  }
+
+  /**
+   * Clears a vehicle's manual/cached coordinates, PostGIS geometry, source, and zone label,
+   * resetting `location_freshness` to `UNKNOWN`.
+   */
+  async clearVehicleManualPosition(
+    tx: Prisma.TransactionClient,
+    params: ClearVehicleManualPositionSqlParams,
+  ): Promise<number> {
+    const rawTx = tx as RawCapableTx;
+
+    return rawTx.$executeRaw`
+      UPDATE "vehicles"
+      SET
+        "last_latitude" = NULL,
+        "last_longitude" = NULL,
+        "last_point" = NULL,
+        "last_speed_kmh" = NULL,
+        "last_heading_deg" = NULL,
+        "last_gps_recorded_at" = NULL,
+        "last_gps_received_at" = NULL,
+        "position_source" = NULL,
+        "manual_zone_name_ar" = NULL,
+        "location_freshness" = 'UNKNOWN'::"location_freshness",
+        "is_manual_dispatch_enabled" = COALESCE(${params.isManualDispatchEnabled ?? null}::boolean, "is_manual_dispatch_enabled"),
+        "updated_at" = NOW()
+      WHERE "id" = ${params.vehicleId}::uuid
     `;
   }
 }

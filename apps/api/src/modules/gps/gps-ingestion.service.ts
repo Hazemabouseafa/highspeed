@@ -8,7 +8,13 @@ import {
   type PreviousGpsReference,
   type RawVendorPosition,
 } from '@smart-fleet/shared/contracts/gps';
-import { GpsErrorCode, LocationFreshness } from '@smart-fleet/shared/enums';
+import {
+  GpsErrorCode,
+  GpsSource,
+  LocationFreshness,
+  isManualGpsSource,
+} from '@smart-fleet/shared/enums';
+import type { GpsSource as PrismaGpsSource } from '@prisma/client';
 import { lockRowForUpdate } from '../../common/utils/prisma-locks';
 import { sanitizeErrorMessage } from '../../common/utils/redact';
 import { PrismaService } from '../prisma/prisma.service';
@@ -26,8 +32,8 @@ const REDIS_LATEST_TTL_SECONDS = 3600;
 
 export interface CachedVehicleGpsSnapshot {
   vehicleId: string;
-  deviceId: string;
-  externalDeviceId: string;
+  deviceId: string | null;
+  externalDeviceId: string | null;
   latitude: number;
   longitude: number;
   speedKmh: number | null;
@@ -267,7 +273,7 @@ export class GpsIngestionService {
       this.gpsEvents.emitPositionUpdated({
         vehicleId: finalResult.position.vehicleId,
         deviceId: finalResult.position.deviceId,
-        externalDeviceId: finalResult.position.externalDeviceId,
+        externalDeviceId: finalResult.position.externalDeviceId ?? null,
         latitude: finalResult.position.latitude,
         longitude: finalResult.position.longitude,
         speedKmh: finalResult.position.speed,
@@ -438,6 +444,7 @@ export class GpsIngestionService {
           recordedAt: normalized.position.recordedAt,
           receivedAt: normalized.position.receivedAt,
           locationFreshness: normalized.position.locationFreshness,
+          source: normalized.position.source as PrismaGpsSource,
         });
 
         await tx.gPSDevice.update({
@@ -473,11 +480,17 @@ export class GpsIngestionService {
       where: {
         status: { not: 'ARCHIVED' },
         archivedAt: null,
+        NOT: {
+          positionSource: {
+            in: [GpsSource.MANUAL_ADMIN as PrismaGpsSource, GpsSource.MANUAL_DRIVER as PrismaGpsSource],
+          },
+        },
       },
       select: {
         id: true,
         lastGpsRecordedAt: true,
         locationFreshness: true,
+        positionSource: true,
         gpsDevice: {
           select: {
             id: true,
@@ -494,11 +507,16 @@ export class GpsIngestionService {
     let transitionedToUnknown = 0;
 
     for (const vehicle of vehicles) {
+      if (isManualGpsSource(vehicle.positionSource)) {
+        continue;
+      }
+
       const computed = classifyLocationFreshness(
         vehicle.lastGpsRecordedAt,
         nowUtc,
         thresholds,
         false,
+        vehicle.positionSource as GpsSource | null,
       );
       const targetFreshness: LocationFreshness =
         vehicle.locationFreshness === LocationFreshness.OFFLINE &&
@@ -595,6 +613,14 @@ export class GpsIngestionService {
             locationFreshness: vehicle.locationFreshness as LocationFreshness,
             status: { not: 'ARCHIVED' },
             archivedAt: null,
+            NOT: {
+              positionSource: {
+                in: [
+                  GpsSource.MANUAL_ADMIN as PrismaGpsSource,
+                  GpsSource.MANUAL_DRIVER as PrismaGpsSource,
+                ],
+              },
+            },
           },
           data: { locationFreshness: targetFreshness },
         });
@@ -607,6 +633,7 @@ export class GpsIngestionService {
           select: {
             lastGpsRecordedAt: true,
             locationFreshness: true,
+            positionSource: true,
             status: true,
             archivedAt: true,
           },
@@ -617,6 +644,7 @@ export class GpsIngestionService {
           !currentVehicle ||
           currentVehicle.status === 'ARCHIVED' ||
           currentVehicle.archivedAt !== null ||
+          isManualGpsSource(currentVehicle.positionSource) ||
           currentVehicle.locationFreshness !== vehicle.locationFreshness ||
           currentRecordedMs !== snapshotRecordedMs
         ) {
@@ -655,15 +683,28 @@ export class GpsIngestionService {
     }
   }
 
-  private async writeVehicleSnapshotCache(position: NormalizedGpsPosition): Promise<void> {
+  async cacheManualVehicleSnapshot(snapshot: CachedVehicleGpsSnapshot): Promise<void> {
+    await this.writeSnapshotPayload(snapshot.vehicleId, snapshot);
+  }
+
+  async deleteVehicleSnapshotCache(vehicleId: string): Promise<void> {
     const client = this.getReadyRedisClient();
-    if (!client) {
+    if (!client?.del) {
       return;
     }
+    try {
+      await client.del(`${REDIS_LATEST_KEY_PREFIX}${vehicleId}`);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Redis delete failure';
+      this.logger.warn(`Failed clearing cached GPS snapshot: ${sanitizeErrorMessage(msg)}`);
+    }
+  }
+
+  private async writeVehicleSnapshotCache(position: NormalizedGpsPosition): Promise<void> {
     const payload: CachedVehicleGpsSnapshot = {
       vehicleId: position.vehicleId,
       deviceId: position.deviceId,
-      externalDeviceId: position.externalDeviceId,
+      externalDeviceId: position.externalDeviceId ?? null,
       latitude: position.latitude,
       longitude: position.longitude,
       speedKmh: position.speed,
@@ -673,9 +714,20 @@ export class GpsIngestionService {
       recordedAt: position.recordedAt.toISOString(),
       receivedAt: position.receivedAt.toISOString(),
     };
+    await this.writeSnapshotPayload(position.vehicleId, payload);
+  }
+
+  private async writeSnapshotPayload(
+    vehicleId: string,
+    payload: CachedVehicleGpsSnapshot,
+  ): Promise<void> {
+    const client = this.getReadyRedisClient();
+    if (!client) {
+      return;
+    }
     try {
       await client.set(
-        `${REDIS_LATEST_KEY_PREFIX}${position.vehicleId}`,
+        `${REDIS_LATEST_KEY_PREFIX}${vehicleId}`,
         JSON.stringify(payload),
         'EX',
         REDIS_LATEST_TTL_SECONDS,
@@ -720,6 +772,7 @@ export class GpsIngestionService {
   private getReadyRedisClient(): {
     get: (key: string) => Promise<string | null>;
     set: (key: string, val: string, mode: string, ttl: number) => Promise<unknown>;
+    del?: (key: string) => Promise<unknown>;
   } | null {
     if (typeof this.redis?.getClient !== 'function') {
       return null;
@@ -728,6 +781,7 @@ export class GpsIngestionService {
       status?: string;
       get?: (key: string) => Promise<string | null>;
       set?: (key: string, val: string, mode: string, ttl: number) => Promise<unknown>;
+      del?: (key: string) => Promise<unknown>;
     };
     if (!client || typeof client.get !== 'function' || typeof client.set !== 'function') {
       return null;
@@ -738,6 +792,7 @@ export class GpsIngestionService {
     return {
       get: client.get.bind(client),
       set: client.set.bind(client),
+      ...(typeof client.del === 'function' ? { del: client.del.bind(client) } : {}),
     };
   }
 }

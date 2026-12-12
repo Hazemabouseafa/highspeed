@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 export type NodeEnvironment = 'development' | 'test' | 'production';
-export type GpsProviderMode = 'mock' | 'itrack';
+export type GpsProviderMode = 'manual' | 'mock' | 'itrack';
 
 export interface AppEnv {
   nodeEnv: NodeEnvironment;
@@ -316,9 +316,11 @@ export function validateEnv(rawEnv: Record<string, unknown>): AppEnv {
     (isProd ? '' : 'http://localhost:3000,http://127.0.0.1:3000');
   const corsOrigins = parseCorsOrigins(corsRaw);
 
-  const rawGps = (optionalNonEmpty(parsedRaw.GPS_PROVIDER) ?? (isProd ? '' : 'mock')).toLowerCase();
-  if (rawGps !== 'mock' && rawGps !== 'itrack') {
-    throw new Error('GPS_PROVIDER must be either "mock" or "itrack"');
+  const rawGps = (
+    optionalNonEmpty(parsedRaw.GPS_PROVIDER) ?? (isProd ? 'manual' : 'mock')
+  ).toLowerCase();
+  if (rawGps !== 'manual' && rawGps !== 'mock' && rawGps !== 'itrack') {
+    throw new Error('GPS_PROVIDER must be "manual", "mock", or "itrack"');
   }
   const gpsProvider: GpsProviderMode = rawGps;
 

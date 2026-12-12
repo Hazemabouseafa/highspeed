@@ -24,6 +24,7 @@ import {
   type AuthenticatedUser,
 } from '../rbac/rbac.decorators';
 import {
+  VehicleManualLocationSchema,
   assignDriverSchema,
   createVehicleSchema,
   listVehicleAssignmentsQuerySchema,
@@ -40,6 +41,7 @@ import {
   type UnassignDriverInput,
   type UpdateVehicleInput,
   type VehicleAssignmentDto,
+  type VehicleManualLocationInput,
   type VehicleWithCurrentAssignmentDto,
 } from './vehicles.schemas';
 import { VehiclesService } from './vehicles.service';
@@ -90,6 +92,23 @@ export class AdminVehiclesController {
     @RequestContext() reqCtx: RequestContextData,
   ): Promise<VehicleWithCurrentAssignmentDto> {
     return this.vehiclesService.updateVehicle(id, body, {
+      userId: user.id,
+      actorRole: user.primaryRole,
+      ipAddress: reqCtx.ipAddress,
+      userAgent: reqCtx.userAgent,
+      traceId: reqCtx.traceId,
+    });
+  }
+
+  @Patch(':id/manual-location')
+  @RequirePermissions(PERMISSIONS.VEHICLES_MANAGE)
+  updateVehicleManualLocation(
+    @Param('id', new ZodValidationPipe(vehicleIdParamSchema)) id: string,
+    @Body(new ZodValidationPipe(VehicleManualLocationSchema)) body: VehicleManualLocationInput,
+    @CurrentUser() user: AuthenticatedUser,
+    @RequestContext() reqCtx: RequestContextData,
+  ): Promise<VehicleWithCurrentAssignmentDto> {
+    return this.vehiclesService.updateManualLocation(id, body, {
       userId: user.id,
       actorRole: user.primaryRole,
       ipAddress: reqCtx.ipAddress,

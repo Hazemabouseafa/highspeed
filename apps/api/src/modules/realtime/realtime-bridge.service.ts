@@ -244,8 +244,8 @@ export class RealtimeBridgeService implements OnModuleInit, OnModuleDestroy {
           : await this.resolveVehicleTargets(event.vehicleId);
         this.publisher.emitGpsPositionUpdated(targets, {
           vehicleId: event.vehicleId,
-          deviceId: event.deviceId,
-          externalDeviceId: event.externalDeviceId,
+          deviceId: event.deviceId ?? null,
+          externalDeviceId: event.externalDeviceId ?? null,
           latitude: event.latitude,
           longitude: event.longitude,
           speedKmh: event.speedKmh,
@@ -315,8 +315,8 @@ export class RealtimeBridgeService implements OnModuleInit, OnModuleDestroy {
       : await this.resolveVehicleTargets(event.vehicleId);
     this.publisher.emitGpsPositionUpdated(targets, {
       vehicleId: event.vehicleId,
-      deviceId: event.deviceId,
-      externalDeviceId: event.externalDeviceId,
+      deviceId: event.deviceId ?? null,
+      externalDeviceId: event.externalDeviceId ?? null,
       latitude: event.latitude,
       longitude: event.longitude,
       speedKmh: event.speedKmh,

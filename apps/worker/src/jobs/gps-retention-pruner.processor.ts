@@ -37,6 +37,7 @@ export async function runGpsRetentionPrunerJob(
          SELECT "id"
          FROM "gps_positions"
          WHERE "received_at" < $1::timestamptz
+           AND COALESCE("source"::text, '') NOT IN ('MANUAL_ADMIN', 'MANUAL_DRIVER')
          ORDER BY "received_at" ASC
          LIMIT $2::integer
        )

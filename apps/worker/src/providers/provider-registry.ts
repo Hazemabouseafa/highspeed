@@ -2,16 +2,19 @@ import type { GpsProviderAdapter } from '@smart-fleet/shared/contracts/gps';
 import { GpsErrorCode } from '@smart-fleet/shared/enums';
 import type { WorkerEnv, WorkerGpsProviderMode } from '../config/env';
 import { WorkerITrackGpsAdapter } from './itrack-gps.adapter';
+import { WorkerManualGpsAdapter } from './manual-gps.adapter';
 import { WorkerMockGpsAdapter } from './mock-gps.adapter';
 import { WorkerGpsProviderError, type WorkerGpsProviderConfigStatus } from './worker-gps-provider';
 
 export class WorkerGpsProviderRegistry {
+  readonly manualAdapter: WorkerManualGpsAdapter;
   readonly mockAdapter: WorkerMockGpsAdapter;
   readonly itrackAdapter: WorkerITrackGpsAdapter;
   private readonly env: WorkerEnv;
 
   constructor(env: WorkerEnv) {
     this.env = env;
+    this.manualAdapter = new WorkerManualGpsAdapter();
     this.mockAdapter = new WorkerMockGpsAdapter(env);
     this.itrackAdapter = new WorkerITrackGpsAdapter(env);
   }
@@ -22,6 +25,16 @@ export class WorkerGpsProviderRegistry {
 
   getConfigStatus(): WorkerGpsProviderConfigStatus {
     const key = this.getConfiguredProviderKey();
+    if (key === 'manual') {
+      return {
+        provider: 'manual',
+        configured: true,
+        contractFinalized: true,
+        missingKeys: [],
+        reasonCode: 'MANUAL_OPERATIONS_MODE',
+      };
+    }
+
     if (key === 'mock') {
       const allowed = this.mockAdapter.isAllowedInCurrentEnv();
       return {
@@ -45,6 +58,9 @@ export class WorkerGpsProviderRegistry {
 
   getProvider(providerKey: string): GpsProviderAdapter {
     const normalized = providerKey.trim().toLowerCase();
+    if (normalized === 'manual') {
+      return this.manualAdapter;
+    }
     if (normalized === 'mock') {
       this.mockAdapter.assertAllowedInCurrentEnv();
       return this.mockAdapter;

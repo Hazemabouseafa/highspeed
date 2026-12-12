@@ -43,8 +43,8 @@ const nullableIsoDateOrDateSchema = z
 export const workerGpsPositionUpdatedSchema = z.object({
   type: z.literal('gps.position.updated'),
   vehicleId: z.string().min(1),
-  deviceId: z.string().min(1),
-  externalDeviceId: z.string().min(1),
+  deviceId: z.string().min(1).nullable(),
+  externalDeviceId: z.string().min(1).nullable(),
   latitude: z.number().finite(),
   longitude: z.number().finite(),
   speedKmh: z.number().finite().nullable(),

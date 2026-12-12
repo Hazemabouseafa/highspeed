@@ -394,6 +394,8 @@ describe('Task 2.1 — Infrastructure Configuration & Safety Invariants', () => 
 
       assert.match(webBlock, /NEXT_PUBLIC_API_URL:\s*\$\{NEXT_PUBLIC_API_URL:-\/api\/v1\}/);
       assert.match(webBlock, /NEXT_PUBLIC_SOCKET_URL:\s*\$\{NEXT_PUBLIC_SOCKET_URL:-same-origin\}/);
+      assert.match(apiBlock, /GPS_PROVIDER:\s*\$\{GPS_PROVIDER:-manual\}/, `${composePath} api must default GPS_PROVIDER to manual`);
+      assert.match(workerBlock, /GPS_PROVIDER:\s*\$\{GPS_PROVIDER:-manual\}/, `${composePath} worker must default GPS_PROVIDER to manual`);
       assert.match(nginxBlock, /expose:\s*\r?\n\s*-\s*"80"/);
       assert.match(nginxBlock, /infra\/docker\/nginx\.Dockerfile/);
 
@@ -850,7 +852,7 @@ describe('Phase 7 — Production Runbooks & Pre-Deploy Env Fixture Verification'
     const cleanHostEnv = buildCleanHostEnv();
 
     try {
-      // 1. Valid synthetic production .env fixture -> exits 0
+      // 1. Valid synthetic production .env fixture -> exits 0 (both itrack & manual without ITRACK credentials)
       const validEnvFile = path.join(tmpDir, '.env.valid');
       fs.writeFileSync(validEnvFile, buildValidProdEnvLines(), 'utf8');
       const okOutput = execFileSync(bashBin, [predeployPath, '--env-file', validEnvFile], {
@@ -859,12 +861,36 @@ describe('Phase 7 — Production Runbooks & Pre-Deploy Env Fixture Verification'
       });
       assert.match(okOutput, /All production readiness checks passed/);
 
+      const validManualEnvFile = path.join(tmpDir, '.env.valid.manual');
+      fs.writeFileSync(
+        validManualEnvFile,
+        buildValidProdEnvLines({
+          GPS_PROVIDER: 'manual',
+          ITRACK_BASE_URL: '',
+          ITRACK_API_KEY: '',
+          ITRACK_USERNAME: '',
+          ITRACK_PASSWORD: '',
+          ITRACK_WEBHOOK_SECRET: '',
+        }),
+        'utf8',
+      );
+      const okManualOutput = execFileSync(bashBin, [predeployPath, '--env-file', validManualEnvFile], {
+        encoding: 'utf8',
+        env: cleanHostEnv,
+      });
+      assert.match(okManualOutput, /All production readiness checks passed/);
+
       // 2. Invalid synthetic fixtures -> exit non-zero with expected error messages
       const invalidCases = [
         {
           name: 'mock-gps',
           overrides: { GPS_PROVIDER: 'mock' },
           expectedErr: /GPS_PROVIDER=mock is strictly forbidden/,
+        },
+        {
+          name: 'invalid-gps-provider',
+          overrides: { GPS_PROVIDER: 'unknown_provider' },
+          expectedErr: /GPS_PROVIDER must be 'manual' or 'itrack'/,
         },
         {
           name: 'change-me-secret',

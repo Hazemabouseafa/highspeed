@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 export type WorkerNodeEnvironment = 'development' | 'test' | 'production';
-export type WorkerGpsProviderMode = 'mock' | 'itrack';
+export type WorkerGpsProviderMode = 'manual' | 'mock' | 'itrack';
 
 export interface WorkerEnv {
   nodeEnv: WorkerNodeEnvironment;
@@ -154,9 +154,11 @@ export function validateWorkerEnv(
     throw new Error('REDIS_URL must be a valid Redis connection string');
   }
 
-  const rawGps = (optionalNonEmpty(parsedRaw.GPS_PROVIDER) ?? (isProd ? '' : 'mock')).toLowerCase();
-  if (rawGps !== 'mock' && rawGps !== 'itrack') {
-    throw new Error('GPS_PROVIDER must be either "mock" or "itrack"');
+  const rawGps = (
+    optionalNonEmpty(parsedRaw.GPS_PROVIDER) ?? (isProd ? 'manual' : 'mock')
+  ).toLowerCase();
+  if (rawGps !== 'manual' && rawGps !== 'mock' && rawGps !== 'itrack') {
+    throw new Error('GPS_PROVIDER must be "manual", "mock", or "itrack"');
   }
   const gpsProvider: WorkerGpsProviderMode = rawGps;
 

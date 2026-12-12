@@ -49,7 +49,7 @@ export function buildWorkerSchedules(
 ): WorkerJobSchedule[] {
   const schedules: WorkerJobSchedule[] = [];
 
-  if (providerConfigured) {
+  if (providerConfigured && env.gpsProvider !== 'manual') {
     const pollSeconds = Math.max(5, capabilities.recommendedPollIntervalSeconds);
     schedules.push({
       queueName: WORKER_QUEUE_NAMES.GPS_POLL,

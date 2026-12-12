@@ -289,6 +289,7 @@ async function ingestSinglePositionInTx(
          "last_gps_recorded_at" = $6::timestamptz,
          "last_gps_received_at" = $7::timestamptz,
          "location_freshness" = CAST($8 AS "location_freshness"),
+         "position_source" = CAST($9 AS "gps_source"),
          "updated_at" = NOW()
        WHERE "id" = $1::uuid
          AND ("last_gps_recorded_at" IS NULL OR "last_gps_recorded_at" < $6::timestamptz)`,
@@ -301,6 +302,7 @@ async function ingestSinglePositionInTx(
         normalized.position.recordedAt,
         normalized.position.receivedAt,
         normalized.position.locationFreshness,
+        normalized.position.source,
       ],
     );
 
@@ -381,7 +383,7 @@ async function ingestSinglePosition(
         {
           vehicleId: pos.vehicleId,
           deviceId: pos.deviceId,
-          externalDeviceId: pos.externalDeviceId,
+          externalDeviceId: pos.externalDeviceId ?? null,
           latitude: pos.latitude,
           longitude: pos.longitude,
           speedKmh: pos.speed,
@@ -401,7 +403,7 @@ async function ingestSinglePosition(
         type: 'gps.position.updated',
         vehicleId: pos.vehicleId,
         deviceId: pos.deviceId,
-        externalDeviceId: pos.externalDeviceId,
+        externalDeviceId: pos.externalDeviceId ?? null,
         latitude: pos.latitude,
         longitude: pos.longitude,
         speedKmh: pos.speed,
@@ -584,6 +586,15 @@ export async function runGpsPollJob(options: GpsPollJobOptions): Promise<GpsPoll
     extraSecrets,
     logger,
   } = options;
+
+  if (provider.providerKey === 'manual') {
+    return buildFailedPollResult({
+      providerKey: provider.providerKey,
+      circuitState: circuitBreaker.getSnapshot().state,
+      errorCode: GpsErrorCode.GPS_PROVIDER_MANUAL_MODE,
+      message: 'GPS_PROVIDER=manual skips external polling jobs.',
+    });
+  }
 
   const circuitCheck = circuitBreaker.canExecute();
   if (!circuitCheck.allowed) {

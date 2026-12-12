@@ -1,5 +1,10 @@
 import type { GpsSource, LocationFreshness, VehicleStatus } from '@prisma/client';
-import { GPS_SOURCES, LOCATION_FRESHNESS_VALUES } from '@smart-fleet/shared/enums';
+import {
+  GPS_SOURCES,
+  LOCATION_FRESHNESS_VALUES,
+  type GpsSource as SharedGpsSource,
+  type TelemetryMode,
+} from '@smart-fleet/shared/enums';
 import { z } from 'zod';
 import { redactSensitiveData, redactSensitiveText } from '../../common/utils/redact';
 
@@ -139,6 +144,9 @@ export const SAFE_GPS_VEHICLE_SUMMARY_SELECT = {
   lastGpsRecordedAt: true,
   lastGpsReceivedAt: true,
   locationFreshness: true,
+  positionSource: true,
+  manualZoneNameAr: true,
+  isManualDispatchEnabled: true,
 } as const;
 
 export const SAFE_GPS_DEVICE_SELECT = {
@@ -200,6 +208,9 @@ export interface GpsVehicleSummaryDto {
   lastGpsRecordedAt: Date | null;
   lastGpsReceivedAt: Date | null;
   locationFreshness: LocationFreshness;
+  positionSource?: GpsSource | null;
+  manualZoneNameAr?: string | null;
+  isManualDispatchEnabled?: boolean;
 }
 
 export interface GpsDeviceDto {
@@ -229,7 +240,7 @@ export interface PaginatedGpsDevicesResponse {
 export interface GpsPositionDto {
   id: string;
   vehicleId: string;
-  deviceId: string;
+  deviceId: string | null;
   latitude: number;
   longitude: number;
   speedKmh: number | null;
@@ -277,6 +288,10 @@ export interface LiveVehiclePositionDto {
   speedKmh: number | null;
   headingDeg: number | null;
   locationFreshness: LocationFreshness;
+  positionSource: SharedGpsSource | null;
+  manualZoneNameAr: string | null;
+  isManualDispatchEnabled: boolean;
+  telemetryMode: TelemetryMode;
   lastGpsRecordedAt: Date | null;
   lastGpsReceivedAt: Date | null;
   ageSeconds: number | null;

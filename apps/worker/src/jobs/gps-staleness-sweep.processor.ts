@@ -1,5 +1,5 @@
 import { classifyLocationFreshness } from '@smart-fleet/shared/contracts/gps';
-import { LocationFreshness } from '@smart-fleet/shared/enums';
+import { LocationFreshness, isManualGpsSource, type GpsSource } from '@smart-fleet/shared/enums';
 import { withTransaction, type SqlPool } from '../common/db';
 import {
   publishRealtimeEvent,
@@ -37,6 +37,7 @@ interface VehicleSweepRow {
   vehicle_id: string;
   last_gps_recorded_at: Date | string | null;
   location_freshness: LocationFreshness;
+  position_source?: GpsSource | string | null;
   device_id: string | null;
   device_last_freshness: LocationFreshness | null;
   [column: string]: unknown;
@@ -60,12 +61,14 @@ export async function runGpsStalenessSweepJob(
        v."id" AS "vehicle_id",
        v."last_gps_recorded_at",
        v."location_freshness"::text AS "location_freshness",
+       v."position_source"::text AS "position_source",
        d."id" AS "device_id",
        d."last_freshness"::text AS "device_last_freshness"
      FROM "vehicles" v
      LEFT JOIN "gps_devices" d ON d."vehicle_id" = v."id"
      WHERE v."status" <> 'ARCHIVED'::"vehicle_status"
        AND v."archived_at" IS NULL
+       AND COALESCE(v."position_source"::text, '') NOT IN ('MANUAL_ADMIN', 'MANUAL_DRIVER')
      ORDER BY v."id" ASC`,
   );
 
@@ -76,8 +79,18 @@ export async function runGpsStalenessSweepJob(
   let transitionedToUnknown = 0;
 
   for (const row of rowsRes.rows) {
+    if (isManualGpsSource(row.position_source)) {
+      continue;
+    }
+
     const lastRecordedAt = toDateOrNull(row.last_gps_recorded_at);
-    const computed = classifyLocationFreshness(lastRecordedAt, nowUtc, thresholds, false);
+    const computed = classifyLocationFreshness(
+      lastRecordedAt,
+      nowUtc,
+      thresholds,
+      false,
+      (row.position_source ?? null) as GpsSource | null,
+    );
     const targetFreshness: LocationFreshness =
       row.location_freshness === LocationFreshness.OFFLINE &&
       computed !== LocationFreshness.UNKNOWN
@@ -111,7 +124,8 @@ export async function runGpsStalenessSweepJob(
              AND "location_freshness" = CAST($3 AS "location_freshness")
              AND ("last_gps_recorded_at" IS NOT DISTINCT FROM $4::timestamptz)
              AND "status" <> 'ARCHIVED'::"vehicle_status"
-             AND "archived_at" IS NULL`,
+             AND "archived_at" IS NULL
+             AND COALESCE("position_source"::text, '') NOT IN ('MANUAL_ADMIN', 'MANUAL_DRIVER')`,
           [row.vehicle_id, targetFreshness, row.location_freshness, lastRecordedAt],
         );
         if ((updVeh.rowCount ?? 0) === 0) {
@@ -121,10 +135,11 @@ export async function runGpsStalenessSweepJob(
         const checkVeh = await tx.query<{
           last_gps_recorded_at: Date | string | null;
           location_freshness: string;
+          position_source: string | null;
           status: string;
           archived_at: Date | null;
         }>(
-          `SELECT "last_gps_recorded_at", "location_freshness"::text AS "location_freshness", "status"::text AS "status", "archived_at"
+          `SELECT "last_gps_recorded_at", "location_freshness"::text AS "location_freshness", "position_source"::text AS "position_source", "status"::text AS "status", "archived_at"
            FROM "vehicles"
            WHERE "id" = $1::uuid`,
           [row.vehicle_id],
@@ -136,6 +151,7 @@ export async function runGpsStalenessSweepJob(
           !current ||
           current.status === 'ARCHIVED' ||
           current.archived_at !== null ||
+          isManualGpsSource(current.position_source) ||
           current.location_freshness !== row.location_freshness ||
           curRecordedMs !== snapRecordedMs
         ) {

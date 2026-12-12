@@ -10,7 +10,13 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { classifyLocationFreshness } from '@smart-fleet/shared/contracts/gps';
-import { GpsErrorCode, LocationFreshness, type UserRole } from '@smart-fleet/shared/enums';
+import {
+  GpsErrorCode,
+  LocationFreshness,
+  deriveTelemetryMode,
+  type GpsSource,
+  type UserRole,
+} from '@smart-fleet/shared/enums';
 import { isUniqueConstraintError } from '../../common/utils/prisma-errors';
 import { lockRowForUpdate } from '../../common/utils/prisma-locks';
 import { redactSensitiveText } from '../../common/utils/redact';
@@ -69,6 +75,7 @@ export interface GpsReadinessTelemetry {
   healthy: boolean;
   circuitState: 'CLOSED' | 'OPEN' | 'HALF_OPEN';
   lastSuccessfulSyncAt: string | null;
+  reasonCode?: string;
   errorCode?: string;
 }
 
@@ -192,6 +199,9 @@ export class GpsService {
       healthy: providerHealth.healthy,
       circuitState: providerHealth.circuitState,
       lastSuccessfulSyncAt: effectiveSyncAt ? effectiveSyncAt.toISOString() : null,
+      ...(configStatus.reasonCode === 'MANUAL_OPERATIONS_MODE'
+        ? { reasonCode: 'MANUAL_OPERATIONS_MODE' }
+        : {}),
       ...(providerHealth.lastErrorCode ? { errorCode: providerHealth.lastErrorCode } : {}),
     };
   }
@@ -320,13 +330,23 @@ export class GpsService {
   ): Promise<GpsDeviceDto> {
     let providerKey = input.providerKey;
     if (!providerKey) {
+      let configuredKey;
       try {
-        providerKey = this.providerRegistry.getConfiguredProviderKey();
+        configuredKey = this.providerRegistry.getConfiguredProviderKey();
       } catch (error) {
         this.rethrowMappedProviderConfigError(error);
         throw error;
       }
+      if (configuredKey === 'manual') {
+        throw new ConflictException({
+          errorCode: GpsErrorCode.GPS_PROVIDER_MANUAL_MODE,
+          message:
+            'النظام يعمل في الوضع اليدوي (GPS_PROVIDER=manual)؛ يرجى تحديد providerKey صراحةً عند ربط جهاز تتبع',
+        });
+      }
+      providerKey = configuredKey;
     }
+    const resolvedProviderKey = providerKey;
     const sanitizedMetadata = sanitizeGpsMetadata(input.metadata);
 
     try {
@@ -339,7 +359,7 @@ export class GpsService {
         const existingKey = await tx.gPSDevice.findUnique({
           where: {
             providerKey_externalDeviceId: {
-              providerKey,
+              providerKey: resolvedProviderKey,
               externalDeviceId: input.externalDeviceId,
             },
           },
@@ -367,7 +387,7 @@ export class GpsService {
 
         const device = await tx.gPSDevice.create({
           data: {
-            providerKey,
+            providerKey: resolvedProviderKey,
             externalDeviceId: input.externalDeviceId,
             imei: input.imei ?? null,
             label: input.label ?? null,
@@ -591,11 +611,13 @@ export class GpsService {
 
     const allEvaluated: LiveVehiclePositionDto[] = [];
     for (const row of rows) {
+      const positionSource = (row.positionSource ?? null) as GpsSource | null;
       const computedFreshness = classifyLocationFreshness(
         row.lastGpsRecordedAt,
         nowUtc,
         thresholds,
         row.locationFreshness === LocationFreshness.OFFLINE,
+        positionSource,
       );
 
       summary[computedFreshness] = (summary[computedFreshness] ?? 0) + 1;
@@ -608,6 +630,7 @@ export class GpsService {
         ? Math.max(0, Math.floor((nowUtc.getTime() - row.lastGpsRecordedAt.getTime()) / 1000))
         : null;
       const activeDriver = row.assignments?.[0]?.driver ?? null;
+      const hasCoordinates = row.lastLatitude !== null && row.lastLongitude !== null;
 
       allEvaluated.push({
         vehicleId: row.id,
@@ -623,6 +646,10 @@ export class GpsService {
         speedKmh: row.lastSpeedKmh ?? null,
         headingDeg: row.lastHeadingDeg ?? null,
         locationFreshness: computedFreshness,
+        positionSource,
+        manualZoneNameAr: row.manualZoneNameAr ?? null,
+        isManualDispatchEnabled: row.isManualDispatchEnabled ?? true,
+        telemetryMode: deriveTelemetryMode(computedFreshness, positionSource, hasCoordinates),
         lastGpsRecordedAt: row.lastGpsRecordedAt ?? null,
         lastGpsReceivedAt: row.lastGpsReceivedAt ?? null,
         ageSeconds,
@@ -716,6 +743,14 @@ export class GpsService {
     } catch (error) {
       this.rethrowMappedProviderConfigError(error);
       throw error;
+    }
+
+    if (provider.providerKey === 'manual') {
+      throw new ConflictException({
+        errorCode: GpsErrorCode.GPS_PROVIDER_MANUAL_MODE,
+        message:
+          'نظام التتبع يعمل في الوضع اليدوي (GPS_PROVIDER=manual) ولا يدعم المزامنة الآلية مع مزود خارجي',
+      });
     }
 
     const nowUtc = new Date();
@@ -820,6 +855,55 @@ export class GpsService {
         ingestion: null,
       };
     }
+  }
+
+  async ingestProviderWebhook(input: {
+    headers?: Record<string, string | string[] | undefined>;
+    rawBody?: Buffer;
+    payload?: unknown;
+    nowUtc?: Date;
+  }): Promise<IngestBatchResult> {
+    let provider;
+    try {
+      provider = this.providerRegistry.getActiveProvider();
+    } catch (error) {
+      this.rethrowMappedProviderConfigError(error);
+      throw error;
+    }
+
+    if (provider.providerKey === 'manual') {
+      throw new ConflictException({
+        errorCode: GpsErrorCode.GPS_PROVIDER_MANUAL_MODE,
+        message:
+          'نظام التتبع يعمل في الوضع اليدوي (GPS_PROVIDER=manual) ولا يقبل إشعارات Webhook الخارجية',
+      });
+    }
+
+    const nowUtc = input.nowUtc ?? new Date();
+    const rawBody =
+      input.rawBody ??
+      Buffer.from(
+        typeof input.payload === 'string' ? input.payload : JSON.stringify(input.payload ?? {}),
+      );
+
+    let rawPositions;
+    try {
+      if (!provider.parseWebhook) {
+        throw new GpsProviderError(
+          `Provider "${provider.providerKey}" does not support webhooks.`,
+          GpsErrorCode.GPS_UNSUPPORTED_OPERATION,
+        );
+      }
+      rawPositions = await provider.parseWebhook(input.headers ?? {}, rawBody);
+    } catch (error) {
+      this.rethrowMappedProviderConfigError(error);
+      throw error;
+    }
+
+    return this.ingestionService.ingestRawPositions(provider.providerKey, rawPositions, {
+      nowUtc,
+      pollIntervalSeconds: provider.getCapabilities().recommendedPollIntervalSeconds,
+    });
   }
 
   async recordProviderOutage(
@@ -1011,6 +1095,15 @@ export class GpsService {
     if (error.contractStatus === 'GPS_MOCK_FORBIDDEN_IN_PRODUCTION') {
       throw new ForbiddenException({
         errorCode: 'GPS_MOCK_FORBIDDEN_IN_PRODUCTION',
+        message: error.message,
+      });
+    }
+    if (
+      error.contractStatus === 'GPS_PROVIDER_MANUAL_MODE' ||
+      error.errorCode === GpsErrorCode.GPS_PROVIDER_MANUAL_MODE
+    ) {
+      throw new ConflictException({
+        errorCode: GpsErrorCode.GPS_PROVIDER_MANUAL_MODE,
         message: error.message,
       });
     }

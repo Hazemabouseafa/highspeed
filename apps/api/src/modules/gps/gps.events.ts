@@ -6,8 +6,8 @@ import { sanitizeErrorMessage } from '../../common/utils/redact';
 export interface GpsPositionUpdatedEvent {
   type: 'gps.position.updated';
   vehicleId: string;
-  deviceId: string;
-  externalDeviceId: string;
+  deviceId: string | null;
+  externalDeviceId: string | null;
   latitude: number;
   longitude: number;
   speedKmh: number | null;

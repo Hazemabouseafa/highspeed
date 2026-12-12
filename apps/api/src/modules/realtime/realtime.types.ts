@@ -7,6 +7,7 @@ import type {
   NotificationType,
   PaymentMethod,
   PaymentStatus,
+  TelemetryMode,
   TripKind,
   TripRequestStatus,
   TripStatus,
@@ -87,8 +88,8 @@ export type SocketAck<T = unknown> =
 export interface AdminGpsPositionPayload {
   type: 'gps.position.updated';
   vehicleId: string;
-  deviceId: string;
-  externalDeviceId: string;
+  deviceId: string | null;
+  externalDeviceId: string | null;
   latitude: number;
   longitude: number;
   speedKmh: number | null;
@@ -238,6 +239,10 @@ export interface DriverSnapshotVehicleDto {
   speedKmh: number | null;
   headingDeg: number | null;
   locationFreshness: LocationFreshness;
+  positionSource?: GpsSource | null;
+  manualZoneNameAr?: string | null;
+  isManualDispatchEnabled?: boolean;
+  telemetryMode?: TelemetryMode;
   lastGpsRecordedAt: string | null;
   lastGpsReceivedAt: string | null;
 }

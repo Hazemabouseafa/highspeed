@@ -3,6 +3,7 @@ import type {
   BookingStatus,
   BookingType,
   DriverStatus,
+  GpsSource as PrismaGpsSource,
   PaymentMethod,
   PaymentStatus,
   TripKind,
@@ -10,7 +11,12 @@ import type {
   VehicleStatus,
 } from '@prisma/client';
 import { classifyLocationFreshness } from '@smart-fleet/shared/contracts/gps';
-import { LocationFreshness, UserRole } from '@smart-fleet/shared/enums';
+import {
+  LocationFreshness,
+  UserRole,
+  deriveTelemetryMode,
+  type GpsSource,
+} from '@smart-fleet/shared/enums';
 import { GpsIngestionService } from '../gps/gps-ingestion.service';
 import {
   SAFE_GPS_OUTAGE_SELECT,
@@ -73,6 +79,9 @@ interface DriverSnapshotRecord {
       lastGpsRecordedAt: Date | null;
       lastGpsReceivedAt: Date | null;
       locationFreshness: LocationFreshness;
+      positionSource?: PrismaGpsSource | null;
+      manualZoneNameAr?: string | null;
+      isManualDispatchEnabled?: boolean;
     } | null;
   }>;
 }
@@ -112,6 +121,7 @@ interface CustomerBookingSnapshotRecord {
       lastHeadingDeg: number | null;
       lastGpsRecordedAt: Date | null;
       locationFreshness: LocationFreshness;
+      positionSource?: PrismaGpsSource | null;
     } | null;
   } | null;
 }
@@ -248,12 +258,16 @@ export class RealtimeSnapshotService {
 
     let vehicleSnapshot: DriverSnapshotVehicleDto | null = null;
     if (assignment && assignedVehicle && assignedVehicle.status !== 'ARCHIVED') {
+      const positionSource = (assignedVehicle.positionSource ?? null) as GpsSource | null;
       const computedFreshness = classifyLocationFreshness(
         assignedVehicle.lastGpsRecordedAt,
         nowUtc,
         thresholds,
         assignedVehicle.locationFreshness === LocationFreshness.OFFLINE,
+        positionSource,
       );
+      const hasCoordinates =
+        assignedVehicle.lastLatitude !== null && assignedVehicle.lastLongitude !== null;
 
       vehicleSnapshot = {
         assignmentId: assignment.id,
@@ -271,6 +285,10 @@ export class RealtimeSnapshotService {
         speedKmh: assignedVehicle.lastSpeedKmh ?? null,
         headingDeg: assignedVehicle.lastHeadingDeg ?? null,
         locationFreshness: computedFreshness,
+        positionSource,
+        manualZoneNameAr: assignedVehicle.manualZoneNameAr ?? null,
+        isManualDispatchEnabled: assignedVehicle.isManualDispatchEnabled ?? true,
+        telemetryMode: deriveTelemetryMode(computedFreshness, positionSource, hasCoordinates),
         lastGpsRecordedAt: toIsoOrNull(assignedVehicle.lastGpsRecordedAt),
         lastGpsReceivedAt: toIsoOrNull(assignedVehicle.lastGpsReceivedAt),
       };
@@ -396,6 +414,7 @@ export class RealtimeSnapshotService {
                 lastHeadingDeg: true,
                 lastGpsRecordedAt: true,
                 locationFreshness: true,
+                positionSource: true,
               },
             },
           },
@@ -443,6 +462,7 @@ export class RealtimeSnapshotService {
           nowUtc,
           thresholds,
           vehicle.locationFreshness === LocationFreshness.OFFLINE,
+          (vehicle.positionSource ?? null) as GpsSource | null,
         );
         marker = {
           latitude: vehicle.lastLatitude ?? null,

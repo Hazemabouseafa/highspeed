@@ -1,13 +1,16 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import type { DriverStatus, Prisma, UserAccountStatus } from '@prisma/client';
-import { UserRole } from '@smart-fleet/shared/enums';
+import { findCairoHubPreset } from '@smart-fleet/shared/contracts/gps';
+import { GpsSource, UserRole } from '@smart-fleet/shared/enums';
 import { normalizeEgyptPhone } from '@smart-fleet/shared/schemas/booking';
+import type { DriverManualCheckInInput } from '@smart-fleet/shared/schemas/gps';
 import { closeActiveAssignmentInTx } from '../../common/utils/fleet-assignment-tx';
 import { isUniqueConstraintError } from '../../common/utils/prisma-errors';
 import { lockRowForUpdate } from '../../common/utils/prisma-locks';
@@ -19,7 +22,9 @@ import type { AuthenticatedUser } from '../rbac/rbac.decorators';
 import {
   SAFE_DRIVER_SUMMARY_USER_SELECT,
   SAFE_VEHICLE_SELECT,
+  type VehicleWithCurrentAssignmentDto,
 } from '../vehicles/vehicles.schemas';
+import { VehiclesService } from '../vehicles/vehicles.service';
 import {
   toDriverDto,
   type CreateDriverInput,
@@ -69,6 +74,7 @@ export class DriversService {
     @Inject(PasswordService) private readonly passwordService: PasswordService,
     @Inject(AuditService) private readonly auditService: AuditService,
     @Inject(OwnershipService) private readonly ownershipService: OwnershipService,
+    @Inject(VehiclesService) private readonly vehiclesService: VehiclesService,
   ) {}
 
   /**
@@ -416,6 +422,101 @@ export class DriversService {
         : null,
       vehicle: dto.currentAssignment ? dto.currentAssignment.vehicle : null,
     };
+  }
+
+  /**
+   * Allows an active authenticated driver to manually check in their server-resolved vehicle
+   * (active assigned trip first, standing vehicle assignment fallback) via Cairo hub preset
+   * or browser geolocation coordinates.
+   */
+  async checkInDriverVehicleLocation(
+    user: AuthenticatedUser,
+    input: DriverManualCheckInInput,
+    actor: DriversActorContext,
+  ): Promise<VehicleWithCurrentAssignmentDto> {
+    const driver = await this.loadOwnedDriver(user);
+
+    if (
+      driver.status !== 'ACTIVE' ||
+      driver.archivedAt !== null ||
+      driver.user.status !== 'ACTIVE' ||
+      driver.user.archivedAt !== null
+    ) {
+      throw new ForbiddenException({
+        errorCode: 'DRIVER_ACCOUNT_NOT_ACTIVE',
+        message: 'حساب السائق غير نشط ولا يمكنه تحديث موقع المركبة حالياً',
+      });
+    }
+
+    let resolvedVehicleId: string | null = null;
+    if (typeof this.prisma.trip?.findFirst === 'function') {
+      const activeTrip = await this.prisma.trip.findFirst({
+        where: {
+          driverId: driver.id,
+          status: { in: ['DRIVER_ASSIGNED', 'READY', 'IN_PROGRESS'] },
+          vehicleId: { not: null },
+          vehicle: {
+            archivedAt: null,
+            status: { not: 'ARCHIVED' },
+          },
+        },
+        orderBy: [{ scheduledDepartureAt: 'asc' }, { id: 'asc' }],
+        select: { vehicleId: true },
+      });
+      resolvedVehicleId = activeTrip?.vehicleId ?? null;
+    }
+
+    if (!resolvedVehicleId) {
+      const standingVehicle = driver.vehicleAssignments?.[0]?.vehicle;
+      if (
+        standingVehicle &&
+        standingVehicle.status !== 'ARCHIVED' &&
+        standingVehicle.archivedAt === null
+      ) {
+        resolvedVehicleId = standingVehicle.id;
+      }
+    }
+
+    if (!resolvedVehicleId) {
+      throw new ConflictException({
+        errorCode: 'DRIVER_NO_ACTIVE_VEHICLE',
+        message: 'لا توجد مركبة معينة لك حالياً لتحديث موقعها',
+      });
+    }
+
+    let latitude: number;
+    let longitude: number;
+    let zoneNameAr: string | null = null;
+
+    if ('hubCode' in input) {
+      const hub = findCairoHubPreset(input.hubCode);
+      if (!hub) {
+        throw new BadRequestException({
+          errorCode: 'VALIDATION_ERROR',
+          message: 'رمز الموقف المحدد غير صالح',
+        });
+      }
+      latitude = hub.latitude;
+      longitude = hub.longitude;
+      zoneNameAr = hub.nameAr;
+    } else {
+      latitude = input.latitude;
+      longitude = input.longitude;
+      zoneNameAr = input.zoneNameAr?.trim() || null;
+    }
+
+    return this.vehiclesService.updateManualLocation(
+      resolvedVehicleId,
+      {
+        clearLocation: false,
+        latitude,
+        longitude,
+        zoneNameAr,
+        ...(input.notes !== undefined ? { notes: input.notes } : {}),
+      },
+      actor,
+      GpsSource.MANUAL_DRIVER,
+    );
   }
 
   private normalizeNewUserInput(
