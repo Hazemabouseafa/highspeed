@@ -8,6 +8,8 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import type { AppEnv, GpsProviderMode } from '../../config/env';
 import {
   Prisma,
   type BookingStatus,
@@ -183,6 +185,9 @@ export class TripRequestsService {
     @Optional()
     @Inject(NotificationsService)
     private readonly notificationsService?: NotificationsService,
+    @Optional()
+    @Inject(ConfigService)
+    private readonly configService?: ConfigService<AppEnv>,
   ) {}
 
   async createTripRequest(
@@ -1582,35 +1587,33 @@ export class TripRequestsService {
     });
   }
 
-  private async findEligibleFlexibleDriverIds(
+  private resolveGpsProviderMode(): GpsProviderMode {
+    const fromConfig = this.configService?.get('gpsProvider', { infer: true });
+    if (fromConfig === 'manual' || fromConfig === 'mock' || fromConfig === 'itrack') {
+      return fromConfig;
+    }
+    const raw = process.env.GPS_PROVIDER?.trim().toLowerCase();
+    if (raw === 'manual' || raw === 'mock' || raw === 'itrack') {
+      return raw;
+    }
+    const nodeEnv =
+      this.configService?.get('nodeEnv', { infer: true }) ??
+      process.env.NODE_ENV ??
+      'development';
+    return nodeEnv === 'production' ? 'manual' : 'mock';
+  }
+
+  async findEligibleFlexibleDriverIds(
     bookingType: BookingType,
     seatCount: number,
   ): Promise<string[]> {
-    if (typeof this.prisma.driver?.findMany !== 'function') {
-      return [];
-    }
     const minCapacity = bookingType === SharedBookingType.FULL_VEHICLE ? 1 : Math.max(1, seatCount);
-    const eligibleDrivers = await this.prisma.driver.findMany({
-      where: {
-        status: 'ACTIVE',
-        archivedAt: null,
-        isAvailableForFlexible: true,
-        user: { status: 'ACTIVE' },
-        vehicleAssignments: {
-          some: {
-            isCurrent: true,
-            vehicle: {
-              status: 'ACTIVE',
-              archivedAt: null,
-              seatCapacity: { gte: minCapacity },
-            },
-          },
-        },
-      },
-      select: { id: true },
-      take: 200,
+    const includeManualCandidates = this.resolveGpsProviderMode() === 'manual';
+    return this.tripRequestsSql.findEligibleFlexibleDriverIds(this.prisma, {
+      minCapacity,
+      includeManualCandidates,
+      limit: 200,
     });
-    return eligibleDrivers.map((d) => d.id);
   }
 
   private async resolveTripRequestTtlMinutes(): Promise<number> {

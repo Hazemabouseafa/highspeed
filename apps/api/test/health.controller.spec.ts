@@ -8,6 +8,7 @@ import { configureApp } from '../src/bootstrap';
 import { validateEnv } from '../src/config/env';
 import { HealthController } from '../src/modules/health/health.controller';
 import { HealthModule } from '../src/modules/health/health.module';
+import { HealthService } from '../src/modules/health/health.service';
 import { PrismaService } from '../src/modules/prisma/prisma.service';
 import { RedisService } from '../src/modules/redis/redis.service';
 
@@ -287,6 +288,67 @@ describe('HealthModule & HTTP security bootstrap (/api/v1/health, /api/v1/ready)
       configured: false,
       healthy: false,
       errorCode: 'GPS_MOCK_FORBIDDEN_IN_PRODUCTION',
+    });
+  });
+
+  it('GET /api/v1/ready reports healthy ok with MANUAL_OPERATIONS_MODE in GPS_PROVIDER=manual production mode (with and without GpsService)', async () => {
+    app = await createHealthTestApp(
+      { dbOk: true, postgisOk: true, postgisVersion: '3.4 USE_GEOS=1', redisOk: true },
+      {
+        NODE_ENV: 'production',
+        GPS_PROVIDER: 'manual',
+        JWT_ACCESS_SECRET: 'prod_access_secret_at_least_32_characters_long_001',
+        JWT_REFRESH_SECRET: 'prod_refresh_secret_at_least_32_characters_long_002',
+      },
+    );
+
+    const res = await request(app.getHttpServer()).get('/api/v1/ready').expect(200);
+
+    expect(res.body.status).toBe('ok');
+    expect(res.body.checks.gpsConfig).toMatchObject({
+      status: 'ok',
+      provider: 'manual',
+    });
+    expect(res.body.checks.gps).toMatchObject({
+      provider: 'manual',
+      configured: true,
+      healthy: true,
+      circuitState: 'CLOSED',
+      reasonCode: 'MANUAL_OPERATIONS_MODE',
+    });
+    expect(res.body.checks.gps.errorCode).toBeUndefined();
+
+    // Direct HealthService fallback (when optional GpsService is omitted) must also report manual healthy
+    const directHealth = new HealthService(
+      {
+        ping: vi.fn().mockResolvedValue({
+          dbOk: true,
+          postgisOk: true,
+          postgisVersion: '3.4',
+          latencyMs: 1,
+        }),
+      } as never,
+      { ping: vi.fn().mockResolvedValue({ ok: true, latencyMs: 1 }) } as never,
+      {
+        get: (key: string) =>
+          key === 'nodeEnv'
+            ? 'production'
+            : key === 'gpsProvider'
+              ? 'manual'
+              : key === 'allowMockGpsInProduction'
+                ? false
+                : undefined,
+      } as never,
+    );
+    const direct = await directHealth.getReadiness();
+    expect(direct.ready).toBe(true);
+    expect(direct.body.status).toBe('ok');
+    expect(direct.body.checks.gps).toMatchObject({
+      provider: 'manual',
+      configured: true,
+      healthy: true,
+      circuitState: 'CLOSED',
+      reasonCode: 'MANUAL_OPERATIONS_MODE',
     });
   });
 });

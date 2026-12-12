@@ -11,7 +11,9 @@ import {
 } from '@smart-fleet/shared/contracts/matching';
 import {
   BookingType,
+  GpsSource,
   LocationFreshness,
+  TelemetryMode,
   TripKind,
   TripStatus,
 } from '@smart-fleet/shared/enums';
@@ -83,6 +85,15 @@ interface MockVehicleRow {
   lastGpsRecordedAt: Date | null;
   lastGpsReceivedAt: Date | null;
   locationFreshness: 'LIVE' | 'STALE' | 'OFFLINE' | 'UNKNOWN';
+  positionSource:
+    | 'ITRACK_WEBHOOK'
+    | 'ITRACK_POLL'
+    | 'MOCK_DEV'
+    | 'MANUAL_ADMIN'
+    | 'MANUAL_DRIVER'
+    | null;
+  manualZoneNameAr: string | null;
+  isManualDispatchEnabled: boolean;
   archivedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
@@ -438,9 +449,11 @@ function createInMemoryMatchingPrisma() {
         _reservedWindowNowUtcRaw,
         nowUtcRaw,
         includeExcludedRaw,
+        includeManualFlag1,
         _dWithinLngRaw,
         _dWithinLatRaw,
         maxPickupDistanceRaw,
+        includeManualFlag2,
         limitRaw,
       ] = values;
 
@@ -448,8 +461,13 @@ function createInMemoryMatchingPrisma() {
       const pickupLng = Number(pickupLngRaw);
       const nowUtc = nowUtcRaw instanceof Date ? nowUtcRaw : new Date(String(nowUtcRaw));
       const includeExcluded = Boolean(includeExcludedRaw);
-      const maxPickupDistanceMeters = Number(maxPickupDistanceRaw);
-      const limit = Number(limitRaw ?? 100);
+      // Support both legacy 9-arg mock calls (pre-Task 3) and 11-arg includeManualCandidates calls
+      const hasManualArgs = values.length >= 11;
+      const includeManualCandidates = hasManualArgs ? Boolean(includeManualFlag1 ?? includeManualFlag2) : false;
+      const maxPickupDistanceMeters = Number(
+        hasManualArgs ? maxPickupDistanceRaw : values[7],
+      );
+      const limit = Number((hasManualArgs ? limitRaw : values[8]) ?? 100);
 
       const results = vehicles
         .filter((v) => v.archivedAt === null)
@@ -497,6 +515,9 @@ function createInMemoryMatchingPrisma() {
             lastGpsRecordedAt: v.lastGpsRecordedAt,
             lastGpsReceivedAt: v.lastGpsReceivedAt,
             locationFreshness: v.locationFreshness,
+            positionSource: v.positionSource,
+            manualZoneNameAr: v.manualZoneNameAr,
+            isManualDispatchEnabled: v.isManualDispatchEnabled,
             driverId: driver?.id ?? null,
             driverStatus: driver?.status ?? null,
             driverIsAvailableForFlexible: driver?.isAvailableForFlexible ?? null,
@@ -514,6 +535,9 @@ function createInMemoryMatchingPrisma() {
         .filter((row) => {
           if (includeExcluded) return true;
           if (row._rawStatus !== 'ACTIVE') return false;
+          if (includeManualCandidates) {
+            return row.isManualDispatchEnabled === true;
+          }
           if (row.pickupDistanceMeters === null) return false;
           return row.pickupDistanceMeters <= maxPickupDistanceMeters;
         })
@@ -681,6 +705,9 @@ function createInMemoryMatchingPrisma() {
             lastGpsRecordedAt: v?.lastGpsRecordedAt ?? null,
             lastGpsReceivedAt: v?.lastGpsReceivedAt ?? null,
             locationFreshness: v?.locationFreshness ?? null,
+            positionSource: v?.positionSource ?? null,
+            manualZoneNameAr: v?.manualZoneNameAr ?? null,
+            isManualDispatchEnabled: v?.isManualDispatchEnabled ?? null,
             driverStatus: d?.status ?? null,
             driverArchivedAt: d?.archivedAt ?? null,
             driverUserStatus: u?.status ?? null,
@@ -954,6 +981,7 @@ describe('Task 3.4 — MatchingModule, PostGIS Spatial Scoring, Google Maps Fall
   async function bootApp(options?: {
     googleMapsServerApiKey?: string;
     fetchMock?: typeof fetch;
+    gpsProvider?: 'manual' | 'mock' | 'itrack';
   }) {
     const testEnv = validateEnv({
       NODE_ENV: 'test',
@@ -961,7 +989,7 @@ describe('Task 3.4 — MatchingModule, PostGIS Spatial Scoring, Google Maps Fall
       DATABASE_URL: 'postgresql://fleet:fleet_dev_password@127.0.0.1:5432/smart_fleet',
       REDIS_URL: 'redis://:fleet_dev_redis_password@127.0.0.1:6379',
       CORS_ORIGINS: 'http://localhost:3000',
-      GPS_PROVIDER: 'mock',
+      GPS_PROVIDER: options?.gpsProvider ?? 'mock',
       SKIP_DB_CONNECT_ON_BOOT: 'true',
       JWT_ACCESS_SECRET: 'test_access_secret_at_least_32_characters_long_123',
       JWT_REFRESH_SECRET: 'test_refresh_secret_at_least_32_characters_long_456',
@@ -1035,6 +1063,16 @@ describe('Task 3.4 — MatchingModule, PostGIS Spatial Scoring, Google Maps Fall
     lng: number | null;
     recordedAt: Date | null;
     dbFreshness?: 'LIVE' | 'STALE' | 'OFFLINE' | 'UNKNOWN';
+    positionSource?:
+      | 'ITRACK_WEBHOOK'
+      | 'ITRACK_POLL'
+      | 'MOCK_DEV'
+      | 'MANUAL_ADMIN'
+      | 'MANUAL_DRIVER'
+      | null;
+    manualZoneNameAr?: string | null;
+    isManualDispatchEnabled?: boolean;
+    archivedAt?: Date | null;
     vehicleStatus?: 'ACTIVE' | 'MAINTENANCE' | 'ARCHIVED';
     seatCapacity?: number;
     vehicleType?: string;
@@ -1099,7 +1137,10 @@ describe('Task 3.4 — MatchingModule, PostGIS Spatial Scoring, Google Maps Fall
       lastGpsRecordedAt: params.recordedAt,
       lastGpsReceivedAt: params.recordedAt,
       locationFreshness: params.dbFreshness ?? 'LIVE',
-      archivedAt: null,
+      positionSource: params.positionSource ?? null,
+      manualZoneNameAr: params.manualZoneNameAr ?? null,
+      isManualDispatchEnabled: params.isManualDispatchEnabled ?? true,
+      archivedAt: params.archivedAt ?? null,
       createdAt: new Date(),
       updatedAt: new Date(),
     });
@@ -2147,5 +2188,560 @@ describe('Task 3.4 — MatchingModule, PostGIS Spatial Scoring, Google Maps Fall
     expect(candidate).toBeDefined();
     expect(candidate.eligible).toBe(true);
     expect(candidate.exclusionReasons).toEqual([]);
+  });
+
+  it('supports GPS_PROVIDER=manual flexible city-wide/unpinned fallback, indefinite manual pin freshness, and manual opt-out exclusion', async () => {
+    await bootApp({ gpsProvider: 'manual' });
+    const pickup = { latitude: 30.0444, longitude: 31.2357 }; // Tahrir
+    const destination = { latitude: 30.0561, longitude: 31.3301 }; // Nasr City
+    const staleManualTimestamp = new Date(baseNow.getTime() - 12 * 3_600_000); // > 10 hours old
+
+    // 1. Pinned MANUAL_ADMIN within radius (12h old — must remain LIVE, ranked first)
+    const pinnedAdmin = seedDriverVehicle({
+      idPrefix: 'manadmin',
+      lat: 30.045,
+      lng: 31.238,
+      recordedAt: staleManualTimestamp,
+      dbFreshness: 'LIVE',
+      positionSource: GpsSource.MANUAL_ADMIN,
+      manualZoneNameAr: 'ميدان التحرير',
+      isManualDispatchEnabled: true,
+    });
+
+    // 2. Pinned MANUAL_DRIVER within radius (12h old — must remain LIVE, ranked in-radius)
+    const pinnedDriver = seedDriverVehicle({
+      idPrefix: 'mandriver',
+      lat: 30.06,
+      lng: 31.22,
+      recordedAt: staleManualTimestamp,
+      dbFreshness: 'LIVE',
+      positionSource: GpsSource.MANUAL_DRIVER,
+      manualZoneNameAr: 'الزمالك',
+      isManualDispatchEnabled: true,
+    });
+
+    // 3. Out-of-radius pinned MANUAL_ADMIN (> 25km away) with isManualDispatchEnabled = true
+    const outOfRadiusManual = seedDriverVehicle({
+      idPrefix: 'manfar',
+      lat: 30.0507,
+      lng: 30.9761,
+      recordedAt: staleManualTimestamp,
+      dbFreshness: 'LIVE',
+      positionSource: GpsSource.MANUAL_ADMIN,
+      manualZoneNameAr: 'الشيخ زايد',
+      isManualDispatchEnabled: true,
+    });
+
+    // 4. Unpinned active vehicle (last_point IS NULL) with isManualDispatchEnabled = true
+    const unpinnedManual = seedDriverVehicle({
+      idPrefix: 'manunpin',
+      lat: null,
+      lng: null,
+      recordedAt: null,
+      dbFreshness: 'UNKNOWN',
+      positionSource: null,
+      manualZoneNameAr: null,
+      isManualDispatchEnabled: true,
+    });
+
+    // 5. Excluded: isManualDispatchEnabled = false (even if pinned in-radius!)
+    const optedOut = seedDriverVehicle({
+      idPrefix: 'manoptout',
+      lat: 30.0448,
+      lng: 31.236,
+      recordedAt: staleManualTimestamp,
+      dbFreshness: 'LIVE',
+      positionSource: GpsSource.MANUAL_ADMIN,
+      isManualDispatchEnabled: false,
+    });
+
+    // 6. Excluded: MAINTENANCE
+    const maint = seedDriverVehicle({
+      idPrefix: 'manmaint',
+      lat: null,
+      lng: null,
+      recordedAt: null,
+      dbFreshness: 'UNKNOWN',
+      vehicleStatus: 'MAINTENANCE',
+      isManualDispatchEnabled: true,
+    });
+
+    // 7. Excluded: hasFullVehicleLock
+    const locked = seedDriverVehicle({
+      idPrefix: 'manlocked',
+      lat: null,
+      lng: null,
+      recordedAt: null,
+      dbFreshness: 'UNKNOWN',
+      hasFullVehicleLock: true,
+      isManualDispatchEnabled: true,
+    });
+
+    // 8. Excluded: CAPACITY_FULL (2 seats vs passengerCount 4)
+    const capSmall = seedDriverVehicle({
+      idPrefix: 'mancap',
+      lat: null,
+      lng: null,
+      recordedAt: null,
+      dbFreshness: 'UNKNOWN',
+      seatCapacity: 2,
+      isManualDispatchEnabled: true,
+    });
+
+    // 9. Excluded: DRIVER_UNAVAILABLE
+    const drvOffDuty = seedDriverVehicle({
+      idPrefix: 'manoffdrv',
+      lat: null,
+      lng: null,
+      recordedAt: null,
+      dbFreshness: 'UNKNOWN',
+      driverStatus: 'OFF_DUTY',
+      isManualDispatchEnabled: true,
+    });
+
+    const eligibleRes = await request(app!.getHttpServer())
+      .post('/api/v1/matching/search')
+      .send({
+        pickup,
+        destination,
+        bookingType: BookingType.SEAT,
+        passengerCount: 4,
+        tripKind: TripKind.FLEXIBLE_TRIP,
+        includeExcluded: false,
+      })
+      .expect(200);
+
+    expect(eligibleRes.body.eligibleCount).toBe(4);
+    expect(eligibleRes.body.results).toHaveLength(4);
+
+    // First 2 MUST be the in-radius coordinate-pinned manual vehicles
+    const firstTwoIds = eligibleRes.body.results.slice(0, 2).map((r: { vehicleId: string }) => r.vehicleId);
+    expect(firstTwoIds).toEqual([pinnedAdmin.vehicleId, pinnedDriver.vehicleId]);
+
+    const adminMatch = eligibleRes.body.results[0];
+    expect(adminMatch.eligible).toBe(true);
+    expect(adminMatch.locationFreshness).toBe(LocationFreshness.LIVE);
+    expect(adminMatch.telemetryMode).toBe(TelemetryMode.MANUAL);
+    expect(adminMatch.positionSource).toBe(GpsSource.MANUAL_ADMIN);
+    expect(adminMatch.manualZoneNameAr).toBe('ميدان التحرير');
+    expect(adminMatch.isManualDispatchEnabled).toBe(true);
+    expect(adminMatch.pickupDistanceMeters).toBeGreaterThan(0);
+    expect(adminMatch.etaMinutes).toBeGreaterThan(0);
+
+    const driverMatch = eligibleRes.body.results[1];
+    expect(driverMatch.locationFreshness).toBe(LocationFreshness.LIVE);
+    expect(driverMatch.telemetryMode).toBe(TelemetryMode.MANUAL);
+    expect(driverMatch.positionSource).toBe(GpsSource.MANUAL_DRIVER);
+    expect(driverMatch.manualZoneNameAr).toBe('الزمالك');
+
+    // Last 2 MUST be the out-of-radius and unpinned manual fallback candidates
+    const fallbackResults = eligibleRes.body.results.slice(2);
+    const farMatch = fallbackResults.find((r: { vehicleId: string }) => r.vehicleId === outOfRadiusManual.vehicleId);
+    const unpinnedMatch = fallbackResults.find((r: { vehicleId: string }) => r.vehicleId === unpinnedManual.vehicleId);
+
+    expect(farMatch).toBeDefined();
+    expect(farMatch.eligible).toBe(true);
+    expect(farMatch.telemetryMode).toBe(TelemetryMode.MANUAL);
+    expect(farMatch.positionSource).toBe(GpsSource.MANUAL_ADMIN);
+    expect(farMatch.manualZoneNameAr).toBe('الشيخ زايد');
+    expect(farMatch.etaSource).toBe('ESTIMATED_FALLBACK');
+    expect(farMatch.pickupDistanceMeters).toBeNull();
+    expect(farMatch.etaMinutes).toBeNull();
+    expect(farMatch.score).toBeGreaterThan(0);
+    expect(farMatch.score).toBeLessThan(adminMatch.score);
+    expect(farMatch.manualDispatchNote).toBe('جاهز للإسناد اليدوي — يحدد وقت الوصول بعد تأكيد السائق');
+
+    expect(unpinnedMatch).toBeDefined();
+    expect(unpinnedMatch.eligible).toBe(true);
+    expect(unpinnedMatch.telemetryMode).toBe(TelemetryMode.UNPINNED);
+    expect(unpinnedMatch.positionSource).toBeNull();
+    expect(unpinnedMatch.isManualDispatchEnabled).toBe(true);
+    expect(unpinnedMatch.etaSource).toBe('ESTIMATED_FALLBACK');
+    expect(unpinnedMatch.pickupDistanceMeters).toBeNull();
+    expect(unpinnedMatch.etaMinutes).toBeNull();
+    expect(unpinnedMatch.score).toBeGreaterThan(0);
+    expect(unpinnedMatch.score).toBeLessThan(adminMatch.score);
+    expect(unpinnedMatch.manualDispatchNote).toBe('جاهز للإسناد اليدوي — يحدد وقت الوصول بعد تأكيد السائق');
+
+    // Diagnostics check (includeExcluded: true) verifies all manual/capacity/driver exclusions
+    const diagRes = await request(app!.getHttpServer())
+      .post('/api/v1/matching/search')
+      .send({
+        pickup,
+        destination,
+        bookingType: BookingType.SEAT,
+        passengerCount: 4,
+        tripKind: TripKind.FLEXIBLE_TRIP,
+        includeExcluded: true,
+        limit: 50,
+      })
+      .expect(200);
+
+    const findVeh = (id: string) =>
+      (diagRes.body.results as Array<Record<string, unknown>>).find((r) => r.vehicleId === id);
+
+    expect(findVeh(optedOut.vehicleId)?.exclusionReasons).toContain(VehicleExclusionReason.VEHICLE_UNAVAILABLE);
+    expect(findVeh(optedOut.vehicleId)?.score).toBe(0);
+    expect(findVeh(maint.vehicleId)?.exclusionReasons).toContain(VehicleExclusionReason.VEHICLE_UNAVAILABLE);
+    expect(findVeh(locked.vehicleId)?.exclusionReasons).toContain(VehicleExclusionReason.VEHICLE_FULL_BOOKED);
+    expect(findVeh(capSmall.vehicleId)?.exclusionReasons).toContain(VehicleExclusionReason.CAPACITY_FULL);
+    expect(findVeh(drvOffDuty.vehicleId)?.exclusionReasons).toContain(VehicleExclusionReason.DRIVER_UNAVAILABLE);
+  });
+
+  it('includes unassigned SCHEDULED/ACCEPTING_REQUESTS fixed trips & manual-operated trips while preserving strict itrack GPS exclusions', async () => {
+    const pickup = { latitude: 30.0444, longitude: 31.2357 };
+    const destination = { latitude: 30.0561, longitude: 31.3301 };
+
+    const seedCorridorFixedRoute = () => {
+      const routeId = randomUUID();
+      prisma.routes.push({
+        id: routeId,
+        code: `FX-${routeId.slice(0, 6)}`,
+        nameAr: 'التحرير - مدينة نصر',
+        nameEn: 'Tahrir - Nasr City',
+        originNameAr: 'التحرير',
+        originLat: 30.0444,
+        originLng: 31.2357,
+        destinationNameAr: 'مدينة نصر',
+        destinationLat: 30.0561,
+        destinationLng: 31.3301,
+        polylinePoints: [
+          { lat: 30.0444, lng: 31.2357 },
+          { lat: 30.0561, lng: 31.3301 },
+        ],
+        seatPrice: new Prisma.Decimal('35.00'),
+        fullVehiclePrice: new Prisma.Decimal('350.00'),
+        defaultSeatCapacity: 14,
+        scheduleDays: [0, 1, 2, 3, 4, 5, 6],
+        departureTimes: ['10:00'],
+        isActive: true,
+        archivedAt: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+      return routeId;
+    };
+
+    // Part A: manual mode
+    await bootApp({ gpsProvider: 'manual' });
+    const manualRouteId = seedCorridorFixedRoute();
+
+    const unassignedScheduledId = randomUUID();
+    prisma.trips.push({
+      id: unassignedScheduledId,
+      tripKind: 'FIXED_ROUTE',
+      status: 'SCHEDULED',
+      routeId: manualRouteId,
+      vehicleId: null,
+      driverId: null,
+      originNameAr: 'التحرير',
+      originLat: 30.0444,
+      originLng: 31.2357,
+      destinationNameAr: 'مدينة نصر',
+      destinationLat: 30.0561,
+      destinationLng: 31.3301,
+      scheduledDepartureAt: new Date(Date.now() + 3_600_000),
+      scheduledArrivalAt: new Date(Date.now() + 7_200_000),
+      totalSeatCapacity: 14,
+      bookedSeatsCount: 2,
+      seatPrice: new Prisma.Decimal('35.00'),
+      fullVehiclePrice: new Prisma.Decimal('350.00'),
+      allowSeatBooking: true,
+      allowFullVehicleBooking: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+
+    const unassignedAcceptingId = randomUUID();
+    prisma.trips.push({
+      id: unassignedAcceptingId,
+      tripKind: 'FIXED_ROUTE',
+      status: 'ACCEPTING_REQUESTS',
+      routeId: manualRouteId,
+      vehicleId: null,
+      driverId: null,
+      originNameAr: 'التحرير',
+      originLat: 30.0444,
+      originLng: 31.2357,
+      destinationNameAr: 'مدينة نصر',
+      destinationLat: 30.0561,
+      destinationLng: 31.3301,
+      scheduledDepartureAt: new Date(Date.now() + 5_400_000),
+      scheduledArrivalAt: new Date(Date.now() + 9_000_000),
+      totalSeatCapacity: 14,
+      bookedSeatsCount: 0,
+      seatPrice: new Prisma.Decimal('35.00'),
+      fullVehiclePrice: new Prisma.Decimal('350.00'),
+      allowSeatBooking: true,
+      allowFullVehicleBooking: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+
+    const unpinnedFixedDriver = seedDriverVehicle({
+      idPrefix: 'fxunpin',
+      lat: null,
+      lng: null,
+      recordedAt: null,
+      dbFreshness: 'UNKNOWN',
+    });
+    const manualReadyTripId = randomUUID();
+    prisma.trips.push({
+      id: manualReadyTripId,
+      tripKind: 'FIXED_ROUTE',
+      status: 'READY',
+      routeId: manualRouteId,
+      vehicleId: unpinnedFixedDriver.vehicleId,
+      driverId: unpinnedFixedDriver.driverId,
+      originNameAr: 'التحرير',
+      originLat: 30.0444,
+      originLng: 31.2357,
+      destinationNameAr: 'مدينة نصر',
+      destinationLat: 30.0561,
+      destinationLng: 31.3301,
+      scheduledDepartureAt: new Date(Date.now() + 7_200_000),
+      scheduledArrivalAt: new Date(Date.now() + 10_800_000),
+      totalSeatCapacity: 14,
+      bookedSeatsCount: 0,
+      seatPrice: new Prisma.Decimal('35.00'),
+      fullVehiclePrice: new Prisma.Decimal('350.00'),
+      allowSeatBooking: true,
+      allowFullVehicleBooking: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+
+    const maintVeh = seedDriverVehicle({
+      idPrefix: 'fxmaint',
+      lat: null,
+      lng: null,
+      recordedAt: null,
+      dbFreshness: 'UNKNOWN',
+      vehicleStatus: 'MAINTENANCE',
+    });
+    const maintScheduledTripId = randomUUID();
+    prisma.trips.push({
+      id: maintScheduledTripId,
+      tripKind: 'FIXED_ROUTE',
+      status: 'SCHEDULED',
+      routeId: manualRouteId,
+      vehicleId: maintVeh.vehicleId,
+      driverId: maintVeh.driverId,
+      originNameAr: 'التحرير',
+      originLat: 30.0444,
+      originLng: 31.2357,
+      destinationNameAr: 'مدينة نصر',
+      destinationLat: 30.0561,
+      destinationLng: 31.3301,
+      scheduledDepartureAt: new Date(Date.now() + 9_000_000),
+      scheduledArrivalAt: new Date(Date.now() + 12_600_000),
+      totalSeatCapacity: 14,
+      bookedSeatsCount: 0,
+      seatPrice: new Prisma.Decimal('35.00'),
+      fullVehiclePrice: new Prisma.Decimal('350.00'),
+      allowSeatBooking: true,
+      allowFullVehicleBooking: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+
+    const manualFixedRes = await request(app!.getHttpServer())
+      .post('/api/v1/matching/search')
+      .send({
+        pickup,
+        destination,
+        bookingType: BookingType.SEAT,
+        passengerCount: 2,
+        tripKind: TripKind.FIXED_ROUTE,
+        includeExcluded: false,
+      })
+      .expect(200);
+
+    const eligibleTripIds = (manualFixedRes.body.results as Array<{ tripId: string }>).map(
+      (r) => r.tripId,
+    );
+    expect(manualFixedRes.body.eligibleCount).toBe(3);
+    expect(eligibleTripIds).toContain(unassignedScheduledId);
+    expect(eligibleTripIds).toContain(unassignedAcceptingId);
+    expect(eligibleTripIds).toContain(manualReadyTripId);
+    expect(eligibleTripIds).not.toContain(maintScheduledTripId);
+
+    const unassignedOption = manualFixedRes.body.results.find(
+      (r: { tripId: string }) => r.tripId === unassignedScheduledId,
+    );
+    expect(unassignedOption.vehicleId).toBeNull();
+    expect(unassignedOption.eligible).toBe(true);
+    expect(unassignedOption.availableSeats).toBe(12);
+    expect(unassignedOption.telemetryMode).toBe(TelemetryMode.UNPINNED);
+    expect(unassignedOption.score).toBeGreaterThan(0);
+
+    await app!.close();
+    app = undefined;
+
+    // Part B: strict itrack hardware mode keeps GPS_OFFLINE/GPS_STALE/GPS_UNKNOWN exclusions
+    // while still keeping unassigned SCHEDULED fixed-route trips bookable
+    prisma = createInMemoryMatchingPrisma();
+    await bootApp({ gpsProvider: 'itrack' });
+    const itrackRouteId = seedCorridorFixedRoute();
+
+    const itrackLive = seedDriverVehicle({
+      idPrefix: 'itracklive',
+      lat: 30.045,
+      lng: 31.238,
+      recordedAt: new Date(baseNow.getTime() - 10_000),
+      positionSource: GpsSource.ITRACK_POLL,
+    });
+    const itrackOffline = seedDriverVehicle({
+      idPrefix: 'itrackoff',
+      lat: 30.0455,
+      lng: 31.2385,
+      recordedAt: new Date(baseNow.getTime() - 400_000),
+      positionSource: GpsSource.ITRACK_POLL,
+    });
+    const itrackStale = seedDriverVehicle({
+      idPrefix: 'itrackstale',
+      lat: 30.046,
+      lng: 31.239,
+      recordedAt: new Date(baseNow.getTime() - 150_000),
+      positionSource: GpsSource.ITRACK_POLL,
+    });
+    const itrackUnknown = seedDriverVehicle({
+      idPrefix: 'itrackunk',
+      lat: null,
+      lng: null,
+      recordedAt: null,
+      dbFreshness: 'UNKNOWN',
+    });
+
+    const itrackUnassignedTripId = randomUUID();
+    prisma.trips.push({
+      id: itrackUnassignedTripId,
+      tripKind: 'FIXED_ROUTE',
+      status: 'SCHEDULED',
+      routeId: itrackRouteId,
+      vehicleId: null,
+      driverId: null,
+      originNameAr: 'التحرير',
+      originLat: 30.0444,
+      originLng: 31.2357,
+      destinationNameAr: 'مدينة نصر',
+      destinationLat: 30.0561,
+      destinationLng: 31.3301,
+      scheduledDepartureAt: new Date(Date.now() + 3_600_000),
+      scheduledArrivalAt: new Date(Date.now() + 7_200_000),
+      totalSeatCapacity: 14,
+      bookedSeatsCount: 0,
+      seatPrice: new Prisma.Decimal('35.00'),
+      fullVehiclePrice: new Prisma.Decimal('350.00'),
+      allowSeatBooking: true,
+      allowFullVehicleBooking: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+
+    const itrackReadyUnknownTripId = randomUUID();
+    prisma.trips.push({
+      id: itrackReadyUnknownTripId,
+      tripKind: 'FIXED_ROUTE',
+      status: 'READY',
+      routeId: itrackRouteId,
+      vehicleId: itrackUnknown.vehicleId,
+      driverId: itrackUnknown.driverId,
+      originNameAr: 'التحرير',
+      originLat: 30.0444,
+      originLng: 31.2357,
+      destinationNameAr: 'مدينة نصر',
+      destinationLat: 30.0561,
+      destinationLng: 31.3301,
+      scheduledDepartureAt: new Date(Date.now() + 5_400_000),
+      scheduledArrivalAt: new Date(Date.now() + 9_000_000),
+      totalSeatCapacity: 14,
+      bookedSeatsCount: 0,
+      seatPrice: new Prisma.Decimal('35.00'),
+      fullVehiclePrice: new Prisma.Decimal('350.00'),
+      allowSeatBooking: true,
+      allowFullVehicleBooking: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+
+    const itrackScheduledAssignedUnknownTripId = randomUUID();
+    prisma.trips.push({
+      id: itrackScheduledAssignedUnknownTripId,
+      tripKind: 'FIXED_ROUTE',
+      status: 'SCHEDULED',
+      routeId: itrackRouteId,
+      vehicleId: itrackUnknown.vehicleId,
+      driverId: itrackUnknown.driverId,
+      originNameAr: 'التحرير',
+      originLat: 30.0444,
+      originLng: 31.2357,
+      destinationNameAr: 'مدينة نصر',
+      destinationLat: 30.0561,
+      destinationLng: 31.3301,
+      scheduledDepartureAt: new Date(Date.now() + 7_200_000),
+      scheduledArrivalAt: new Date(Date.now() + 10_800_000),
+      totalSeatCapacity: 14,
+      bookedSeatsCount: 0,
+      seatPrice: new Prisma.Decimal('35.00'),
+      fullVehiclePrice: new Prisma.Decimal('350.00'),
+      allowSeatBooking: true,
+      allowFullVehicleBooking: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+
+    const itrackManualHybrid = seedDriverVehicle({
+      idPrefix: 'itrackman',
+      lat: 30.0447,
+      lng: 31.2362,
+      recordedAt: new Date(baseNow.getTime() - 12 * 3_600_000),
+      dbFreshness: 'LIVE',
+      positionSource: GpsSource.MANUAL_ADMIN,
+      manualZoneNameAr: 'التحرير',
+    });
+
+    const itrackRes = await request(app!.getHttpServer())
+      .post('/api/v1/matching/search')
+      .send({
+        pickup,
+        destination,
+        bookingType: BookingType.SEAT,
+        passengerCount: 2,
+        tripKind: 'ALL',
+        includeExcluded: true,
+        limit: 50,
+      })
+      .expect(200);
+
+    const byMatch = (vId: string | null, tKind: string, tId: string | null = null) =>
+      (itrackRes.body.results as Array<Record<string, unknown>>).find(
+        (r) =>
+          r.vehicleId === vId &&
+          r.tripKind === tKind &&
+          (tId === null ? r.tripId === null : r.tripId === tId),
+      );
+
+    expect(byMatch(itrackLive.vehicleId, TripKind.FLEXIBLE_TRIP)?.eligible).toBe(true);
+    expect(byMatch(itrackManualHybrid.vehicleId, TripKind.FLEXIBLE_TRIP)?.eligible).toBe(true);
+    expect(byMatch(itrackManualHybrid.vehicleId, TripKind.FLEXIBLE_TRIP)?.locationFreshness).toBe(
+      LocationFreshness.LIVE,
+    );
+    expect(byMatch(itrackOffline.vehicleId, TripKind.FLEXIBLE_TRIP)?.exclusionReasons).toContain(
+      VehicleExclusionReason.GPS_OFFLINE,
+    );
+    expect(byMatch(itrackStale.vehicleId, TripKind.FLEXIBLE_TRIP)?.exclusionReasons).toContain(
+      VehicleExclusionReason.GPS_STALE,
+    );
+    expect(byMatch(itrackUnknown.vehicleId, TripKind.FLEXIBLE_TRIP)?.exclusionReasons).toContain(
+      VehicleExclusionReason.GPS_UNKNOWN,
+    );
+    expect(byMatch(null, TripKind.FIXED_ROUTE, itrackUnassignedTripId)?.eligible).toBe(true);
+    expect(
+      byMatch(itrackUnknown.vehicleId, TripKind.FIXED_ROUTE, itrackScheduledAssignedUnknownTripId)?.eligible,
+    ).toBe(true);
+    expect(
+      byMatch(itrackUnknown.vehicleId, TripKind.FIXED_ROUTE, itrackReadyUnknownTripId)?.exclusionReasons,
+    ).toContain(VehicleExclusionReason.GPS_UNKNOWN);
   });
 });

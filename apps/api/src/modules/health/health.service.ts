@@ -93,7 +93,8 @@ export class HealthService {
       'development';
     const gpsProvider: GpsProviderMode | string =
       this.configService?.get('gpsProvider', { infer: true }) ??
-      (process.env.GPS_PROVIDER?.trim().toLowerCase() || 'mock');
+      (process.env.GPS_PROVIDER?.trim().toLowerCase() ||
+        (nodeEnv === 'production' ? 'manual' : 'mock'));
     const allowMockInProd =
       this.configService?.get('allowMockGpsInProduction', { infer: true }) ??
       process.env.ALLOW_MOCK_GPS_IN_PRODUCTION === 'true';
@@ -110,14 +111,16 @@ export class HealthService {
         }))
       : {
           provider: gpsProvider,
-          configured: gpsValid && gpsProvider === 'mock',
-          healthy: gpsValid && gpsProvider === 'mock',
+          configured: gpsValid && (gpsProvider === 'mock' || gpsProvider === 'manual'),
+          healthy: gpsValid && (gpsProvider === 'mock' || gpsProvider === 'manual'),
           circuitState: 'CLOSED',
           lastSuccessfulSyncAt: null,
           ...(gpsValid
-            ? gpsProvider === 'itrack'
-              ? { errorCode: 'ITRACK_CONTRACT_NOT_FINALIZED' }
-              : {}
+            ? gpsProvider === 'manual'
+              ? { reasonCode: 'MANUAL_OPERATIONS_MODE' }
+              : gpsProvider === 'itrack'
+                ? { errorCode: 'ITRACK_CONTRACT_NOT_FINALIZED' }
+                : {}
             : { errorCode: 'GPS_MOCK_FORBIDDEN_IN_PRODUCTION' }),
         };
 

@@ -5,6 +5,12 @@ type RawCapableTx = Prisma.TransactionClient & {
   $queryRaw: <T = unknown>(query: TemplateStringsArray, ...values: unknown[]) => Promise<T>;
 };
 
+export interface FindEligibleFlexibleDriversSqlParams {
+  minCapacity: number;
+  includeManualCandidates: boolean;
+  limit?: number;
+}
+
 export interface InsertTripRequestSqlParams {
   customerId: string;
   bookingType: BookingType;
@@ -84,5 +90,43 @@ export class TripRequestsSqlRepository {
       throw new Error('Failed to retrieve inserted trip request id');
     }
     return insertedId;
+  }
+
+  /**
+   * Resolves active flexible-eligible driver IDs whose assigned active vehicle meets seat capacity
+   * and (in `GPS_PROVIDER=manual` mode) permits manual dispatch (`isManualDispatchEnabled = true`),
+   * without dropping unpinned (`last_point IS NULL`) active vehicles.
+   */
+  async findEligibleFlexibleDriverIds(
+    prisma: Prisma.DefaultPrismaClient,
+    params: FindEligibleFlexibleDriversSqlParams,
+  ): Promise<string[]> {
+    if (typeof prisma.driver?.findMany !== 'function') {
+      return [];
+    }
+
+    const eligibleDrivers = await prisma.driver.findMany({
+      where: {
+        status: 'ACTIVE',
+        archivedAt: null,
+        isAvailableForFlexible: true,
+        user: { status: 'ACTIVE' },
+        vehicleAssignments: {
+          some: {
+            isCurrent: true,
+            vehicle: {
+              status: 'ACTIVE',
+              archivedAt: null,
+              seatCapacity: { gte: Math.max(1, params.minCapacity) },
+              ...(params.includeManualCandidates ? { isManualDispatchEnabled: true } : {}),
+            },
+          },
+        },
+      },
+      select: { id: true },
+      take: params.limit ?? 200,
+    });
+
+    return eligibleDrivers.map((d) => d.id);
   }
 }

@@ -15,12 +15,15 @@ import {
   BOOKING_TYPES,
   BookingType,
   TRIP_KINDS,
+  type GpsSource,
+  type TelemetryMode,
 } from '@smart-fleet/shared/enums';
 import { geoPointSchema } from '@smart-fleet/shared/schemas/booking';
 import { z } from 'zod';
 import { cairoDateStringSchema } from '../trips/trips.schemas';
 
 export const MATCHING_WEIGHTS_SETTING_KEY = 'matching.weights';
+export const MANUAL_DISPATCH_ETA_NOTE = 'جاهز للإسناد اليدوي — يحدد وقت الوصول بعد تأكيد السائق';
 
 export type MapsDegradedReason = 'MAPS_KEY_MISSING' | 'MAPS_API_UNAVAILABLE';
 
@@ -113,6 +116,11 @@ export interface MatchingPublicCandidateDto {
   quotedPriceEgp: string;
   locationFreshness: LocationFreshness;
   lastGpsRecordedAt: string | null;
+  positionSource: GpsSource | null;
+  manualZoneNameAr: string | null;
+  isManualDispatchEnabled: boolean;
+  telemetryMode: TelemetryMode;
+  manualDispatchNote: string | null;
 }
 
 export interface MatchingScoreBreakdownDto {

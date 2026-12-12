@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type {
   DriverStatus,
+  GpsSource,
   LocationFreshness,
   Prisma,
   TripKind,
@@ -18,6 +19,7 @@ export interface FindFlexibleCandidatesSqlParams {
   pickupLng: number;
   maxPickupDistanceMeters: number;
   includeExcluded: boolean;
+  includeManualCandidates?: boolean;
   nowUtc: Date;
   limit: number;
 }
@@ -38,6 +40,9 @@ export interface FlexibleCandidateSqlRow {
   lastGpsRecordedAt: Date | null;
   lastGpsReceivedAt: Date | null;
   locationFreshness: LocationFreshness;
+  positionSource: GpsSource | null;
+  manualZoneNameAr: string | null;
+  isManualDispatchEnabled: boolean;
   driverId: string | null;
   driverStatus: DriverStatus | null;
   driverIsAvailableForFlexible: boolean | null;
@@ -103,6 +108,9 @@ export interface FixedRouteCandidateSqlRow {
   lastGpsRecordedAt: Date | null;
   lastGpsReceivedAt: Date | null;
   locationFreshness: LocationFreshness | null;
+  positionSource: GpsSource | null;
+  manualZoneNameAr: string | null;
+  isManualDispatchEnabled: boolean | null;
   driverStatus: DriverStatus | null;
   driverArchivedAt: Date | null;
   driverUserStatus: UserAccountStatus | null;
@@ -128,6 +136,7 @@ export class MatchingSqlRepository {
     params: FindFlexibleCandidatesSqlParams,
   ): Promise<FlexibleCandidateSqlRow[]> {
     const raw = prisma as RawCapableClient;
+    const includeManualCandidates = Boolean(params.includeManualCandidates);
 
     return raw.$queryRaw<FlexibleCandidateSqlRow[]>`
       SELECT
@@ -146,6 +155,9 @@ export class MatchingSqlRepository {
         v."last_gps_recorded_at" AS "lastGpsRecordedAt",
         v."last_gps_received_at" AS "lastGpsReceivedAt",
         v."location_freshness"::text AS "locationFreshness",
+        v."position_source"::text AS "positionSource",
+        v."manual_zone_name_ar" AS "manualZoneNameAr",
+        v."is_manual_dispatch_enabled" AS "isManualDispatchEnabled",
         va."driver_id" AS "driverId",
         d."status"::text AS "driverStatus",
         d."is_available_for_flexible" AS "driverIsAvailableForFlexible",
@@ -196,11 +208,20 @@ export class MatchingSqlRepository {
           ${params.includeExcluded}::boolean = true
           OR (
             v."status" = 'ACTIVE'::"vehicle_status"
-            AND v."last_point" IS NOT NULL
-            AND ST_DWithin(
-              v."last_point",
-              ST_SetSRID(ST_MakePoint(${params.pickupLng}::double precision, ${params.pickupLat}::double precision), 4326)::geography,
-              ${params.maxPickupDistanceMeters}::double precision
+            AND (
+              (
+                ${includeManualCandidates}::boolean = false
+                AND v."last_point" IS NOT NULL
+                AND ST_DWithin(
+                  v."last_point",
+                  ST_SetSRID(ST_MakePoint(${params.pickupLng}::double precision, ${params.pickupLat}::double precision), 4326)::geography,
+                  ${params.maxPickupDistanceMeters}::double precision
+                )
+              )
+              OR (
+                ${includeManualCandidates}::boolean = true
+                AND v."is_manual_dispatch_enabled" = true
+              )
             )
           )
         )
@@ -259,6 +280,9 @@ export class MatchingSqlRepository {
           v."last_gps_recorded_at" AS "lastGpsRecordedAt",
           v."last_gps_received_at" AS "lastGpsReceivedAt",
           v."location_freshness"::text AS "locationFreshness",
+          v."position_source"::text AS "positionSource",
+          v."manual_zone_name_ar" AS "manualZoneNameAr",
+          v."is_manual_dispatch_enabled" AS "isManualDispatchEnabled",
           d."status"::text AS "driverStatus",
           d."archived_at" AS "driverArchivedAt",
           u."status"::text AS "driverUserStatus",
@@ -340,6 +364,9 @@ export class MatchingSqlRepository {
         ct."lastGpsRecordedAt",
         ct."lastGpsReceivedAt",
         ct."locationFreshness",
+        ct."positionSource",
+        ct."manualZoneNameAr",
+        ct."isManualDispatchEnabled",
         ct."driverStatus",
         ct."driverArchivedAt",
         ct."driverUserStatus",

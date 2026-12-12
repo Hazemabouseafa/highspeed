@@ -77,6 +77,15 @@ interface MockVehicleRow {
   lastGpsRecordedAt: Date | null;
   lastGpsReceivedAt: Date | null;
   locationFreshness: 'LIVE' | 'STALE' | 'OFFLINE' | 'UNKNOWN';
+  positionSource?:
+    | 'ITRACK_WEBHOOK'
+    | 'ITRACK_POLL'
+    | 'MOCK_DEV'
+    | 'MANUAL_ADMIN'
+    | 'MANUAL_DRIVER'
+    | null;
+  manualZoneNameAr?: string | null;
+  isManualDispatchEnabled: boolean;
   archivedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
@@ -988,6 +997,12 @@ function createInMemoryTripRequestsPrisma() {
                 ) {
                   return false;
                 }
+                if (
+                  vaSome.vehicle.isManualDispatchEnabled !== undefined &&
+                  v.isManualDispatchEnabled !== vaSome.vehicle.isManualDispatchEnabled
+                ) {
+                  return false;
+                }
               }
               return true;
             });
@@ -1380,7 +1395,10 @@ describe('TripRequestsModule — Flexible Trip Requests, Atomic Single-Winner Cl
   let publishBookingSpy: ReturnType<typeof vi.spyOn>;
   let googleRoutesFetchMock: ReturnType<typeof vi.fn>;
 
-  async function bootApp(withGoogleApiKey = false) {
+  async function bootApp(
+    withGoogleApiKey = false,
+    gpsProvider: 'mock' | 'manual' | 'itrack' = 'mock',
+  ) {
     prismaMock = createInMemoryTripRequestsPrisma();
     passwordService = new PasswordService();
     googleRoutesFetchMock = vi.fn();
@@ -1398,7 +1416,7 @@ describe('TripRequestsModule — Flexible Trip Requests, Atomic Single-Winner Cl
                 DATABASE_URL: 'postgresql://fleet:test_pass@127.0.0.1:5432/smart_fleet',
                 REDIS_URL: 'redis://:test_pass@127.0.0.1:6379',
                 CORS_ORIGINS: 'http://localhost:3000,http://127.0.0.1:3000',
-                GPS_PROVIDER: 'mock',
+                GPS_PROVIDER: gpsProvider,
                 ...(withGoogleApiKey ? { GOOGLE_MAPS_SERVER_API_KEY: 'test-gmaps-key' } : {}),
                 JWT_ACCESS_SECRET: 'test_access_secret_key_at_least_32_characters_long',
                 JWT_REFRESH_SECRET: 'test_refresh_secret_key_at_least_32_characters_long',
@@ -1455,6 +1473,8 @@ describe('TripRequestsModule — Flexible Trip Requests, Atomic Single-Winner Cl
     vehicleCapacity?: number;
     vehicleStatus?: MockVehicleRow['status'];
     assignVehicle?: boolean;
+    isManualDispatchEnabled?: boolean;
+    unpinnedVehicle?: boolean;
   }) {
     const userId = randomUUID();
     const password = 'Password123!';
@@ -1507,13 +1527,16 @@ describe('TripRequestsModule — Flexible Trip Requests, Atomic Single-Winner Cl
           vehicleType: 'MINIBUS',
           seatCapacity: opts.vehicleCapacity ?? 6,
           status: opts.vehicleStatus ?? 'ACTIVE',
-          lastLatitude: 29.961,
-          lastLongitude: 31.258,
-          lastSpeedKmh: 0,
-          lastHeadingDeg: 0,
-          lastGpsRecordedAt: new Date(),
-          lastGpsReceivedAt: new Date(),
-          locationFreshness: 'LIVE',
+          lastLatitude: opts.unpinnedVehicle ? null : 29.961,
+          lastLongitude: opts.unpinnedVehicle ? null : 31.258,
+          lastSpeedKmh: opts.unpinnedVehicle ? null : 0,
+          lastHeadingDeg: opts.unpinnedVehicle ? null : 0,
+          lastGpsRecordedAt: opts.unpinnedVehicle ? null : new Date(),
+          lastGpsReceivedAt: opts.unpinnedVehicle ? null : new Date(),
+          locationFreshness: opts.unpinnedVehicle ? 'UNKNOWN' : 'LIVE',
+          positionSource: opts.unpinnedVehicle ? null : 'MOCK_DEV',
+          manualZoneNameAr: null,
+          isManualDispatchEnabled: opts.isManualDispatchEnabled ?? true,
           archivedAt: opts.vehicleStatus === 'ARCHIVED' ? new Date() : null,
           createdAt: new Date(),
           updatedAt: new Date(),
@@ -2550,5 +2573,69 @@ describe('TripRequestsModule — Flexible Trip Requests, Atomic Single-Winner Cl
         expect(content, `Unsafe raw SQL forbidden in ${entry}`).not.toContain('$queryRawUnsafe');
       }
     }
+  });
+
+  it('filters eligible flexible drivers by isManualDispatchEnabled in GPS_PROVIDER=manual mode while preserving unpinned active vehicles', async () => {
+    await app?.close();
+    await bootApp(false, 'manual');
+
+    const customer = await seedUserAndLogin({
+      phone: '01010000701',
+      email: 'cust-man@fleet.test',
+      fullName: 'عميل الوضع اليدوي',
+      primaryRole: 'CUSTOMER',
+    });
+    const unpinnedEnabled = await seedUserAndLogin({
+      phone: '01010000702',
+      email: 'drv-man-ok@fleet.test',
+      fullName: 'سائق نشط بدون إحداثيات',
+      primaryRole: 'DRIVER',
+      vehicleCapacity: 6,
+      unpinnedVehicle: true,
+      isManualDispatchEnabled: true,
+    });
+    await seedUserAndLogin({
+      phone: '01010000703',
+      email: 'drv-man-disabled@fleet.test',
+      fullName: 'سائق متوقف عن الإسناد اليدوي',
+      primaryRole: 'DRIVER',
+      vehicleCapacity: 6,
+      unpinnedVehicle: false,
+      isManualDispatchEnabled: false,
+    });
+    await seedUserAndLogin({
+      phone: '01010000704',
+      email: 'drv-man-small@fleet.test',
+      fullName: 'سائق سعة صغيرة',
+      primaryRole: 'DRIVER',
+      vehicleCapacity: 2,
+      unpinnedVehicle: true,
+      isManualDispatchEnabled: true,
+    });
+
+    const eligibleIds = await tripRequestsService.findEligibleFlexibleDriverIds('SEAT', 4);
+    expect(eligibleIds).toEqual([unpinnedEnabled.driverId]);
+
+    publishTripRequestSpy.mockClear();
+    const res = await request(app!.getHttpServer())
+      .post('/api/v1/trip-requests')
+      .set('Authorization', `Bearer ${customer.token}`)
+      .send({
+        pickup: { latitude: 29.9602, longitude: 31.2569 },
+        pickupAddress: 'المعادي، القاهرة',
+        destination: { latitude: 30.0074, longitude: 31.4913 },
+        destinationAddress: 'التجمع الخامس',
+        bookingType: 'SEAT',
+        seatCount: 4,
+      });
+
+    expect(res.status).toBe(201);
+    expect(publishTripRequestSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tripRequestId: res.body.id,
+        status: 'OPEN',
+        targetDriverIds: [unpinnedEnabled.driverId],
+      }),
+    );
   });
 });

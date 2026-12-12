@@ -1,4 +1,5 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { classifyLocationFreshness } from '@smart-fleet/shared/contracts/gps';
 import {
@@ -15,10 +16,14 @@ import {
   DriverStatus,
   LocationFreshness,
   TripKind,
+  TripStatus,
   VehicleStatus,
+  deriveTelemetryMode,
+  type GpsSource,
   type UserRole,
 } from '@smart-fleet/shared/enums';
 import { formatPiastersToDecimal, parseDecimalToPiasters } from '@smart-fleet/shared/utils';
+import type { AppEnv, GpsProviderMode } from '../../config/env';
 import { AuditService } from '../audit/audit.service';
 import { GpsIngestionService } from '../gps/gps-ingestion.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -32,6 +37,7 @@ import {
   estimateFallbackRoadLeg,
 } from './google-maps.service';
 import {
+  MANUAL_DISPATCH_ETA_NOTE,
   MATCHING_WEIGHTS_SETTING_KEY,
   normalizeStoredMatchingWeights,
   type MatchingAdminCandidateDto,
@@ -219,7 +225,26 @@ export class MatchingService {
     @Inject(GpsIngestionService) private readonly gpsIngestion: GpsIngestionService,
     @Inject(MatchingSqlRepository) private readonly matchingSql: MatchingSqlRepository,
     @Inject(GoogleMapsService) private readonly googleMaps: GoogleMapsService,
+    @Optional()
+    @Inject(ConfigService)
+    private readonly configService?: ConfigService<AppEnv>,
   ) {}
+
+  private resolveGpsProviderMode(): GpsProviderMode {
+    const fromConfig = this.configService?.get('gpsProvider', { infer: true });
+    if (fromConfig === 'manual' || fromConfig === 'mock' || fromConfig === 'itrack') {
+      return fromConfig;
+    }
+    const raw = process.env.GPS_PROVIDER?.trim().toLowerCase();
+    if (raw === 'manual' || raw === 'mock' || raw === 'itrack') {
+      return raw;
+    }
+    const nodeEnv =
+      this.configService?.get('nodeEnv', { infer: true }) ??
+      process.env.NODE_ENV ??
+      'development';
+    return nodeEnv === 'production' ? 'manual' : 'mock';
+  }
 
   async getMatchingWeights(): Promise<MatchingWeights> {
     const row = await this.prisma.systemSetting.findUnique({
@@ -286,6 +311,7 @@ export class MatchingService {
     caller?: AuthenticatedUser,
   ): Promise<MatchingSearchResponse> {
     const nowUtc = new Date();
+    const allowManualFallback = this.resolveGpsProviderMode() === 'manual';
     const [weights, thresholds] = await Promise.all([
       this.getMatchingWeights(),
       this.gpsIngestion.getFreshnessThresholds(),
@@ -306,6 +332,7 @@ export class MatchingService {
             pickupLng: input.pickup.longitude,
             maxPickupDistanceMeters: weights.maxPickupDistanceMeters,
             includeExcluded: input.includeExcluded,
+            includeManualCandidates: allowManualFallback,
             nowUtc,
             limit: CANDIDATE_FETCH_CAP,
           })
@@ -332,14 +359,15 @@ export class MatchingService {
     const uniqueOrigins: GeoPoint[] = [];
     const originKeyToIndex = new Map<string, number>();
 
+    const isValidGeoCoords = (lat: number | null, lng: number | null): boolean =>
+      lat !== null &&
+      lng !== null &&
+      Number.isFinite(lat) &&
+      Number.isFinite(lng) &&
+      !(lat === 0 && lng === 0);
+
     const registerPosition = (lat: number | null, lng: number | null): number | null => {
-      if (
-        lat === null ||
-        lng === null ||
-        !Number.isFinite(lat) ||
-        !Number.isFinite(lng) ||
-        (lat === 0 && lng === 0)
-      ) {
+      if (!isValidGeoCoords(lat, lng)) {
         return null;
       }
       const key = `${lat}:${lng}`;
@@ -348,13 +376,27 @@ export class MatchingService {
         return existingIdx;
       }
       const nextIdx = uniqueOrigins.length;
-      uniqueOrigins.push({ latitude: lat, longitude: lng });
+      uniqueOrigins.push({ latitude: lat!, longitude: lng! });
       originKeyToIndex.set(key, nextIdx);
       return nextIdx;
     };
 
+    const lookupOriginIndex = (lat: number | null, lng: number | null): number | null => {
+      if (!isValidGeoCoords(lat, lng)) {
+        return null;
+      }
+      return originKeyToIndex.get(`${lat}:${lng}`) ?? null;
+    };
+
     for (const row of flexibleRows) {
-      registerPosition(row.lastLatitude, row.lastLongitude);
+      const skipOutOfRadiusManualFallback =
+        allowManualFallback &&
+        row.isManualDispatchEnabled !== false &&
+        row.pickupDistanceMeters !== null &&
+        row.pickupDistanceMeters > weights.maxPickupDistanceMeters;
+      if (!skipOutOfRadiusManualFallback) {
+        registerPosition(row.lastLatitude, row.lastLongitude);
+      }
     }
     for (const row of fixedRows) {
       registerPosition(row.lastLatitude, row.lastLongitude);
@@ -375,13 +417,17 @@ export class MatchingService {
       publicDto: MatchingPublicCandidateDto;
       adminDto: MatchingAdminCandidateDto;
       sortVehicleId: string;
+      isManualFallback: boolean;
     }
 
     const evaluated: InternalEvaluatedCandidate[] = [];
 
     // 1. Evaluate Flexible Vehicle Candidates
     for (const row of flexibleRows) {
-      const originIndex = registerPosition(row.lastLatitude, row.lastLongitude);
+      const positionSource = (row.positionSource ?? null) as GpsSource | null;
+      const isManualDispatchEnabled = row.isManualDispatchEnabled ?? true;
+      const hasCoordinates = isValidGeoCoords(row.lastLatitude, row.lastLongitude);
+      const originIndex = lookupOriginIndex(row.lastLatitude, row.lastLongitude);
       const leg = originIndex !== null ? matrixByOriginIndex.get(originIndex) : undefined;
 
       const computedFreshness = classifyLocationFreshness(
@@ -389,7 +435,9 @@ export class MatchingService {
         nowUtc,
         thresholds,
         row.locationFreshness === LocationFreshness.OFFLINE,
+        positionSource,
       );
+      const telemetryMode = deriveTelemetryMode(computedFreshness, positionSource, hasCoordinates);
 
       const effectiveDriverStatus = resolveEffectiveDriverStatus({
         driverId: row.driverId,
@@ -402,14 +450,30 @@ export class MatchingService {
       });
 
       const availableSeats = Math.max(0, row.seatCapacity - (row.activeBookedSeats ?? 0));
-      const pickupDistanceMeters = leg
+      const rawPickupDistanceMeters = leg
         ? leg.distanceMeters
         : row.pickupDistanceMeters !== null
           ? Math.round(row.pickupDistanceMeters)
           : null;
-      const etaMinutes = leg ? leg.etaMinutes : null;
-      const etaSource: EtaSource = leg ? leg.etaSource : matrixResult.etaSource;
-      const detourMeters = pickupDistanceMeters !== null ? 0 : null;
+      const isOutOfRadius =
+        rawPickupDistanceMeters !== null &&
+        rawPickupDistanceMeters > weights.maxPickupDistanceMeters;
+      const isManualFallbackCandidate =
+        allowManualFallback && isManualDispatchEnabled && (!hasCoordinates || isOutOfRadius);
+
+      const pickupDistanceMeters = isManualFallbackCandidate ? null : rawPickupDistanceMeters;
+      const etaMinutes = isManualFallbackCandidate ? null : (leg ? leg.etaMinutes : null);
+      const etaSource: EtaSource = isManualFallbackCandidate
+        ? 'ESTIMATED_FALLBACK'
+        : leg
+          ? leg.etaSource
+          : matrixResult.etaSource;
+      const detourMeters = isManualFallbackCandidate
+        ? null
+        : pickupDistanceMeters !== null
+          ? 0
+          : null;
+      const manualDispatchNote = isManualFallbackCandidate ? MANUAL_DISPATCH_ETA_NOTE : null;
       const corridorAlignmentScore = computeFlexibleCorridorAlignment(
         row.lastSpeedKmh,
         row.lastHeadingDeg,
@@ -437,13 +501,16 @@ export class MatchingService {
         availableSeats,
         hasFullVehicleLock: Boolean(row.hasFullVehicleLock),
         locationFreshness: computedFreshness,
+        positionSource,
+        manualZoneNameAr: row.manualZoneNameAr ?? null,
+        isManualDispatchEnabled,
+        hasCoordinates,
+        telemetryMode,
         lastPosition:
-          row.lastLatitude !== null &&
-          row.lastLongitude !== null &&
-          row.lastGpsRecordedAt !== null
+          hasCoordinates && row.lastGpsRecordedAt !== null
             ? {
-                latitude: row.lastLatitude,
-                longitude: row.lastLongitude,
+                latitude: row.lastLatitude!,
+                longitude: row.lastLongitude!,
                 heading: row.lastHeadingDeg,
                 recordedAt: row.lastGpsRecordedAt,
               }
@@ -461,6 +528,8 @@ export class MatchingService {
         {
           bookingType: input.bookingType as BookingType,
           passengerCount: input.passengerCount,
+          allowManualFallback,
+          telemetryMode: allowManualFallback ? 'manual' : 'gps',
         },
         weights,
       );
@@ -485,6 +554,8 @@ export class MatchingService {
         bookingType: input.bookingType as BookingType,
         passengerCount: input.passengerCount,
         weights,
+        allowManualFallback,
+        isManualFallback: isManualFallbackCandidate,
       });
 
       const recordedAtIso = row.lastGpsRecordedAt ? row.lastGpsRecordedAt.toISOString() : null;
@@ -513,6 +584,11 @@ export class MatchingService {
         quotedPriceEgp,
         locationFreshness: computedFreshness,
         lastGpsRecordedAt: recordedAtIso,
+        positionSource,
+        manualZoneNameAr: row.manualZoneNameAr ?? null,
+        isManualDispatchEnabled,
+        telemetryMode,
+        manualDispatchNote,
       };
 
       const adminDto: MatchingAdminCandidateDto = {
@@ -531,10 +607,10 @@ export class MatchingService {
             }
           : null,
         lastPosition:
-          row.lastLatitude !== null && row.lastLongitude !== null
+          hasCoordinates
             ? {
-                latitude: row.lastLatitude,
-                longitude: row.lastLongitude,
+                latitude: row.lastLatitude!,
+                longitude: row.lastLongitude!,
                 speedKmh: row.lastSpeedKmh,
                 headingDeg: row.lastHeadingDeg,
                 recordedAt: recordedAtIso,
@@ -547,12 +623,17 @@ export class MatchingService {
         publicDto,
         adminDto,
         sortVehicleId: row.vehicleId,
+        isManualFallback: isManualFallbackCandidate,
       });
     }
 
     // 2. Evaluate Fixed-Route Trip Candidates
     for (const row of fixedRows) {
-      const originIndex = registerPosition(row.lastLatitude, row.lastLongitude);
+      const positionSource = row.vehicleId ? ((row.positionSource ?? null) as GpsSource | null) : null;
+      const isManualDispatchEnabled = row.vehicleId ? (row.isManualDispatchEnabled ?? true) : true;
+      const hasCoordinates =
+        row.vehicleId !== null && isValidGeoCoords(row.lastLatitude, row.lastLongitude);
+      const originIndex = lookupOriginIndex(row.lastLatitude, row.lastLongitude);
       const leg = originIndex !== null ? matrixByOriginIndex.get(originIndex) : undefined;
 
       const computedFreshness = row.vehicleId
@@ -561,8 +642,10 @@ export class MatchingService {
             nowUtc,
             thresholds,
             row.locationFreshness === LocationFreshness.OFFLINE,
+            positionSource,
           )
         : LocationFreshness.UNKNOWN;
+      const telemetryMode = deriveTelemetryMode(computedFreshness, positionSource, hasCoordinates);
 
       const effectiveDriverStatus = resolveEffectiveDriverStatus({
         driverId: row.driverId,
@@ -581,18 +664,29 @@ export class MatchingService {
           : 0;
       const detourMeters = corridorPickupMeters + (input.destination ? corridorDestMeters : 0);
 
-      const pickupDistanceMeters = leg
+      const rawVehiclePickupMeters = leg
         ? leg.distanceMeters
         : row.vehiclePickupDistanceMeters !== null
           ? Math.round(row.vehiclePickupDistanceMeters)
+          : null;
+      const ignoreFarManualVehiclePin =
+        allowManualFallback &&
+        rawVehiclePickupMeters !== null &&
+        rawVehiclePickupMeters > weights.maxPickupDistanceMeters;
+
+      const pickupDistanceMeters =
+        rawVehiclePickupMeters !== null && !ignoreFarManualVehiclePin
+          ? rawVehiclePickupMeters
           : corridorPickupMeters;
-      const etaMinutes = leg
-        ? leg.etaMinutes
-        : estimateFallbackRoadLeg(
-            { latitude: row.originLat, longitude: row.originLng },
-            input.pickup,
-          ).etaMinutes;
-      const etaSource: EtaSource = leg ? leg.etaSource : matrixResult.etaSource;
+      const etaMinutes =
+        leg && !ignoreFarManualVehiclePin
+          ? leg.etaMinutes
+          : estimateFallbackRoadLeg(
+              { latitude: row.originLat, longitude: row.originLng },
+              input.pickup,
+            ).etaMinutes;
+      const etaSource: EtaSource =
+        leg && !ignoreFarManualVehiclePin ? leg.etaSource : matrixResult.etaSource;
 
       const backwardsAlongRoute =
         input.destination !== undefined &&
@@ -632,9 +726,15 @@ export class MatchingService {
         input.passengerCount,
       );
 
-      const effectiveVehicleStatus =
-        row.vehicleId && row.vehicleStatus
-          ? (row.vehicleStatus as VehicleStatus)
+      const isScheduledStatus =
+        row.tripStatus === TripStatus.SCHEDULED ||
+        row.tripStatus === TripStatus.ACCEPTING_REQUESTS;
+      const isScheduledUnassigned = isScheduledStatus && (!row.vehicleId || !row.driverId);
+
+      const effectiveVehicleStatus = row.vehicleId
+        ? ((row.vehicleStatus as VehicleStatus | null) ?? VehicleStatus.MAINTENANCE)
+        : isScheduledUnassigned
+          ? VehicleStatus.ACTIVE
           : VehicleStatus.MAINTENANCE;
       const effectiveSeatCapacity = row.vehicleSeatCapacity ?? row.totalSeatCapacity;
 
@@ -650,13 +750,17 @@ export class MatchingService {
         availableSeats,
         hasFullVehicleLock: Boolean(row.hasFullVehicleLock),
         locationFreshness: computedFreshness,
+        positionSource,
+        manualZoneNameAr: row.vehicleId ? (row.manualZoneNameAr ?? null) : null,
+        isManualDispatchEnabled,
+        hasCoordinates,
+        telemetryMode,
+        isScheduledUnassigned,
         lastPosition:
-          row.lastLatitude !== null &&
-          row.lastLongitude !== null &&
-          row.lastGpsRecordedAt !== null
+          hasCoordinates && row.lastGpsRecordedAt !== null
             ? {
-                latitude: row.lastLatitude,
-                longitude: row.lastLongitude,
+                latitude: row.lastLatitude!,
+                longitude: row.lastLongitude!,
                 heading: row.lastHeadingDeg,
                 recordedAt: row.lastGpsRecordedAt,
               }
@@ -669,14 +773,19 @@ export class MatchingService {
         quotedPriceEgp,
       };
 
-      const exclusionReasons = evaluateCandidateHardExclusions(
+      const rawExclusionReasons = evaluateCandidateHardExclusions(
         candidateInput,
         {
           bookingType: input.bookingType as BookingType,
           passengerCount: input.passengerCount,
+          allowManualFallback,
+          telemetryMode: allowManualFallback ? 'manual' : 'gps',
         },
         weights,
       );
+      const exclusionReasons = isScheduledStatus
+        ? rawExclusionReasons.filter((reason) => reason !== VehicleExclusionReason.GPS_UNKNOWN)
+        : rawExclusionReasons;
 
       const bookingTypeAllowed =
         (input.bookingType === BookingType.SEAT && row.allowSeatBooking) ||
@@ -720,6 +829,8 @@ export class MatchingService {
         bookingType: input.bookingType as BookingType,
         passengerCount: input.passengerCount,
         weights,
+        allowManualFallback,
+        isManualFallback: false,
       });
 
       const routeDto: MatchingRouteSummaryDto = {
@@ -760,6 +871,11 @@ export class MatchingService {
         quotedPriceEgp,
         locationFreshness: computedFreshness,
         lastGpsRecordedAt: recordedAtIso,
+        positionSource,
+        manualZoneNameAr: row.vehicleId ? (row.manualZoneNameAr ?? null) : null,
+        isManualDispatchEnabled,
+        telemetryMode,
+        manualDispatchNote: null,
       };
 
       const adminDto: MatchingAdminCandidateDto = {
@@ -778,10 +894,10 @@ export class MatchingService {
             }
           : null,
         lastPosition:
-          row.lastLatitude !== null && row.lastLongitude !== null
+          hasCoordinates
             ? {
-                latitude: row.lastLatitude,
-                longitude: row.lastLongitude,
+                latitude: row.lastLatitude!,
+                longitude: row.lastLongitude!,
                 speedKmh: row.lastSpeedKmh,
                 headingDeg: row.lastHeadingDeg,
                 recordedAt: recordedAtIso,
@@ -794,13 +910,16 @@ export class MatchingService {
         publicDto,
         adminDto,
         sortVehicleId: row.vehicleId ?? row.tripId,
+        isManualFallback: false,
       });
     }
 
-    // Deterministic sort: eligible first, score desc, etaMinutes asc, vehicleId asc
+    // Deterministic sort: eligible first, pinned/real-ETA before manual fallback, score desc, etaMinutes asc, vehicleId asc
     evaluated.sort((a, b) => {
       const eligDiff = Number(b.publicDto.eligible) - Number(a.publicDto.eligible);
       if (eligDiff !== 0) return eligDiff;
+      const fallbackDiff = Number(a.isManualFallback) - Number(b.isManualFallback);
+      if (fallbackDiff !== 0) return fallbackDiff;
       const scoreDiff = b.publicDto.score - a.publicDto.score;
       if (Math.abs(scoreDiff) > 1e-9) return scoreDiff;
       const etaA = a.publicDto.etaMinutes ?? Number.MAX_SAFE_INTEGER;
@@ -845,19 +964,23 @@ export class MatchingService {
     bookingType: BookingType;
     passengerCount: number;
     weights: MatchingWeights;
+    allowManualFallback?: boolean;
+    isManualFallback?: boolean;
   }): { score: number; breakdown: MatchingScoreBreakdownDto } {
     const maxEtaMinutes = Math.max(
       30,
       Math.ceil((params.weights.maxPickupDistanceMeters / 1_000 / 35) * 60),
     );
+    const neutralFallback = params.isManualFallback ? 0.2 : 0;
+
     const etaScore =
       params.etaMinutes === null
-        ? 0
+        ? neutralFallback
         : round4(clamp01(1 - Math.min(params.etaMinutes, maxEtaMinutes) / maxEtaMinutes));
 
     const detourScore =
       params.detourMeters === null
-        ? 0
+        ? neutralFallback
         : params.weights.maxDetourMeters <= 0
           ? params.detourMeters <= 0
             ? 1
@@ -868,14 +991,19 @@ export class MatchingService {
               ),
             );
 
-    const corridorScore = round4(clamp01(params.corridorAlignmentScore ?? 0));
+    const corridorScore = round4(clamp01(params.corridorAlignmentScore ?? neutralFallback));
 
     const freshnessScore =
       params.locationFreshness === LocationFreshness.LIVE
-        ? 1
+        ? params.isManualFallback
+          ? 0.5
+          : 1
         : params.locationFreshness === LocationFreshness.STALE
           ? 0.4
-          : 0;
+          : params.eligible &&
+              (params.allowManualFallback || params.isManualFallback || params.etaMinutes !== null)
+            ? 0.2
+            : 0;
 
     let capacityFitScore = 0;
     if (params.bookingType === BookingType.FULL_VEHICLE) {
