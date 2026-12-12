@@ -1,7 +1,9 @@
 import Image from 'next/image';
+import { cn } from '@/lib/cn';
 
 export interface BrandMarkProps {
   size?: 'sm' | 'md' | 'lg';
+  surface?: 'concrete' | 'graphite';
   alt?: string;
   priority?: boolean;
   className?: string;
@@ -15,10 +17,11 @@ const SIZE_MAP: Record<NonNullable<BrandMarkProps['size']>, { px: number; cls: s
 
 /**
  * High Speed Transportation official circular crest served from /high-speed-logo.png.
- * Defaults to decorative (alt="") when paired beside the visible company wordmark.
+ * Framed on a crisp Honed Concrete disc so the mark stays legible across Concrete light and Graphite dark shells.
  */
 export function BrandMark({
   size = 'md',
+  surface = 'concrete',
   alt = '',
   priority = false,
   className,
@@ -35,7 +38,13 @@ export function BrandMark({
       height={px}
       priority={priority}
       data-brand-mark="high-speed"
-      className={`${cls} shrink-0 rounded-full border border-hairline bg-white object-contain ${className ?? ''}`.trim()}
+      data-brand-surface={surface}
+      className={cn(
+        cls,
+        'shrink-0 rounded-full bg-[#F4F5F3] p-0.5 object-contain shadow-control',
+        surface === 'graphite' ? 'border border-sidebar-border' : 'border border-hairline',
+        className,
+      )}
     />
   );
 }

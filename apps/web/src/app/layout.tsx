@@ -1,7 +1,12 @@
 import type { Metadata, Viewport } from 'next';
 import type { ReactNode } from 'react';
 import { AuthProvider } from '@/lib/auth-context';
-import { ibmPlexMono, ibmPlexSans, ibmPlexSansArabic } from '@/lib/fonts';
+import {
+  ibmPlexMono,
+  ibmPlexSans,
+  ibmPlexSansArabic,
+  notoKufiArabic,
+} from '@/lib/fonts';
 import '@/styles/tokens.css';
 import './globals.css';
 
@@ -23,7 +28,7 @@ export default function RootLayout({ children }: Readonly<{ children: ReactNode 
       lang="ar"
       dir="rtl"
       data-fonts="next"
-      className={`${ibmPlexSansArabic.variable} ${ibmPlexSans.variable} ${ibmPlexMono.variable}`}
+      className={`${ibmPlexSansArabic.variable} ${ibmPlexSans.variable} ${ibmPlexMono.variable} ${notoKufiArabic.variable}`}
     >
       <body className="min-h-screen bg-canvas text-primary font-sans antialiased">
         <a

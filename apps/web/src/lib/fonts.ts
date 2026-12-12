@@ -1,4 +1,16 @@
-import { IBM_Plex_Mono, IBM_Plex_Sans, IBM_Plex_Sans_Arabic } from 'next/font/google';
+import {
+  IBM_Plex_Mono,
+  IBM_Plex_Sans,
+  IBM_Plex_Sans_Arabic,
+  Noto_Kufi_Arabic,
+} from 'next/font/google';
+
+export const notoKufiArabic = Noto_Kufi_Arabic({
+  subsets: ['arabic', 'latin'],
+  weight: ['400', '600'],
+  variable: '--font-next-display',
+  display: 'swap',
+});
 
 export const ibmPlexSansArabic = IBM_Plex_Sans_Arabic({
   subsets: ['arabic', 'latin'],

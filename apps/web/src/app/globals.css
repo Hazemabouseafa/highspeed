@@ -12,6 +12,7 @@
   }
 
   html[data-fonts="next"] {
+    --font-display: var(--font-next-display), 'Noto Kufi Arabic', 'IBM Plex Sans Arabic', system-ui, sans-serif;
     --font-sans-ar: var(--font-next-sans-ar), 'IBM Plex Sans Arabic', system-ui, sans-serif;
     --font-sans-latin: var(--font-next-sans-latin), 'IBM Plex Sans', system-ui, sans-serif;
     --font-mono: var(--font-next-mono), 'IBM Plex Mono', ui-monospace, monospace;
@@ -35,9 +36,11 @@
 
   h1,
   h2,
-  h3 {
+  h3,
+  .font-display {
     text-wrap: balance;
     letter-spacing: 0;
+    font-style: normal;
   }
 
   p,
@@ -90,7 +93,7 @@
   dialog::backdrop {
     overflow: hidden;
     overscroll-behavior: contain;
-    background-color: rgba(15, 23, 42, 0.48);
+    background-color: rgba(18, 22, 20, 0.52);
   }
 
   :where(

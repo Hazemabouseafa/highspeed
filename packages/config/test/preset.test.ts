@@ -37,6 +37,8 @@ describe('@smart-fleet/config Tailwind preset', () => {
       '--accent-signal-subtle',
       '--status-live',
       '--status-live-bg',
+      '--status-info',
+      '--status-info-bg',
       '--status-stale',
       '--status-stale-bg',
       '--status-offline',
@@ -49,6 +51,7 @@ describe('@smart-fleet/config Tailwind preset', () => {
       '--status-warning-bg',
       '--status-danger',
       '--status-danger-bg',
+      '--font-display',
     ] as const;
 
     for (const name of expectedVars) {
@@ -100,6 +103,12 @@ describe('@smart-fleet/config Tailwind preset', () => {
     });
 
     // Font families
+    expect(extend?.fontFamily?.display).toEqual([
+      'var(--font-display)',
+      'var(--font-sans-ar)',
+      'system-ui',
+      'sans-serif',
+    ]);
     expect(extend?.fontFamily?.sans).toEqual([
       'var(--font-sans-ar)',
       'var(--font-sans-latin)',
@@ -123,24 +132,67 @@ describe('@smart-fleet/config Tailwind preset', () => {
     });
   });
 
-  it('locks exact High Speed Transportation daylight, driver surface, and dark-theme CSS values matching docs/DESIGN_SYSTEM.md', () => {
-    expect(DESIGN_TOKEN_VALUES.light['--bg-canvas']).toBe('#F4F7FC');
-    expect(DESIGN_TOKEN_VALUES.light['--bg-sidebar']).toBe('#0B1E3B');
-    expect(DESIGN_TOKEN_VALUES.light['--text-primary']).toBe('#0B1B33');
-    expect(DESIGN_TOKEN_VALUES.light['--text-muted']).toBe('#51627A');
-    expect(DESIGN_TOKEN_VALUES.light['--accent-primary']).toBe('#1653A8');
-    expect(DESIGN_TOKEN_VALUES.light['--accent-signal']).toBe('#C84308');
+  it('locks exact Honed Concrete & Transit Emerald light, driverSurface, and dark CSS values with zero navy/cobalt/orange leftovers', () => {
+    expect(DESIGN_TOKEN_VALUES.light['--bg-canvas']).toBe('#F4F5F3');
+    expect(DESIGN_TOKEN_VALUES.light['--surface-card']).toBe('#FFFFFF');
+    expect(DESIGN_TOKEN_VALUES.light['--surface-raised']).toBe('#EAECE8');
+    expect(DESIGN_TOKEN_VALUES.light['--bg-sidebar']).toBe('#111413');
+    expect(DESIGN_TOKEN_VALUES.light['--text-primary']).toBe('#121614');
+    expect(DESIGN_TOKEN_VALUES.light['--text-secondary']).toBe('#434C47');
+    expect(DESIGN_TOKEN_VALUES.light['--text-muted']).toBe('#5B655F');
+    expect(DESIGN_TOKEN_VALUES.light['--border-hairline']).toBe('rgba(18, 22, 20, 0.10)');
+    expect(DESIGN_TOKEN_VALUES.light['--accent-primary']).toBe('#0D6B4F');
+    expect(DESIGN_TOKEN_VALUES.light['--accent-primary-hover']).toBe('#09523C');
+    expect(DESIGN_TOKEN_VALUES.light['--accent-primary-subtle']).toBe('#E3F1EC');
+    expect(DESIGN_TOKEN_VALUES.light['--accent-primary-fg']).toBe('#FFFFFF');
+    expect(DESIGN_TOKEN_VALUES.light['--status-live']).toBe('#15803D');
+    expect(DESIGN_TOKEN_VALUES.light['--status-live-bg']).toBe('#DCFCE7');
+    expect(DESIGN_TOKEN_VALUES.light['--status-info']).toBe('#1E40AF');
+    expect(DESIGN_TOKEN_VALUES.light['--status-info-bg']).toBe('#DBEAFE');
+    expect(DESIGN_TOKEN_VALUES.light['--status-warning']).toBe('#B45309');
+    expect(DESIGN_TOKEN_VALUES.light['--status-warning-bg']).toBe('#FEF3C7');
+    expect(DESIGN_TOKEN_VALUES.light['--status-danger']).toBe('#B91C1C');
+    expect(DESIGN_TOKEN_VALUES.light['--status-danger-bg']).toBe('#FEE2E2');
+    expect(DESIGN_TOKEN_VALUES.light['--radius-control']).toBe('8px');
+    expect(DESIGN_TOKEN_VALUES.light['--radius-card']).toBe('12px');
+    expect(DESIGN_TOKEN_VALUES.light['--radius-panel']).toBe('16px');
+    expect(DESIGN_TOKEN_VALUES.light['--radius-sheet']).toBe('20px');
     expect(DESIGN_TOKEN_VALUES.light['--ease-standard']).toBe('cubic-bezier(0.22, 1, 0.36, 1)');
+    expect(DESIGN_TOKEN_VALUES.light['--font-display']).toContain('Noto Kufi Arabic');
     expect(DESIGN_TOKEN_VALUES.light['--font-sans-ar']).toContain('IBM Plex Sans Arabic');
     expect(DESIGN_TOKEN_VALUES.light['--font-sans-latin']).toContain('IBM Plex Sans');
     expect(DESIGN_TOKEN_VALUES.light['--font-mono']).toContain('IBM Plex Mono');
 
-    expect(DESIGN_TOKEN_VALUES.driverSurface['--bg-canvas']).toBe('#EFF3FA');
-    expect(DESIGN_TOKEN_VALUES.driverSurface['--border-hairline']).toBe('rgba(11, 30, 59, 0.12)');
+    expect(DESIGN_TOKEN_VALUES.driverSurface['--bg-canvas']).toBe('#ECEEEB');
+    expect(DESIGN_TOKEN_VALUES.driverSurface['--border-hairline']).toBe('rgba(18, 22, 20, 0.14)');
 
-    expect(DESIGN_TOKEN_VALUES.dark['--bg-canvas']).toBe('#141415');
-    expect(DESIGN_TOKEN_VALUES.dark['--accent-primary']).toBe('#60A5FA');
+    expect(DESIGN_TOKEN_VALUES.dark['--bg-canvas']).toBe('#0E1110');
+    expect(DESIGN_TOKEN_VALUES.dark['--surface-card']).toBe('#151A18');
+    expect(DESIGN_TOKEN_VALUES.dark['--surface-raised']).toBe('#1E2522');
+    expect(DESIGN_TOKEN_VALUES.dark['--bg-sidebar']).toBe('#0A0D0C');
+    expect(DESIGN_TOKEN_VALUES.dark['--text-primary']).toBe('#ECEDEB');
+    expect(DESIGN_TOKEN_VALUES.dark['--text-secondary']).toBe('#A2ACA7');
+    expect(DESIGN_TOKEN_VALUES.dark['--text-muted']).toBe('#8F9994');
+    expect(DESIGN_TOKEN_VALUES.dark['--border-hairline']).toBe('rgba(236, 237, 235, 0.09)');
+    expect(DESIGN_TOKEN_VALUES.dark['--accent-primary']).toBe('#22A87E');
+    expect(DESIGN_TOKEN_VALUES.dark['--accent-primary-hover']).toBe('#1B8E6A');
+    expect(DESIGN_TOKEN_VALUES.dark['--accent-primary-subtle']).toBe('rgba(34, 168, 126, 0.14)');
+    expect(DESIGN_TOKEN_VALUES.dark['--accent-primary-fg']).toBe('#0B1A15');
     expect(DESIGN_TOKEN_VALUES.dark['--status-offline']).toBe('#F87171');
     expect(DESIGN_TOKEN_VALUES.dark['--status-offline-bg']).toBe('#321417');
+
+    const serializedTokens = JSON.stringify(DESIGN_TOKEN_VALUES);
+    for (const leftover of [
+      '#F4F7FC',
+      '#0B1E3B',
+      '#1653A8',
+      '#60A5FA',
+      '#C84308',
+      '#F97316',
+      '#EFF3FA',
+      '#141415',
+    ]) {
+      expect(serializedTokens).not.toContain(leftover);
+    }
   });
 });

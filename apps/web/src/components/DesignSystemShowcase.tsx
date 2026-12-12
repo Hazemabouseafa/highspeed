@@ -3,12 +3,14 @@
 import {
   BookingStatus,
   formatEgpCurrency,
+  GpsSource,
   LocationFreshness,
   PaymentStatus,
+  TelemetryMode,
   TripRequestStatus,
   TripStatus,
 } from '@smart-fleet/shared';
-import { ArrowLeft, ChevronRight, MapPin, Phone, Search } from 'lucide-react';
+import { ArrowLeft, ChevronRight, Compass, MapPin, Phone, Search } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import {
@@ -31,19 +33,30 @@ import {
   type ConnectionBannerState,
   type DataColumn,
 } from '@/components/primitives';
+import { BrandMark } from '@/components/ui/BrandMark';
 
 interface SampleFleetRow {
   id: string;
   plate: string;
   route: string;
   freshness: LocationFreshness;
+  positionSource?: GpsSource | null;
+  manualZoneNameAr?: string | null;
+  telemetryMode: TelemetryMode;
   tripStatus: TripStatus;
   bookingStatus: BookingStatus;
   fareEgp: string;
-  recordedAt: string;
+  recordedAt: string | null;
 }
 
-const REFERENCE_NOW = '2026-12-08T12:15:30Z';
+const REFERENCE_NOW = '2026-12-12T12:15:30Z';
+
+const PALETTE_SWATCHES = [
+  { name: 'أرضية الخرسانة النهارية', hex: '#F4F5F3', token: '--bg-canvas' },
+  { name: 'شريط الجرافيت الداكن', hex: '#111413', token: '--bg-sidebar' },
+  { name: 'الزمرد التشغيلي النهاري', hex: '#0D6B4F', token: '--accent-primary' },
+  { name: 'الزمرد التشغيلي الليلي', hex: '#22A87E', token: '--accent-primary (dark)' },
+] as const;
 
 const SAMPLE_FLEET_ROWS: readonly SampleFleetRow[] = [
   {
@@ -51,30 +64,39 @@ const SAMPLE_FLEET_ROWS: readonly SampleFleetRow[] = [
     plate: 'أ ب ج 4821',
     route: 'المعادي — التجمع الخامس',
     freshness: LocationFreshness.LIVE,
+    positionSource: GpsSource.MANUAL_ADMIN,
+    manualZoneNameAr: 'محطة المعادي',
+    telemetryMode: TelemetryMode.MANUAL,
     tripStatus: TripStatus.IN_PROGRESS,
     bookingStatus: BookingStatus.CONFIRMED,
     fareEgp: '145.00',
-    recordedAt: '2026-12-08T12:15:16Z',
+    recordedAt: '2026-12-12T12:10:00Z',
   },
   {
     id: 'trip-102',
     plate: 'س ص ع 9104',
     route: 'مدينة نصر — 6 أكتوبر',
-    freshness: LocationFreshness.STALE,
+    freshness: LocationFreshness.LIVE,
+    positionSource: GpsSource.MANUAL_DRIVER,
+    manualZoneNameAr: 'محطة رمسيس',
+    telemetryMode: TelemetryMode.MANUAL,
     tripStatus: TripStatus.READY,
     bookingStatus: BookingStatus.PENDING,
     fareEgp: '210.50',
-    recordedAt: '2026-12-08T12:11:30Z',
+    recordedAt: '2026-12-12T12:13:30Z',
   },
   {
     id: 'trip-103',
     plate: 'ق ط ن 3370',
     route: 'الزمالك — مطار القاهرة',
-    freshness: LocationFreshness.OFFLINE,
+    freshness: LocationFreshness.LIVE,
+    positionSource: GpsSource.ITRACK_POLL,
+    manualZoneNameAr: null,
+    telemetryMode: TelemetryMode.GPS,
     tripStatus: TripStatus.SCHEDULED,
     bookingStatus: BookingStatus.AWAITING_APPROVAL,
     fareEgp: '680.00',
-    recordedAt: '2026-12-08T11:45:00Z',
+    recordedAt: '2026-12-12T12:15:16Z',
   },
 ];
 
@@ -94,10 +116,13 @@ const FLEET_COLUMNS: readonly DataColumn<SampleFleetRow>[] = [
   },
   {
     key: 'freshness',
-    header: 'حالة GPS',
+    header: 'حالة الموقع والتتبع',
     render: (row) => (
       <FreshnessBadge
         freshness={row.freshness}
+        positionSource={row.positionSource}
+        manualZoneNameAr={row.manualZoneNameAr}
+        telemetryMode={row.telemetryMode}
         recordedAt={row.recordedAt}
         now={REFERENCE_NOW}
         showCairoTime={false}
@@ -158,6 +183,16 @@ export function DesignSystemShowcase() {
       }}
       headerActions={
         <div className="flex flex-wrap items-center gap-2">
+          <span
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-tag px-2.5 py-1 text-[13px] font-medium"
+            style={{
+              backgroundColor: 'var(--status-info-bg)',
+              color: 'var(--status-info)',
+            }}
+          >
+            <DirectionalIcon icon={Compass} size={18} />
+            <span>وضع التشغيل: يدوي</span>
+          </span>
           <Button
             size="sm"
             variant={globalTheme === 'light' && !driverDark ? 'primary' : 'outline'}
@@ -189,9 +224,9 @@ export function DesignSystemShowcase() {
           </Button>
           <Link
             href="/"
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-control border border-hairline bg-raised px-3 text-sm font-medium text-primary hover:bg-card"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-control border border-hairline bg-raised px-3 text-sm font-medium text-primary transition-colors duration-fast ease-standard hover:bg-card"
           >
-            <DirectionalIcon icon={ArrowLeft} directional size={16} />
+            <DirectionalIcon icon={ArrowLeft} directional size={18} />
             <span>الرئيسية</span>
           </Link>
         </div>
@@ -206,6 +241,59 @@ export function DesignSystemShowcase() {
             setLastActionNote('تمت استعادة الاتصال اللحظي');
           }}
         />
+
+        {/* Honed Concrete & Transit Emerald Identity & BrandMark */}
+        <section
+          aria-labelledby="identity-tokens-heading"
+          className="rounded-panel border border-hairline bg-card p-5 shadow-card"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="max-w-2xl">
+              <h2
+                id="identity-tokens-heading"
+                className="font-display text-2xl font-semibold leading-[1.3] text-primary"
+              >
+                منظومة الخرسانة المصقولة والزمرد التشغيلي
+              </h2>
+              <p className="mt-2 text-sm text-secondary">
+                تباين واضح تحت ضوء النهار والوضع الليلي مع تشغيل يدوي صريح وإحداثيات خطوط القاهرة الكبرى.
+              </p>
+            </div>
+            <div className="flex items-center gap-3">
+              <div className="flex items-center gap-2 rounded-card border border-hairline bg-canvas px-3 py-2">
+                <BrandMark size="sm" surface="concrete" alt="شعار هاي سبيد على الخلفية الفاتحة" />
+                <span className="text-[13px] font-medium text-primary">خلفية نهارية</span>
+              </div>
+              <div className="flex items-center gap-2 rounded-card border border-sidebar-border bg-sidebar px-3 py-2">
+                <BrandMark size="sm" surface="graphite" alt="شعار هاي سبيد على الجرافيت الداكن" />
+                <span className="text-[13px] font-medium text-sidebar-text">جرافيت داكن</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {PALETTE_SWATCHES.map((swatch) => (
+              <div
+                key={swatch.hex}
+                className="flex items-center gap-3 rounded-card border border-hairline bg-canvas p-3"
+              >
+                <span
+                  aria-hidden="true"
+                  className="h-10 w-10 shrink-0 rounded-control border border-hairline"
+                  style={{ backgroundColor: swatch.hex }}
+                />
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-medium text-primary">{swatch.name}</div>
+                  <div className="text-[13px] text-muted">
+                    <Bdi ltr mono>
+                      {swatch.hex}
+                    </Bdi>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
 
         {/* Operational QA Feedback Strip */}
         <section
@@ -243,6 +331,9 @@ export function DesignSystemShowcase() {
           </h2>
           <div className="mt-4 grid gap-6 md:grid-cols-2">
             <div className="flex flex-col gap-3">
+              <p className="font-display text-lg font-normal text-primary">
+                خط العناوين العام (<Bdi ltr>Noto Kufi Arabic</Bdi>) لصفحة الانطلاق
+              </p>
               <p className="text-sm text-secondary">
                 رمز الحجز <Bdi mono ltr>#BK-1042</Bdi> للخط المتجه من المعادي إلى التجمع الخامس،
                 ومؤشر التغيير اليومي <Bdi mono ltr>+12%</Bdi> مع رقم لوحة <Bdi mono>أ ب ج 4821</Bdi>.
@@ -300,35 +391,67 @@ export function DesignSystemShowcase() {
           </div>
         </section>
 
-        {/* GPS Freshness & Decoupled Status Pills */}
+        {/* Honest Manual Telemetry & Decoupled Status Pills */}
         <section
           aria-labelledby="status-tokens-heading"
           className="rounded-card border border-hairline bg-card p-5 shadow-card"
         >
           <h2 id="status-tokens-heading" className="text-lg font-semibold text-primary">
-            شارات دقة GPS والحالات التشغيلية المنفصلة
+            شارات التتبع والتحديث اليدوي والحالات التشغيلية المنفصلة
           </h2>
 
           <div className="mt-4 flex flex-wrap gap-2">
             <FreshnessBadge
               freshness={LocationFreshness.LIVE}
-              recordedAt="2026-12-08T12:15:16Z"
+              positionSource={GpsSource.MANUAL_ADMIN}
+              manualZoneNameAr="محطة المعادي"
+              lastUpdatedAt="2026-12-12T12:10:00Z"
+              now={REFERENCE_NOW}
+            />
+            <FreshnessBadge
+              freshness={LocationFreshness.LIVE}
+              positionSource={GpsSource.MANUAL_DRIVER}
+              manualZoneNameAr="محطة رمسيس"
+              lastUpdatedAt="2026-12-12T12:13:30Z"
+              now={REFERENCE_NOW}
+            />
+            <FreshnessBadge
+              freshness={LocationFreshness.LIVE}
+              telemetryMode={TelemetryMode.GPS}
+              positionSource={GpsSource.ITRACK_POLL}
+              recordedAt="2026-12-12T12:15:16Z"
+              now={REFERENCE_NOW}
+            />
+            <FreshnessBadge
+              freshness={LocationFreshness.UNKNOWN}
+              telemetryMode={TelemetryMode.UNPINNED}
+              recordedAt={null}
               now={REFERENCE_NOW}
             />
             <FreshnessBadge
               freshness={LocationFreshness.STALE}
-              recordedAt="2026-12-08T12:11:30Z"
+              telemetryMode={TelemetryMode.GPS}
+              recordedAt="2026-12-12T12:11:30Z"
               now={REFERENCE_NOW}
             />
             <FreshnessBadge
               freshness={LocationFreshness.OFFLINE}
-              recordedAt="2026-12-08T11:45:00Z"
+              telemetryMode={TelemetryMode.GPS}
+              recordedAt="2026-12-12T11:45:00Z"
               now={REFERENCE_NOW}
             />
-            <FreshnessBadge freshness={LocationFreshness.UNKNOWN} recordedAt={null} now={REFERENCE_NOW} />
           </div>
 
-          <div className="mt-4 grid gap-4 border-t border-hairline pt-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="mt-4 grid gap-4 border-t border-hairline pt-4 sm:grid-cols-2 lg:grid-cols-5">
+            <div className="flex flex-col gap-2">
+              <span className="text-[13px] font-medium text-muted">مصدر الموقع</span>
+              <div className="flex flex-wrap gap-1.5">
+                <StatusBadge domain="telemetry" status="MANUAL_ADMIN" />
+                <StatusBadge domain="telemetry" status="MANUAL_DRIVER" />
+                <StatusBadge domain="telemetry" status="GPS" />
+                <StatusBadge domain="telemetry" status="UNPINNED" />
+              </div>
+            </div>
             <div className="flex flex-col gap-2">
               <span className="text-[13px] font-medium text-muted">حالة الحجز</span>
               <div className="flex flex-wrap gap-1.5">
@@ -408,6 +531,9 @@ export function DesignSystemShowcase() {
                     <div className="flex flex-col items-end gap-1.5">
                       <FreshnessBadge
                         freshness={item.freshness}
+                        positionSource={item.positionSource}
+                        manualZoneNameAr={item.manualZoneNameAr}
+                        telemetryMode={item.telemetryMode}
                         recordedAt={item.recordedAt}
                         now={REFERENCE_NOW}
                         showCairoTime={false}
@@ -493,7 +619,7 @@ export function DesignSystemShowcase() {
                 variant="outline"
                 onClick={() => setLastActionNote(`عرض تفاصيل المركبة: ${row.plate}`)}
               >
-                <DirectionalIcon icon={Search} size={16} />
+                <DirectionalIcon icon={Search} size={18} />
                 <span>معاينة</span>
               </Button>
             )}

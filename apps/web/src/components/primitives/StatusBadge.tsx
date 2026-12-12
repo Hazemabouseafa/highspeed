@@ -11,11 +11,57 @@ import {
 } from '@smart-fleet/shared';
 import { cn } from '@/lib/cn';
 
+export type TelemetryStatusValue =
+  | 'MANUAL_ADMIN'
+  | 'MANUAL_DRIVER'
+  | 'MANUAL'
+  | 'GPS'
+  | 'UNPINNED';
+
+const TELEMETRY_STATUS_META: Record<TelemetryStatusValue, StatusMetadata> = {
+  MANUAL_ADMIN: {
+    labelAr: 'تحديث يدوي - الإدارة',
+    labelEn: 'Manual admin update',
+    tone: 'primary',
+    bgToken: '--status-info-bg',
+    fgToken: '--status-info',
+  },
+  MANUAL_DRIVER: {
+    labelAr: 'تحديث يدوي - السائق',
+    labelEn: 'Manual driver update',
+    tone: 'primary',
+    bgToken: '--status-info-bg',
+    fgToken: '--status-info',
+  },
+  MANUAL: {
+    labelAr: 'تشغيل يدوي',
+    labelEn: 'Manual operations',
+    tone: 'primary',
+    bgToken: '--status-info-bg',
+    fgToken: '--status-info',
+  },
+  GPS: {
+    labelAr: 'تتبع GPS مباشر',
+    labelEn: 'Live GPS',
+    tone: 'live',
+    bgToken: '--status-live-bg',
+    fgToken: '--status-live',
+  },
+  UNPINNED: {
+    labelAr: 'غير محدد الموقع',
+    labelEn: 'Unpinned',
+    tone: 'unknown',
+    bgToken: '--status-unknown-bg',
+    fgToken: '--status-unknown',
+  },
+};
+
 export type StatusBadgeProps = (
   | { domain: 'booking'; status: BookingStatus }
   | { domain: 'payment'; status: PaymentStatus }
   | { domain: 'trip'; status: TripStatus }
   | { domain: 'tripRequest'; status: TripRequestStatus }
+  | { domain: 'telemetry'; status: TelemetryStatusValue }
 ) & {
   className?: string;
 };
@@ -30,6 +76,8 @@ function resolveStatusMetadata(props: StatusBadgeProps): StatusMetadata {
       return TRIP_STATUS_META[props.status];
     case 'tripRequest':
       return TRIP_REQUEST_STATUS_META[props.status];
+    case 'telemetry':
+      return TELEMETRY_STATUS_META[props.status];
   }
 }
 
