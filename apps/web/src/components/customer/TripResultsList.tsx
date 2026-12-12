@@ -19,6 +19,7 @@ import {
   formatEtaSourceLabel,
   isBookableFixedTrip,
   isBookableMatchingCandidate,
+  isManualOrUnpinnedCandidate,
   type MatchingPublicCandidateDto,
   type PublicTripDto,
 } from '@/lib/customer-api';
@@ -158,15 +159,31 @@ export function TripResultsList({
 
               {matchedCandidate ? (
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-2.5">
-                  <FreshnessBadge
-                    freshness={matchedCandidate.locationFreshness}
-                    recordedAt={matchedCandidate.lastGpsRecordedAt}
-                    showCairoTime
-                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <FreshnessBadge
+                      freshness={matchedCandidate.locationFreshness}
+                      recordedAt={matchedCandidate.lastGpsRecordedAt}
+                      positionSource={matchedCandidate.positionSource}
+                      manualZoneNameAr={matchedCandidate.manualZoneNameAr}
+                      telemetryMode={matchedCandidate.telemetryMode}
+                      showCairoTime
+                    />
+                    {isManualOrUnpinnedCandidate(matchedCandidate) ||
+                    matchedCandidate.vehicleId === null ? (
+                      <span className="rounded-tag border border-hairline bg-raised px-2 py-0.5 text-[13px] font-medium text-primary">
+                        جاهز للإسناد اليدوي
+                      </span>
+                    ) : null}
+                  </div>
                   {matchedCandidate.etaMinutes !== null ? (
                     <span className="rounded-tag bg-raised px-2 py-0.5 text-[13px] font-medium text-secondary tabular-nums">
                       الوصول خلال {matchedCandidate.etaMinutes} دقيقة (
                       {formatEtaSourceLabel(matchedCandidate.etaSource)})
+                    </span>
+                  ) : isManualOrUnpinnedCandidate(matchedCandidate) ||
+                    matchedCandidate.vehicleId === null ? (
+                    <span className="rounded-tag bg-raised px-2 py-0.5 text-[13px] font-medium text-secondary">
+                      يحدد وقت الوصول بعد تأكيد السائق
                     </span>
                   ) : null}
                 </div>
@@ -196,57 +213,82 @@ export function TripResultsList({
     <div className="flex flex-col gap-3">
       {eligibleMatches.length === 0 ? (
         <EmptyState
-          title="لا توجد مركبات مرنة قريبة حالياً"
-          description="يمكنك إرسال طلب رحلة مرنة الآن وسيصل فوراً إلى السائقين المؤهلين في محيطك."
+          title="لا توجد مركبات مرنة محددة حالياً"
+          description="يمكنك إرسال طلب رحلة مرنة الآن وسيصل فوراً إلى فريق التشغيل والسائقين المؤهلين."
         />
       ) : (
         <div className="flex flex-col gap-3" role="list" aria-label="المركبات المرنة القريبة">
-          {eligibleMatches.map((candidate, index) => (
-            <article
-              key={candidate.vehicleId ?? `match-${index}`}
-              role="listitem"
-              className="flex flex-col gap-2.5 rounded-card border border-hairline bg-card p-4 shadow-control"
-            >
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <span className="rounded-tag bg-accent-signal-subtle px-2 py-0.5 text-[13px] font-medium text-accent-signal">
-                    رحلة مرنة
-                  </span>
-                  <h3 className="mt-1.5 text-base font-semibold text-primary">
-                    {candidate.vehicle ? (
-                      <Bdi>
-                        {candidate.vehicle.make} {candidate.vehicle.model}
-                      </Bdi>
-                    ) : (
-                      'مركبة مؤهلة قريبة'
-                    )}
-                  </h3>
-                </div>
-                <div className="text-end">
-                  <div className="text-base font-semibold text-primary tabular-nums">
-                    <Bdi mono>{formatEgpCurrency(candidate.quotedPriceEgp, 'ar-EG')}</Bdi>
-                  </div>
-                  <div className="text-[13px] text-muted">تقدير أولي</div>
-                </div>
-              </div>
+          {eligibleMatches.map((candidate, index) => {
+            const isManualCandidate = isManualOrUnpinnedCandidate(candidate);
 
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <FreshnessBadge
-                  freshness={candidate.locationFreshness}
-                  recordedAt={candidate.lastGpsRecordedAt}
-                  showCairoTime
-                />
-                {candidate.etaMinutes !== null ? (
-                  <span className="inline-flex items-center gap-1 rounded-tag bg-raised px-2 py-0.5 text-[13px] text-secondary tabular-nums">
-                    <DirectionalIcon icon={MapPin} size={14} />
-                    <span>
-                      خلال {candidate.etaMinutes} دقيقة ({formatEtaSourceLabel(candidate.etaSource)})
+            return (
+              <article
+                key={candidate.vehicleId ?? `match-${index}`}
+                role="listitem"
+                className="flex flex-col gap-2.5 rounded-card border border-hairline bg-card p-4 shadow-control"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="rounded-tag bg-accent-signal-subtle px-2 py-0.5 text-[13px] font-medium text-accent-signal">
+                        رحلة مرنة
+                      </span>
+                      {isManualCandidate ? (
+                        <span className="rounded-tag border border-hairline bg-raised px-2 py-0.5 text-[13px] font-medium text-primary">
+                          جاهز للإسناد اليدوي
+                        </span>
+                      ) : null}
+                    </div>
+                    <h3 className="mt-1.5 text-base font-semibold text-primary">
+                      {candidate.vehicle ? (
+                        <Bdi>
+                          {candidate.vehicle.make} {candidate.vehicle.model}
+                        </Bdi>
+                      ) : isManualCandidate ? (
+                        'مركبة متاحة للإسناد اليدوي'
+                      ) : (
+                        'مركبة مؤهلة قريبة'
+                      )}
+                    </h3>
+                  </div>
+                  <div className="text-end">
+                    <div className="text-base font-semibold text-primary tabular-nums">
+                      <Bdi mono>{formatEgpCurrency(candidate.quotedPriceEgp, 'ar-EG')}</Bdi>
+                    </div>
+                    <div className="text-[13px] text-muted">
+                      {candidate.etaMinutes === null && isManualCandidate
+                        ? 'تقدير تشغيلي مبدئي'
+                        : 'تقدير أولي'}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <FreshnessBadge
+                    freshness={candidate.locationFreshness}
+                    recordedAt={candidate.lastGpsRecordedAt}
+                    positionSource={candidate.positionSource}
+                    manualZoneNameAr={candidate.manualZoneNameAr}
+                    telemetryMode={candidate.telemetryMode}
+                    showCairoTime
+                  />
+                  {candidate.etaMinutes !== null ? (
+                    <span className="inline-flex items-center gap-1 rounded-tag bg-raised px-2 py-0.5 text-[13px] text-secondary tabular-nums">
+                      <DirectionalIcon icon={MapPin} size={14} />
+                      <span>
+                        خلال {candidate.etaMinutes} دقيقة ({formatEtaSourceLabel(candidate.etaSource)})
+                      </span>
                     </span>
-                  </span>
-                ) : null}
-              </div>
-            </article>
-          ))}
+                  ) : isManualCandidate || candidate.etaSource === 'ESTIMATED_FALLBACK' ? (
+                    <span className="inline-flex items-center gap-1 rounded-tag bg-raised px-2 py-0.5 text-[13px] text-secondary">
+                      <DirectionalIcon icon={MapPin} size={14} />
+                      <span>يحدد وقت الوصول بعد تأكيد السائق</span>
+                    </span>
+                  ) : null}
+                </div>
+              </article>
+            );
+          })}
         </div>
       )}
     </div>

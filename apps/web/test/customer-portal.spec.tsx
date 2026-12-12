@@ -3,10 +3,13 @@ import {
   BOOKING_STATUS_META,
   BookingStatus,
   BookingType,
+  CAIRO_HUB_PRESETS,
+  GpsSource,
   LocationFreshness,
   PAYMENT_STATUS_META,
   PaymentMethod,
   PaymentStatus,
+  TelemetryMode,
   TRIP_REQUEST_STATUS_META,
   TRIP_STATUS_META,
   TripKind,
@@ -21,9 +24,15 @@ import TripsPage from '../src/app/trips/page';
 import BookingsPage from '../src/app/bookings/page';
 import BookingDetailPage from '../src/app/bookings/[id]/page';
 import PaymentReturnPage from '../src/app/bookings/[id]/payment-return/page';
+import { TripResultsList } from '../src/components/customer/TripResultsList';
+import { FreshnessBadge } from '../src/components/primitives/FreshnessBadge';
 import { clearAccessToken, setAccessToken } from '../src/lib/api-client';
 import { AuthProvider } from '../src/lib/auth-context';
-import type { CustomerBookingDetailDto } from '../src/lib/customer-api';
+import {
+  isBookableMatchingCandidate,
+  type CustomerBookingDetailDto,
+  type MatchingPublicCandidateDto,
+} from '../src/lib/customer-api';
 
 const pushMock = vi.fn();
 const replaceMock = vi.fn();
@@ -314,7 +323,7 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
     clearAccessToken();
   });
 
-  it('renders / landing with hydrated PublicBrandingSettings, quick links, and instant quick-search form without hype or emojis', async () => {
+  it('renders / landing with hydrated branding, live routes and trips, interactive Cairo corridor & fleet tiers, and discreet footer staff links without slop', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.endsWith('/settings/public')) {
@@ -322,6 +331,9 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
       }
       if (url.includes('/routes')) {
         return jsonResponse({ items: SAMPLE_ROUTES, total: 1, page: 1, limit: 20, totalPages: 1 });
+      }
+      if (url.includes('/trips')) {
+        return jsonResponse({ items: SAMPLE_TRIPS, total: 2, page: 1, limit: 20, totalPages: 1 });
       }
       return jsonResponse({}, 404);
     });
@@ -337,16 +349,65 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
       expect(screen.getAllByText('شركة دلتا للنقل الذكي').length).toBeGreaterThanOrEqual(1);
     });
 
-    // Quick links to all required portals & customer flows
-    const hrefs = Array.from(container.querySelectorAll('a')).map((a) => a.getAttribute('href'));
-    expect(hrefs).toEqual(
-      expect.arrayContaining(['/book', '/trips', '/bookings', '/login', '/driver', '/admin']),
-    );
+    // Hydrates live trips in the dark timetable runway with direct book link for open trip and full status for 0-seat trip
+    await waitFor(() => {
+      const runway = container.querySelector('#fixed-routes-runway');
+      expect(runway).not.toBeNull();
+      expect(
+        within(runway as HTMLElement).getAllByText('المعادي — التجمع الخامس').length,
+      ).toBeGreaterThanOrEqual(1);
+      const bookLinks = within(runway as HTMLElement).getAllByRole('link', { name: /احجز/ });
+      expect(bookLinks).toHaveLength(1);
+      expect(bookLinks[0]).toHaveAttribute(
+        'href',
+        expect.stringContaining('/book?mode=FIXED_ROUTE'),
+      );
+      expect(within(runway as HTMLElement).getByText('مكتملة المقاعد')).toBeInTheDocument();
+    });
 
-    // Zero exclamation marks, hype words, or emojis
+    // Header has clean customer links & login without direct /admin or /driver competing in hero/header
+    const header = container.querySelector('header') as HTMLElement;
+    expect(header).not.toBeNull();
+    const headerHrefs = Array.from(header.querySelectorAll('a')).map((a) => a.getAttribute('href'));
+    expect(headerHrefs).toEqual(expect.arrayContaining(['/trips', '/book', '/bookings', '/login']));
+    expect(headerHrefs).not.toContain('/admin');
+    expect(headerHrefs).not.toContain('/driver');
+
+    // Discreet staff portal links in footer
+    const footer = container.querySelector('footer') as HTMLElement;
+    expect(footer).not.toBeNull();
+    const footerHrefs = Array.from(footer.querySelectorAll('a')).map((a) => a.getAttribute('href'));
+    expect(footerHrefs).toEqual(
+      expect.arrayContaining(['/driver', '/login?redirect=%2Fadmin']),
+    );
+    expect(footer.textContent).toContain('care@deltafleet.eg');
+
+    // Zero exclamation marks, hype words, emojis, or legacy hex colors
     expect(container.textContent).not.toContain('!');
     expect(container.textContent).not.toMatch(/ثوري|سحري|بلا حدود|بضغطة زر/);
     expect(container.innerHTML).not.toMatch(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u);
+    expect(container.innerHTML).not.toMatch(/#0B1E3B|#1653A8|#60A5FA|#EA580C|#F97316/i);
+
+    // Selecting Cairo hub presets updates interactive corridor preview readout
+    const ramsesCode = CAIRO_HUB_PRESETS[0]!.code.toLowerCase().replace(/_/g, '-');
+    const sheikhZayedCode = CAIRO_HUB_PRESETS[4]!.code.toLowerCase().replace(/_/g, '-');
+    fireEvent.change(screen.getByLabelText(/منطقة الانطلاق/), { target: { value: ramsesCode } });
+    fireEvent.change(screen.getByLabelText(/منطقة الوصول/), { target: { value: sheikhZayedCode } });
+    expect(container.querySelector('[data-corridor-pickup]')?.getAttribute('data-corridor-pickup')).toBe(
+      ramsesCode,
+    );
+    expect(
+      container.querySelector('[data-corridor-destination]')?.getAttribute('data-corridor-destination'),
+    ).toBe(sheikhZayedCode);
+
+    // Interactive vehicle tier tabs switch seating & payment specs
+    const microbusTab = screen.getByRole('tab', { name: 'ميكروباص 14 راكب' });
+    const minibusTab = screen.getByRole('tab', { name: 'ميني باص 28 راكب' });
+    fireEvent.click(minibusTab);
+    expect(minibusTab).toHaveAttribute('aria-selected', 'true');
+    expect(microbusTab).toHaveAttribute('aria-selected', 'false');
+    expect(screen.getByRole('tabpanel')).toHaveTextContent(/28/);
+    expect(screen.getByRole('tabpanel')).toHaveTextContent(/نقدي/);
 
     // Instant quick-search submits to /book with query params
     const searchRegion = container.querySelector('search');
@@ -359,6 +420,232 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
     fireEvent.click(screen.getByRole('button', { name: /ابحث عن رحلة/ }));
     expect(pushMock).toHaveBeenCalledWith(expect.stringMatching(/^\/book\?/));
     expect(pushMock.mock.calls[0]?.[0]).toContain('bookingType=FULL_VEHICLE');
+  });
+
+  it('renders honest empty fixed-route timetable state on / when 0 scheduled trips exist and never fabricates placeholder departures', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/settings/public')) {
+        return jsonResponse(SAMPLE_BRANDING);
+      }
+      if (url.includes('/routes')) {
+        return jsonResponse({ items: [], total: 0, page: 1, limit: 20, totalPages: 1 });
+      }
+      if (url.includes('/trips')) {
+        return jsonResponse({ items: [], total: 0, page: 1, limit: 20, totalPages: 1 });
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { container } = render(
+      <AuthProvider>
+        <HomePage />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/تتم جدولة مواعيد الخطوط حاليًا من لوحة التشغيل/),
+      ).toBeInTheDocument();
+    });
+
+    const runway = container.querySelector('#fixed-routes-runway') as HTMLElement;
+    expect(runway).not.toBeNull();
+    expect(runway.textContent).not.toContain('08:30');
+    expect(runway.textContent).not.toContain('09:00');
+    expect(
+      within(runway).getByRole('link', { name: /طلب رحلة مرنة/ }),
+    ).toHaveAttribute('href', '/book?mode=FLEXIBLE_TRIP');
+  });
+
+  it('evaluates isBookableMatchingCandidate accurately for manual pins, unpinned manual dispatch, unassigned fixed trips, and CAPACITY_FULL guards', () => {
+    const baseCandidate: MatchingPublicCandidateDto = {
+      vehicleId: VEHICLE_LIVE_UUID,
+      tripId: null,
+      tripKind: TripKind.FLEXIBLE_TRIP,
+      tripStatus: null,
+      scheduledDepartureAt: null,
+      route: null,
+      vehicle: { make: 'Toyota', model: 'HiAce', vehicleType: 'MICROBUS', seatCapacity: 14 },
+      eligible: true,
+      exclusionReasons: [],
+      score: 0.88,
+      pickupDistanceMeters: 500,
+      detourMeters: 0,
+      etaMinutes: 10,
+      etaSource: 'ESTIMATED_FALLBACK',
+      corridorAlignmentScore: 0.9,
+      availableSeats: 14,
+      quotedPriceEgp: '150.00',
+      locationFreshness: LocationFreshness.LIVE,
+      lastGpsRecordedAt: new Date().toISOString(),
+    };
+
+    // 1. MANUAL_ADMIN / MANUAL_DRIVER pinned candidates are bookable
+    expect(
+      isBookableMatchingCandidate({
+        ...baseCandidate,
+        positionSource: GpsSource.MANUAL_ADMIN,
+        telemetryMode: TelemetryMode.MANUAL,
+        bookingPolicy: { canBook: true },
+      }),
+    ).toBe(true);
+    expect(
+      isBookableMatchingCandidate({
+        ...baseCandidate,
+        positionSource: GpsSource.MANUAL_DRIVER,
+        telemetryMode: TelemetryMode.MANUAL,
+        bookingPolicy: { canBook: true },
+      }),
+    ).toBe(true);
+
+    // 2. City-wide unpinned manual dispatch candidate (UNKNOWN freshness, ESTIMATED_FALLBACK, null ETA) is NOT blocked client-side
+    expect(
+      isBookableMatchingCandidate({
+        ...baseCandidate,
+        locationFreshness: LocationFreshness.UNKNOWN,
+        positionSource: null,
+        telemetryMode: TelemetryMode.UNPINNED,
+        pickupDistanceMeters: null,
+        etaMinutes: null,
+        etaSource: 'ESTIMATED_FALLBACK',
+        lastGpsRecordedAt: null,
+        bookingPolicy: { canBook: true },
+      }),
+    ).toBe(true);
+    expect(
+      isBookableMatchingCandidate({
+        ...baseCandidate,
+        locationFreshness: LocationFreshness.UNKNOWN,
+        positionSource: null,
+        telemetryMode: TelemetryMode.MANUAL,
+        pickupDistanceMeters: null,
+        etaMinutes: null,
+        etaSource: 'ESTIMATED_FALLBACK',
+        lastGpsRecordedAt: null,
+        bookingPolicy: { canBook: true },
+      }),
+    ).toBe(true);
+
+    // 3. Unassigned SCHEDULED fixed-route trip (vehicleId = null, UNKNOWN freshness) is bookable
+    expect(
+      isBookableMatchingCandidate({
+        ...baseCandidate,
+        vehicleId: null,
+        tripId: TRIP_OPEN_UUID,
+        tripKind: TripKind.FIXED_ROUTE,
+        tripStatus: TripStatus.SCHEDULED,
+        vehicle: null,
+        locationFreshness: LocationFreshness.UNKNOWN,
+        telemetryMode: TelemetryMode.UNPINNED,
+        etaMinutes: null,
+        availableSeats: 14,
+        bookingPolicy: { canBook: true },
+      }),
+    ).toBe(true);
+
+    // 4. Blocks CAPACITY_FULL, eligible: false, and bookingPolicy.canBook: false
+    expect(
+      isBookableMatchingCandidate({
+        ...baseCandidate,
+        eligible: false,
+        exclusionReasons: ['CAPACITY_FULL'],
+        availableSeats: 0,
+      }),
+    ).toBe(false);
+    expect(
+      isBookableMatchingCandidate({
+        ...baseCandidate,
+        eligible: true,
+        exclusionReasons: ['CAPACITY_FULL'],
+      }),
+    ).toBe(false);
+    expect(
+      isBookableMatchingCandidate({
+        ...baseCandidate,
+        eligible: true,
+        bookingPolicy: { canBook: false },
+      }),
+    ).toBe(false);
+  });
+
+  it('renders honest manual dispatch labels in TripResultsList and prioritizes UNKNOWN/UNPINNED in FreshnessBadge', () => {
+    const manualPinnedCandidate: MatchingPublicCandidateDto = {
+      vehicleId: VEHICLE_LIVE_UUID,
+      tripId: null,
+      tripKind: TripKind.FLEXIBLE_TRIP,
+      tripStatus: null,
+      scheduledDepartureAt: null,
+      route: null,
+      vehicle: { make: 'Toyota', model: 'HiAce', vehicleType: 'MICROBUS', seatCapacity: 14 },
+      eligible: true,
+      exclusionReasons: [],
+      score: 0.9,
+      pickupDistanceMeters: 800,
+      detourMeters: 0,
+      etaMinutes: 12,
+      etaSource: 'ESTIMATED_FALLBACK',
+      corridorAlignmentScore: 0.92,
+      availableSeats: 14,
+      quotedPriceEgp: '180.00',
+      locationFreshness: LocationFreshness.LIVE,
+      positionSource: GpsSource.MANUAL_DRIVER,
+      manualZoneNameAr: 'محطة رمسيس',
+      telemetryMode: TelemetryMode.MANUAL,
+      lastGpsRecordedAt: new Date(Date.now() - 60_000).toISOString(),
+    };
+
+    const unpinnedManualCandidate: MatchingPublicCandidateDto = {
+      ...manualPinnedCandidate,
+      vehicleId: VEHICLE_OFFLINE_UUID,
+      vehicle: { make: 'Nissan', model: 'Urvan', vehicleType: 'MICROBUS', seatCapacity: 14 },
+      locationFreshness: LocationFreshness.UNKNOWN,
+      positionSource: null,
+      manualZoneNameAr: null,
+      telemetryMode: TelemetryMode.UNPINNED,
+      pickupDistanceMeters: null,
+      etaMinutes: null,
+      etaSource: 'ESTIMATED_FALLBACK',
+      lastGpsRecordedAt: null,
+    };
+
+    render(
+      <div>
+        <TripResultsList
+          tripKind={TripKind.FLEXIBLE_TRIP}
+          bookingType={BookingType.SEAT}
+          seatCount={1}
+          loading={false}
+          error={null}
+          trips={[]}
+          matchingCandidates={[manualPinnedCandidate, unpinnedManualCandidate]}
+          selectedTripId={null}
+          onSelectTrip={vi.fn()}
+          onRetry={vi.fn()}
+          onSwitchToFlexible={vi.fn()}
+        />
+        <div data-testid="cleared-pin-badge">
+          <FreshnessBadge
+            freshness={LocationFreshness.UNKNOWN}
+            positionSource={GpsSource.MANUAL_ADMIN}
+            telemetryMode={TelemetryMode.UNPINNED}
+            recordedAt={null}
+          />
+        </div>
+      </div>,
+    );
+
+    expect(screen.getAllByText(/جاهز للإسناد اليدوي/).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText('تحديث يدوي - السائق')).toBeInTheDocument();
+    expect(screen.getByText('محطة رمسيس')).toBeInTheDocument();
+    expect(screen.getByText(/يحدد وقت الوصول بعد تأكيد السائق/)).toBeInTheDocument();
+    expect(screen.queryByText(/تتبع GPS مباشر/)).not.toBeInTheDocument();
+
+    // Unpinned cleared state NEVER renders stale MANUAL_ADMIN label
+    const clearedBadge = screen.getByTestId('cleared-pin-badge');
+    expect(within(clearedBadge).getByText('غير محدد الموقع')).toBeInTheDocument();
+    expect(within(clearedBadge).queryByText(/تحديث يدوي/)).not.toBeInTheDocument();
   });
 
   it('renders /book and /trips with manual & opt-in geolocation, disables seatCount on FULL_VEHICLE, and excludes unavailable/offline options', async () => {
@@ -2545,7 +2832,7 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
     Object.defineProperty(window, 'matchMedia', {
       configurable: true,
       value: vi.fn((query: string) => ({
-        matches: false,
+        matches: query.includes('no-preference'),
         media: query,
         onchange: null,
         addListener: vi.fn(),

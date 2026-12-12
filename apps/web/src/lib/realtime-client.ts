@@ -1,9 +1,40 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { GpsSource, LocationFreshness, TelemetryMode } from '@smart-fleet/shared';
 import { io, type Socket } from 'socket.io-client';
 import type { ConnectionBannerState } from '@/components/primitives';
 import { apiClient, getAccessToken, refreshAccessSession } from './api-client';
+
+export interface RealtimeGpsPositionEvent {
+  type: 'gps.position.updated';
+  vehicleId?: string;
+  tripId?: string;
+  deviceId: string | null;
+  externalDeviceId: string | null;
+  latitude: number;
+  longitude: number;
+  speedKmh: number | null;
+  headingDeg: number | null;
+  locationFreshness: LocationFreshness;
+  source?: GpsSource | string;
+  positionSource?: GpsSource | null;
+  manualZoneNameAr?: string | null;
+  telemetryMode?: TelemetryMode | null;
+  recordedAt: string;
+  receivedAt?: string;
+}
+
+export interface RealtimeGpsFreshnessEvent {
+  type: 'gps.freshness.changed';
+  vehicleId?: string;
+  tripId?: string;
+  deviceId: string | null;
+  previousFreshness: LocationFreshness;
+  nextFreshness: LocationFreshness;
+  lastGpsRecordedAt: string | null;
+  evaluatedAt: string;
+}
 
 export interface SocketAckResponse<T = unknown> {
   ok: boolean;

@@ -7,8 +7,10 @@ import {
   formatEgpCurrency,
   TRIP_STATUS_META,
   TripStatus,
+  type GpsSource,
   type LocationFreshness,
   type PaymentStatus,
+  type TelemetryMode,
 } from '@smart-fleet/shared';
 import { ArrowLeft, Calendar, Check, MapPin } from 'lucide-react';
 import Link from 'next/link';
@@ -65,6 +67,9 @@ interface LiveMarkerState {
   speedKmh: number | null;
   headingDeg: number | null;
   locationFreshness: LocationFreshness;
+  positionSource?: GpsSource | null;
+  manualZoneNameAr?: string | null;
+  telemetryMode?: TelemetryMode | null;
   recordedAt: string | null;
 }
 
@@ -205,6 +210,15 @@ export function BookingDetailClient() {
                   speedKmh: tracked.marker.speedKmh,
                   headingDeg: tracked.marker.headingDeg,
                   locationFreshness: tracked.marker.locationFreshness,
+                  ...(tracked.marker.positionSource !== undefined
+                    ? { positionSource: tracked.marker.positionSource }
+                    : {}),
+                  ...(tracked.marker.manualZoneNameAr !== undefined
+                    ? { manualZoneNameAr: tracked.marker.manualZoneNameAr }
+                    : {}),
+                  ...(tracked.marker.telemetryMode !== undefined
+                    ? { telemetryMode: tracked.marker.telemetryMode }
+                    : {}),
                   recordedAt: tracked.marker.lastGpsRecordedAt,
                 };
               }
@@ -216,6 +230,12 @@ export function BookingDetailClient() {
       onGpsPositionUpdated: (raw) => {
         const payload = raw as CustomerTripGpsPositionPayload | null;
         if (!payload || !payload.tripId) return;
+        const resolvedPositionSource =
+          payload.positionSource !== undefined
+            ? payload.positionSource
+            : typeof payload.source === 'string'
+              ? (payload.source as GpsSource)
+              : undefined;
         setLiveMarkersByTrip((prev) => ({
           ...prev,
           [payload.tripId]: {
@@ -224,6 +244,15 @@ export function BookingDetailClient() {
             speedKmh: payload.speedKmh,
             headingDeg: payload.headingDeg,
             locationFreshness: payload.locationFreshness,
+            ...(resolvedPositionSource !== undefined
+              ? { positionSource: resolvedPositionSource }
+              : {}),
+            ...(payload.manualZoneNameAr !== undefined
+              ? { manualZoneNameAr: payload.manualZoneNameAr }
+              : {}),
+            ...(payload.telemetryMode !== undefined
+              ? { telemetryMode: payload.telemetryMode }
+              : {}),
             recordedAt: payload.recordedAt,
           },
         }));
@@ -484,11 +513,14 @@ export function BookingDetailClient() {
                   <FreshnessBadge
                     freshness={liveMarker.locationFreshness}
                     recordedAt={liveMarker.recordedAt}
+                    positionSource={liveMarker.positionSource}
+                    manualZoneNameAr={liveMarker.manualZoneNameAr}
+                    telemetryMode={liveMarker.telemetryMode}
                   />
                 ) : (
                   <span className="inline-flex items-center gap-1.5 rounded-tag bg-raised px-2.5 py-1 text-[13px] text-secondary">
                     <DirectionalIcon icon={MapPin} size={14} />
-                    <span>يبدأ التتبع الحي عند تعيين السائق وانطلاق الرحلة</span>
+                    <span>يبدأ التتبع المباشر عند تعيين السائق وانطلاق الرحلة</span>
                   </span>
                 )}
               </div>

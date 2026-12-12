@@ -59,6 +59,15 @@ function resolveTelemetryPresentation(
     };
   }
 
+  if (telemetryMode === TelemetryMode.UNPINNED || freshness === LocationFreshness.UNKNOWN) {
+    return {
+      label: 'غير محدد الموقع',
+      bgToken: '--status-unknown-bg',
+      fgToken: '--status-unknown',
+      resolvedMode: TelemetryMode.UNPINNED,
+    };
+  }
+
   if (positionSource === GpsSource.MANUAL_ADMIN) {
     return {
       label: 'تحديث يدوي - الإدارة',
@@ -83,15 +92,6 @@ function resolveTelemetryPresentation(
       bgToken: '--status-info-bg',
       fgToken: '--status-info',
       resolvedMode: TelemetryMode.MANUAL,
-    };
-  }
-
-  if (telemetryMode === TelemetryMode.UNPINNED || freshness === LocationFreshness.UNKNOWN) {
-    return {
-      label: 'غير محدد الموقع',
-      bgToken: '--status-unknown-bg',
-      fgToken: '--status-unknown',
-      resolvedMode: TelemetryMode.UNPINNED,
     };
   }
 
@@ -133,7 +133,10 @@ export function FreshnessBadge({
   const hasTimestamp = timestamp !== undefined && timestamp !== null;
   const relativeAge = hasTimestamp ? formatArabicRelativeAge(timestamp, now) : null;
   const cairoTime = hasTimestamp && showCairoTime ? tryFormatCairoTime(timestamp) : null;
-  const zoneLabel = manualZoneNameAr?.trim() ? manualZoneNameAr.trim() : null;
+  const zoneLabel =
+    presentation.resolvedMode !== TelemetryMode.UNPINNED && manualZoneNameAr?.trim()
+      ? manualZoneNameAr.trim()
+      : null;
   const showMissingReadingHint =
     !relativeAge &&
     freshness !== LocationFreshness.UNKNOWN &&

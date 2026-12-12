@@ -1,11 +1,15 @@
 import {
   BookingType,
-  LocationFreshness,
+  deriveTelemetryMode,
+  isManualGpsSource,
+  TelemetryMode,
   TripKind,
   TripStatus,
   type BookingStatus,
   type EtaSource,
   type GeoPoint,
+  type GpsSource,
+  type LocationFreshness,
   type NormalizedPaymentIntent,
   type PaymentMethod,
   type PaymentStatus,
@@ -131,6 +135,14 @@ export interface MatchingPublicCandidateDto {
   availableSeats: number;
   quotedPriceEgp: string;
   locationFreshness: LocationFreshness;
+  positionSource?: GpsSource | null;
+  manualZoneNameAr?: string | null;
+  isManualDispatchEnabled?: boolean;
+  telemetryMode?: TelemetryMode | null;
+  bookingPolicy?: {
+    canBook: boolean;
+    reasonCode?: string | null;
+  } | null;
   lastGpsRecordedAt: string | null;
 }
 
@@ -444,6 +456,9 @@ export interface CustomerRealtimeSnapshotDto {
       speedKmh: number | null;
       headingDeg: number | null;
       locationFreshness: LocationFreshness;
+      positionSource?: GpsSource | null;
+      manualZoneNameAr?: string | null;
+      telemetryMode?: TelemetryMode | null;
       lastGpsRecordedAt: string | null;
     } | null;
   }>;
@@ -452,11 +467,17 @@ export interface CustomerRealtimeSnapshotDto {
 export interface CustomerTripGpsPositionPayload {
   type: 'gps.position.updated';
   tripId: string;
+  deviceId?: string | null;
+  externalDeviceId?: string | null;
   latitude: number;
   longitude: number;
   speedKmh: number | null;
   headingDeg: number | null;
   locationFreshness: LocationFreshness;
+  source?: GpsSource | string | null;
+  positionSource?: GpsSource | null;
+  manualZoneNameAr?: string | null;
+  telemetryMode?: TelemetryMode | null;
   recordedAt: string;
 }
 
@@ -551,13 +572,21 @@ export function isBookableFixedTrip(
   return trip.allowSeatBooking && trip.availableSeats >= Math.max(1, seatCount);
 }
 
+/**
+ * Determines whether a backend matching option can be booked by the customer.
+ * Respects backend eligibility and capacity guards without client-blocking manual
+ * pins, unpinned manual dispatch candidates, or unassigned scheduled fixed trips.
+ */
 export function isBookableMatchingCandidate(candidate: MatchingPublicCandidateDto): boolean {
   if (!candidate.eligible) {
     return false;
   }
+  if (candidate.bookingPolicy && candidate.bookingPolicy.canBook === false) {
+    return false;
+  }
   if (
-    candidate.locationFreshness === LocationFreshness.OFFLINE ||
-    candidate.locationFreshness === LocationFreshness.UNKNOWN
+    candidate.exclusionReasons.includes('CAPACITY_FULL') ||
+    candidate.exclusionReasons.includes('VEHICLE_FULL_BOOKED')
   ) {
     return false;
   }
@@ -565,6 +594,38 @@ export function isBookableMatchingCandidate(candidate: MatchingPublicCandidateDt
     return false;
   }
   return true;
+}
+
+/**
+ * Resolves explicit or derived telemetry mode for a matching candidate without
+ * over-attributing manual provenance when legacy payloads omit telemetry metadata.
+ */
+export function resolveCandidateTelemetryMode(
+  candidate: MatchingPublicCandidateDto,
+): TelemetryMode | undefined {
+  if (candidate.telemetryMode) {
+    return candidate.telemetryMode;
+  }
+  if (candidate.positionSource !== undefined) {
+    return deriveTelemetryMode(
+      candidate.locationFreshness,
+      candidate.positionSource,
+      candidate.pickupDistanceMeters !== null || candidate.lastGpsRecordedAt !== null,
+    );
+  }
+  return undefined;
+}
+
+/**
+ * Returns true when a matching candidate operates via manual dispatch or unpinned readiness.
+ */
+export function isManualOrUnpinnedCandidate(candidate: MatchingPublicCandidateDto): boolean {
+  const mode = resolveCandidateTelemetryMode(candidate);
+  return (
+    mode === TelemetryMode.MANUAL ||
+    mode === TelemetryMode.UNPINNED ||
+    isManualGpsSource(candidate.positionSource)
+  );
 }
 
 export function canTrackTripVehicleOnMap(tripStatus?: TripStatus | null): boolean {

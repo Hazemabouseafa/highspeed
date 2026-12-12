@@ -67,8 +67,10 @@ interface BookingDraftState extends Record<string, unknown> {
   notes: string;
 }
 
-const DEFAULT_PICKUP_PRESET = CAIRO_PRESETS[2] ?? CAIRO_PRESETS[0]!;
-const DEFAULT_DEST_PRESET = CAIRO_PRESETS[5] ?? CAIRO_PRESETS[1]!;
+const DEFAULT_PICKUP_PRESET =
+  CAIRO_PRESETS.find((p) => p.code === 'MAADI') ?? CAIRO_PRESETS[0]!;
+const DEFAULT_DEST_PRESET =
+  CAIRO_PRESETS.find((p) => p.code === 'FIFTH_SETTLEMENT') ?? CAIRO_PRESETS[1]!;
 
 const INITIAL_DRAFT: BookingDraftState = {
   tripKind: TripKind.FIXED_ROUTE,
@@ -123,7 +125,9 @@ export function CustomerBookingPortal({
   const [loadingCatalog, setLoadingCatalog] = useState(true);
   const [catalogError, setCatalogError] = useState<string | null>(null);
 
-  const [selectedTripId, setSelectedTripId] = useState<string | null>(null);
+  const [selectedTripId, setSelectedTripId] = useState<string | null>(() =>
+    searchParams.get('tripId'),
+  );
   const [pickupStopSelection, setPickupStopSelection] = useState<{
     routeId: string;
     stopId: string;
@@ -171,12 +175,16 @@ export function CustomerBookingPortal({
     if (Number.isFinite(seatCountParam) && seatCountParam >= 1 && seatCountParam <= 14) {
       patch.seatCount = seatCountParam;
     }
-    const pickupPreset = CAIRO_PRESETS.find((p) => p.id === params.get('pickupId'));
+    const pickupParam = params.get('pickupId');
+    const pickupPreset = CAIRO_PRESETS.find(
+      (p) => p.id === pickupParam || p.code === pickupParam,
+    );
     if (pickupPreset) {
       patch.pickup = { latitude: pickupPreset.latitude, longitude: pickupPreset.longitude };
       patch.pickupAddress = pickupPreset.nameAr;
     }
-    const destPreset = CAIRO_PRESETS.find((p) => p.id === params.get('destinationId'));
+    const destParam = params.get('destinationId');
+    const destPreset = CAIRO_PRESETS.find((p) => p.id === destParam || p.code === destParam);
     if (destPreset) {
       patch.destination = { latitude: destPreset.latitude, longitude: destPreset.longitude };
       patch.destinationAddress = destPreset.nameAr;
@@ -184,6 +192,10 @@ export function CustomerBookingPortal({
     const routeIdParam = params.get('routeId');
     if (routeIdParam) {
       patch.selectedRouteId = routeIdParam;
+    }
+    const tripIdParam = params.get('tripId');
+    if (tripIdParam) {
+      selectedTripIdRef.current = tripIdParam;
     }
 
     if (Object.keys(patch).length > 0) {
@@ -806,7 +818,7 @@ export function CustomerBookingPortal({
                   hintText={
                     draft.tripKind === TripKind.FIXED_ROUTE
                       ? `يتم حجز المقاعد مؤقتاً لمدة ${holdMinutes} دقائق عند الدفع الإلكتروني`
-                      : 'يُرسل الطلب للسائقين المؤهلين القريبين'
+                      : 'يُرسل الطلب إلى فريق التشغيل والسائقين المؤهلين'
                   }
                   disabled={
                     submitting ||
@@ -1080,7 +1092,7 @@ export function CustomerBookingPortal({
                       <span>
                         {createdRequest.driverAssigned
                           ? 'تم قبول الطلب وتعيين سائق للرحلة'
-                          : 'بانتظار قبول أحد السائقين المؤهلين'}
+                          : 'بانتظار الإسناد اليدوي أو قبول أحد السائقين المؤهلين'}
                       </span>
                       {createdRequest.status === TripRequestStatus.OPEN ? (
                         <Bdi mono ltr>

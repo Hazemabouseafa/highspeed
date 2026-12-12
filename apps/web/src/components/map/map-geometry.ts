@@ -1,3 +1,7 @@
+import { CAIRO_HUB_PRESETS, type CairoHubPreset } from '@smart-fleet/shared';
+
+export { CAIRO_HUB_PRESETS };
+
 export interface MapCoordinate {
   latitude: number;
   longitude: number;
@@ -5,7 +9,9 @@ export interface MapCoordinate {
 
 export interface CairoPresetLocation {
   id: string;
+  code: string;
   nameAr: string;
+  nameEn: string;
   latitude: number;
   longitude: number;
 }
@@ -44,14 +50,16 @@ export const DEFAULT_MAP_VIEWPORT: Readonly<MapViewportState> = {
   zoom: 1,
 };
 
-export const CAIRO_PRESETS: readonly CairoPresetLocation[] = [
-  { id: 'tahrir', nameAr: 'التحرير', latitude: 30.0444, longitude: 31.2357 },
-  { id: 'ramses', nameAr: 'رمسيس', latitude: 30.0626, longitude: 31.2467 },
-  { id: 'maadi', nameAr: 'المعادي', latitude: 29.9602, longitude: 31.2569 },
-  { id: 'nasr-city', nameAr: 'مدينة نصر', latitude: 30.0561, longitude: 31.3301 },
-  { id: 'sheikh-zayed', nameAr: 'الشيخ زايد', latitude: 30.0507, longitude: 30.9761 },
-  { id: 'fifth-settlement', nameAr: 'التجمع الخامس', latitude: 30.0074, longitude: 31.4913 },
-] as const;
+export const CAIRO_PRESETS: readonly CairoPresetLocation[] = CAIRO_HUB_PRESETS.map(
+  (hub: CairoHubPreset) => ({
+    id: hub.code.toLowerCase().replace(/_/g, '-'),
+    code: hub.code,
+    nameAr: hub.nameAr,
+    nameEn: hub.nameEn,
+    latitude: hub.latitude,
+    longitude: hub.longitude,
+  }),
+);
 
 export const CAIRO_NILE_CORRIDOR: readonly MapCoordinate[] = [
   { latitude: 29.905, longitude: 31.288 },
