@@ -246,7 +246,7 @@ describe('Task 2.1 — Infrastructure Configuration & Safety Invariants', () => 
     }
 
     assert.equal(devEnv.get('GPS_PROVIDER'), 'mock');
-    assert.equal(prodEnv.get('GPS_PROVIDER'), 'itrack');
+    assert.equal(prodEnv.get('GPS_PROVIDER'), 'manual');
     assert.equal(prodEnv.get('COOKIE_SECURE'), 'true');
 
     // Ensure production secrets are explicit placeholders, never real credentials

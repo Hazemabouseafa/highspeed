@@ -455,50 +455,141 @@ function createInMemoryGpsPrisma() {
     return true;
   }
 
-  function matchesVehicleWhere(v: MockVehicleRow, where?: Record<string, unknown>): boolean {
-    if (!where) return true;
-    if (where.id && v.id !== where.id) return false;
-    if (where.status) {
-      if (typeof where.status === 'string' && v.status !== where.status) return false;
-      if (typeof where.status === 'object' && where.status !== null && 'not' in where.status) {
-        if (v.status === (where.status as { not: string }).not) return false;
-      }
-    }
-    if (where.archivedAt === null && v.archivedAt !== null) return false;
-    if (where.locationFreshness && v.locationFreshness !== where.locationFreshness) return false;
-    if (where.positionSource && typeof where.positionSource === 'object') {
-      const ps = where.positionSource as { in?: unknown[]; notIn?: unknown[] };
-      if (Array.isArray(ps.in) && !ps.in.includes(v.positionSource)) return false;
-      if (Array.isArray(ps.notIn) && ps.notIn.includes(v.positionSource)) return false;
-    }
-    if (where.NOT && typeof where.NOT === 'object') {
-      const notObj = where.NOT as Record<string, unknown>;
-      if (matchesVehicleWhere(v, notObj)) return false;
-    }
-    if ('lastGpsRecordedAt' in where) {
-      const expected = where.lastGpsRecordedAt;
-      if (expected === null) {
-        if (v.lastGpsRecordedAt !== null) return false;
-      } else if (expected instanceof Date) {
-        if (!v.lastGpsRecordedAt || v.lastGpsRecordedAt.getTime() !== expected.getTime()) {
-          return false;
-        }
-      }
-    }
-    if (Array.isArray(where.OR)) {
-      const matched = where.OR.some((clause: Record<string, unknown>) => {
-        for (const [field, cond] of Object.entries(clause)) {
-          if (cond && typeof cond === 'object' && 'contains' in cond) {
-            const needle = String((cond as { contains: string }).contains).toLowerCase();
-            const val = String((v as unknown as Record<string, unknown>)[field] ?? '').toLowerCase();
-            if (val.includes(needle)) return true;
-          }
-        }
-        return false;
-      });
-      if (!matched) return false;
-    }
+  type SqlBool = boolean | null; // null represents SQL UNKNOWN under 3-valued logic
+
+  function sqlAnd(a: SqlBool, b: SqlBool): SqlBool {
+    if (a === false || b === false) return false;
+    if (a === null || b === null) return null;
     return true;
+  }
+
+  function sqlOr(a: SqlBool, b: SqlBool): SqlBool {
+    if (a === true || b === true) return true;
+    if (a === null || b === null) return null;
+    return false;
+  }
+
+  function sqlNot(a: SqlBool): SqlBool {
+    if (a === null) return null;
+    return !a;
+  }
+
+  function evalScalarFilter3Valued(actual: unknown, cond: unknown): SqlBool {
+    if (cond === null) {
+      return actual === null;
+    }
+    if (cond instanceof Date) {
+      if (actual === null || actual === undefined) return null;
+      return actual instanceof Date && actual.getTime() === cond.getTime();
+    }
+    if (typeof cond !== 'object') {
+      if (actual === null || actual === undefined) return null;
+      return actual === cond;
+    }
+
+    const obj = cond as {
+      equals?: unknown;
+      not?: unknown;
+      in?: unknown[];
+      notIn?: unknown[];
+      contains?: string;
+    };
+    let acc: SqlBool = true;
+
+    if ('equals' in obj) {
+      const eqRes: SqlBool =
+        obj.equals === null
+          ? actual === null
+          : actual === null || actual === undefined
+            ? null
+            : obj.equals instanceof Date
+              ? actual instanceof Date && actual.getTime() === obj.equals.getTime()
+              : actual === obj.equals;
+      acc = sqlAnd(acc, eqRes);
+    }
+
+    if ('not' in obj) {
+      const notRes: SqlBool =
+        obj.not === null
+          ? actual !== null
+          : actual === null || actual === undefined
+            ? null
+            : actual !== obj.not;
+      acc = sqlAnd(acc, notRes);
+    }
+
+    if (Array.isArray(obj.in)) {
+      const inRes: SqlBool =
+        obj.in.length === 0
+          ? false
+          : actual === null || actual === undefined
+            ? null
+            : obj.in.includes(actual);
+      acc = sqlAnd(acc, inRes);
+    }
+
+    if (Array.isArray(obj.notIn)) {
+      const notInRes: SqlBool =
+        obj.notIn.length === 0
+          ? true
+          : actual === null || actual === undefined
+            ? null
+            : !obj.notIn.includes(actual);
+      acc = sqlAnd(acc, notInRes);
+    }
+
+    if ('contains' in obj && obj.contains !== undefined) {
+      const needle = String(obj.contains).toLowerCase();
+      const containsRes: SqlBool =
+        actual === null || actual === undefined
+          ? null
+          : String(actual).toLowerCase().includes(needle);
+      acc = sqlAnd(acc, containsRes);
+    }
+
+    return acc;
+  }
+
+  function evalVehicleWhere3Valued(v: MockVehicleRow, where?: Record<string, unknown>): SqlBool {
+    if (!where) return true;
+    let acc: SqlBool = true;
+
+    for (const [key, cond] of Object.entries(where)) {
+      if (cond === undefined) continue;
+      if (key === 'AND') {
+        const clauses = Array.isArray(cond) ? cond : [cond];
+        for (const clause of clauses) {
+          acc = sqlAnd(acc, evalVehicleWhere3Valued(v, clause as Record<string, unknown>));
+        }
+        continue;
+      }
+      if (key === 'OR') {
+        if (Array.isArray(cond)) {
+          let orAcc: SqlBool = false;
+          for (const clause of cond) {
+            orAcc = sqlOr(orAcc, evalVehicleWhere3Valued(v, clause as Record<string, unknown>));
+          }
+          acc = sqlAnd(acc, orAcc);
+        }
+        continue;
+      }
+      if (key === 'NOT') {
+        const clauses = Array.isArray(cond) ? cond : [cond];
+        for (const clause of clauses) {
+          acc = sqlAnd(acc, sqlNot(evalVehicleWhere3Valued(v, clause as Record<string, unknown>)));
+        }
+        continue;
+      }
+
+      const actual = (v as unknown as Record<string, unknown>)[key];
+      acc = sqlAnd(acc, evalScalarFilter3Valued(actual, cond));
+    }
+
+    return acc;
+  }
+
+  function matchesVehicleWhere(v: MockVehicleRow, where?: Record<string, unknown>): boolean {
+    return evalVehicleWhere3Valued(v, where) === true;
   }
 
   function matchesPositionWhere(p: MockGpsPositionRow, where?: Record<string, unknown>): boolean {
@@ -1593,7 +1684,13 @@ describe('GpsModule, MockGpsProvider, ITrackGpsAdapter & Readiness GPS Telemetry
     const booted = await bootFullApp();
     const { admin } = await seedActors(booted, prisma);
 
-    const activeVehicle = addVehicleToState(prisma, { plateNumber: 'أ ب ج 101', fleetCode: 'FLT-101' });
+    const activeVehicle = addVehicleToState(prisma, {
+      plateNumber: 'أ ب ج 101',
+      fleetCode: 'FLT-101',
+      positionSource: GpsSource.MANUAL_ADMIN,
+      manualZoneNameAr: 'مدينة نصر',
+      isManualDispatchEnabled: false,
+    });
     const secondVehicle = addVehicleToState(prisma, { plateNumber: 'د هـ و 202', fleetCode: 'FLT-202' });
     const archivedVehicle = addVehicleToState(prisma, {
       plateNumber: 'م أ ر 999',
@@ -1630,6 +1727,12 @@ describe('GpsModule, MockGpsProvider, ITrackGpsAdapter & Readiness GPS Telemetry
 
     expect(createdRes.body.externalDeviceId).toBe('MOCK-UNIT-101');
     expect(createdRes.body.vehicleId).toBe(activeVehicle.id);
+    expect(createdRes.body.vehicle).toMatchObject({
+      id: activeVehicle.id,
+      positionSource: GpsSource.MANUAL_ADMIN,
+      manualZoneNameAr: 'مدينة نصر',
+      isManualDispatchEnabled: false,
+    });
     expect(createdRes.body.metadata).toEqual({
       firmware: 'v2.4',
       apiKey: '[REDACTED]',
@@ -1685,6 +1788,11 @@ describe('GpsModule, MockGpsProvider, ITrackGpsAdapter & Readiness GPS Telemetry
       .expect(200);
     expect(filteredRes.body.total).toBe(1);
     expect(filteredRes.body.items[0].id).toBe(createdRes.body.id);
+    expect(filteredRes.body.items[0].vehicle).toMatchObject({
+      positionSource: GpsSource.MANUAL_ADMIN,
+      manualZoneNameAr: 'مدينة نصر',
+      isManualDispatchEnabled: false,
+    });
 
     // Filter devices: linked=false
     const unlinkedListRes = await request(booted.getHttpServer())
@@ -1730,6 +1838,12 @@ describe('GpsModule, MockGpsProvider, ITrackGpsAdapter & Readiness GPS Telemetry
       .expect(200);
     expect(reboundRes.body.vehicleId).toBe(secondVehicle.id);
     expect(reboundRes.body.label).toBe('وحدة محدثة 202');
+    expect(reboundRes.body.vehicle).toMatchObject({
+      id: secondVehicle.id,
+      positionSource: null,
+      manualZoneNameAr: null,
+      isManualDispatchEnabled: true,
+    });
 
     // Unbind (vehicleId: null) and reject ARCHIVED target on PATCH (409)
     await request(booted.getHttpServer())
@@ -3038,6 +3152,71 @@ describe('GpsModule, MockGpsProvider, ITrackGpsAdapter & Readiness GPS Telemetry
     expect(driverItem?.telemetryMode).toBe('MANUAL');
     expect(hwItem?.locationFreshness).toBe('OFFLINE');
     expect(hwItem?.telemetryMode).toBe('GPS');
+  });
+
+  it('decays vehicles with SQL NULL positionSource during sweepStaleness() while skipping MANUAL_ADMIN and MANUAL_DRIVER', async () => {
+    const booted = await bootFullApp({ GPS_PROVIDER: 'manual' });
+    const ingestion = booted.get(GpsIngestionService);
+
+    const nowUtc = new Date('2026-12-12T12:00:00.000Z');
+    const oldDate = new Date(nowUtc.getTime() - 10 * 60 * 1000);
+
+    const nullSourceVehicle = addVehicleToState(prisma, {
+      fleetCode: 'FLT-NULL-SRC',
+      lastLatitude: 30.05,
+      lastLongitude: 31.25,
+      lastGpsRecordedAt: oldDate,
+      lastGpsReceivedAt: oldDate,
+      locationFreshness: 'LIVE',
+      positionSource: null,
+    });
+    const manualAdminVehicle = addVehicleToState(prisma, {
+      fleetCode: 'FLT-NULL-TEST-ADM',
+      lastLatitude: 30.06,
+      lastLongitude: 31.26,
+      lastGpsRecordedAt: oldDate,
+      lastGpsReceivedAt: oldDate,
+      locationFreshness: 'LIVE',
+      positionSource: GpsSource.MANUAL_ADMIN,
+    });
+    const manualDriverVehicle = addVehicleToState(prisma, {
+      fleetCode: 'FLT-NULL-TEST-DRV',
+      lastLatitude: 30.07,
+      lastLongitude: 31.27,
+      lastGpsRecordedAt: oldDate,
+      lastGpsReceivedAt: oldDate,
+      locationFreshness: 'LIVE',
+      positionSource: GpsSource.MANUAL_DRIVER,
+    });
+
+    // Verify SQL 3-valued NULL semantics in mock evaluator for both NOT/in and notIn without explicit IS NULL
+    expect(
+      await prisma.vehicle.count({
+        where: {
+          NOT: {
+            positionSource: {
+              in: [GpsSource.MANUAL_ADMIN, GpsSource.MANUAL_DRIVER],
+            },
+          },
+        },
+      }),
+    ).toBe(0);
+    expect(
+      await prisma.vehicle.count({
+        where: {
+          positionSource: {
+            notIn: [GpsSource.MANUAL_ADMIN, GpsSource.MANUAL_DRIVER],
+          },
+        },
+      }),
+    ).toBe(0);
+
+    const sweepRes = await ingestion.sweepStaleness(nowUtc);
+    expect(sweepRes.transitionedToOffline).toBe(1);
+    expect(sweepRes.transitions.map((t) => t.vehicleId)).toEqual([nullSourceVehicle.id]);
+    expect(nullSourceVehicle.locationFreshness).toBe('OFFLINE');
+    expect(manualAdminVehicle.locationFreshness).toBe('LIVE');
+    expect(manualDriverVehicle.locationFreshness).toBe('LIVE');
   });
 
   it('reports healthy MANUAL_OPERATIONS_MODE telemetry and returns 409 GPS_PROVIDER_MANUAL_MODE on external poll/webhook in manual mode', async () => {

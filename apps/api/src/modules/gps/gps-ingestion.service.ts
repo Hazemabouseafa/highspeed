@@ -480,11 +480,17 @@ export class GpsIngestionService {
       where: {
         status: { not: 'ARCHIVED' },
         archivedAt: null,
-        NOT: {
-          positionSource: {
-            in: [GpsSource.MANUAL_ADMIN as PrismaGpsSource, GpsSource.MANUAL_DRIVER as PrismaGpsSource],
+        OR: [
+          { positionSource: null },
+          {
+            positionSource: {
+              notIn: [
+                GpsSource.MANUAL_ADMIN as PrismaGpsSource,
+                GpsSource.MANUAL_DRIVER as PrismaGpsSource,
+              ],
+            },
           },
-        },
+        ],
       },
       select: {
         id: true,
@@ -613,14 +619,17 @@ export class GpsIngestionService {
             locationFreshness: vehicle.locationFreshness as LocationFreshness,
             status: { not: 'ARCHIVED' },
             archivedAt: null,
-            NOT: {
-              positionSource: {
-                in: [
-                  GpsSource.MANUAL_ADMIN as PrismaGpsSource,
-                  GpsSource.MANUAL_DRIVER as PrismaGpsSource,
-                ],
+            OR: [
+              { positionSource: null },
+              {
+                positionSource: {
+                  notIn: [
+                    GpsSource.MANUAL_ADMIN as PrismaGpsSource,
+                    GpsSource.MANUAL_DRIVER as PrismaGpsSource,
+                  ],
+                },
               },
-            },
+            ],
           },
           data: { locationFreshness: targetFreshness },
         });

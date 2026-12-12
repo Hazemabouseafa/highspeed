@@ -391,6 +391,9 @@ export function toGpsDeviceDto(row: GpsDeviceRowForDto): GpsDeviceDto {
                 lastGpsRecordedAt: row.vehicle.lastGpsRecordedAt ?? null,
                 lastGpsReceivedAt: row.vehicle.lastGpsReceivedAt ?? null,
                 locationFreshness: row.vehicle.locationFreshness,
+                positionSource: row.vehicle.positionSource ?? null,
+                manualZoneNameAr: row.vehicle.manualZoneNameAr ?? null,
+                isManualDispatchEnabled: row.vehicle.isManualDispatchEnabled ?? true,
               }
             : null,
         }
