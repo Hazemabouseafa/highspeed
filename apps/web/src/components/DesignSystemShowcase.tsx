@@ -52,10 +52,10 @@ interface SampleFleetRow {
 const REFERENCE_NOW = '2026-12-12T12:15:30Z';
 
 const PALETTE_SWATCHES = [
-  { name: 'أرضية الخرسانة النهارية', hex: '#F4F5F3', token: '--bg-canvas' },
-  { name: 'شريط الجرافيت الداكن', hex: '#111413', token: '--bg-sidebar' },
-  { name: 'الزمرد التشغيلي النهاري', hex: '#0D6B4F', token: '--accent-primary' },
-  { name: 'الزمرد التشغيلي الليلي', hex: '#22A87E', token: '--accent-primary (dark)' },
+  { name: 'أرضية الصقيع النهارية', hex: '#F8FAFC', token: '--bg-canvas' },
+  { name: 'درع الكحلي الداكن', hex: '#0B1F3A', token: '--bg-sidebar' },
+  { name: 'الأزرق السريع النهاري', hex: '#1653A8', token: '--accent-primary' },
+  { name: 'برتقالي الانطلاق السريع', hex: '#EA580C', token: '--accent-signal' },
 ] as const;
 
 const SAMPLE_FLEET_ROWS: readonly SampleFleetRow[] = [
@@ -253,10 +253,10 @@ export function DesignSystemShowcase() {
                 id="identity-tokens-heading"
                 className="font-display text-2xl font-semibold leading-[1.3] text-primary"
               >
-                منظومة الخرسانة المصقولة والزمرد التشغيلي
+                هوية هاي سبيد للنقل والألوان المعتمدة
               </h2>
               <p className="mt-2 text-sm text-secondary">
-                تباين واضح تحت ضوء النهار والوضع الليلي مع تشغيل يدوي صريح وإحداثيات خطوط القاهرة الكبرى.
+                ألوان الشعار المعتمدة: الكحلي الداكن والأزرق السريع وبرتقالي الانطلاق مع أرضية نهارية واضحة.
               </p>
             </div>
             <div className="flex items-center gap-3">
@@ -265,8 +265,8 @@ export function DesignSystemShowcase() {
                 <span className="text-[13px] font-medium text-primary">خلفية نهارية</span>
               </div>
               <div className="flex items-center gap-2 rounded-card border border-sidebar-border bg-sidebar px-3 py-2">
-                <BrandMark size="sm" surface="graphite" alt="شعار هاي سبيد على الجرافيت الداكن" />
-                <span className="text-[13px] font-medium text-sidebar-text">جرافيت داكن</span>
+                <BrandMark size="sm" surface="graphite" alt="شعار هاي سبيد على الدرع الكحلي" />
+                <span className="text-[13px] font-medium text-sidebar-text">درع كحلي داكن</span>
               </div>
             </div>
           </div>

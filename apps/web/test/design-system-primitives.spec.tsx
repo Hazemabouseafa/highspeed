@@ -22,17 +22,19 @@ describe('Task 4 — Honed Concrete & Transit Emerald Design System & Primitives
     vi.unstubAllGlobals();
   });
 
-  it('defines Concrete & Transit Emerald tokens, Noto Kufi Arabic display font, and clean geometric icon.svg', () => {
-    expect(DESIGN_TOKEN_VALUES.light['--bg-canvas']).toBe('#F4F5F3');
-    expect(DESIGN_TOKEN_VALUES.light['--bg-sidebar']).toBe('#111413');
-    expect(DESIGN_TOKEN_VALUES.light['--accent-primary']).toBe('#0D6B4F');
-    expect(DESIGN_TOKEN_VALUES.dark['--accent-primary']).toBe('#22A87E');
+  it('defines High Speed Navy/Cobalt/Orange tokens, Noto Kufi Arabic display font, and clean geometric icon.svg', () => {
+    expect(DESIGN_TOKEN_VALUES.light['--bg-canvas']).toBe('#F8FAFC');
+    expect(DESIGN_TOKEN_VALUES.light['--bg-sidebar']).toBe('#0B1F3A');
+    expect(DESIGN_TOKEN_VALUES.light['--accent-primary']).toBe('#1653A8');
+    expect(DESIGN_TOKEN_VALUES.light['--accent-signal']).toBe('#EA580C');
+    expect(DESIGN_TOKEN_VALUES.dark['--accent-primary']).toBe('#38BDF8');
 
     const tokensCss = fs.readFileSync(path.join(webRoot, 'src', 'styles', 'tokens.css'), 'utf8');
-    expect(tokensCss).toContain('--bg-canvas: #F4F5F3;');
-    expect(tokensCss).toContain('--bg-sidebar: #111413;');
-    expect(tokensCss).toContain('--accent-primary: #0D6B4F;');
-    expect(tokensCss).toContain('--accent-primary: #22A87E;');
+    expect(tokensCss).toContain('--bg-canvas: #F8FAFC;');
+    expect(tokensCss).toContain('--bg-sidebar: #0B1F3A;');
+    expect(tokensCss).toContain('--accent-primary: #1653A8;');
+    expect(tokensCss).toContain('--accent-signal: #EA580C;');
+    expect(tokensCss).toContain('--accent-primary: #38BDF8;');
     expect(tokensCss).toContain('--font-display:');
 
     const fontsTs = fs.readFileSync(path.join(webRoot, 'src', 'lib', 'fonts.ts'), 'utf8');
@@ -46,9 +48,9 @@ describe('Task 4 — Honed Concrete & Transit Emerald Design System & Primitives
     expect(globalsCss).toContain('--font-display:');
 
     const iconSvg = fs.readFileSync(path.join(webRoot, 'src', 'app', 'icon.svg'), 'utf8');
-    expect(iconSvg).toContain('#111413');
-    expect(iconSvg).toMatch(/#0D6B4F|#22A87E/i);
-    expect(iconSvg).not.toMatch(/#0B1E3B|#1653A8|#EA580C/i);
+    expect(iconSvg).toContain('#0B1F3A');
+    expect(iconSvg).toMatch(/#1653A8|#EA580C/i);
+    expect(iconSvg).not.toMatch(/#0D6B4F|#111413|#6D28D9/i);
   });
 
   it('renders honest Arabic telemetry badges in FreshnessBadge for MANUAL_ADMIN, MANUAL_DRIVER, GPS live, and UNPINNED/UNKNOWN', () => {

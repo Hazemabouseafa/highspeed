@@ -88,7 +88,7 @@ export function PortalHeader({
                   alt={branding.companyName}
                   width={44}
                   height={44}
-                  className="h-11 w-11 shrink-0 rounded-full border border-hairline bg-[#F4F5F3] p-0.5 object-contain shadow-control"
+                  className="h-11 w-11 shrink-0 rounded-full border border-hairline bg-[#FFFFFF] p-0.5 object-contain shadow-control"
                 />
               ) : (
                 <BrandMark size="md" priority />

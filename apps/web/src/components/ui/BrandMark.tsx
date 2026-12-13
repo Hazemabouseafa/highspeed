@@ -41,7 +41,7 @@ export function BrandMark({
       data-brand-surface={surface}
       className={cn(
         cls,
-        'shrink-0 rounded-full bg-[#F4F5F3] p-0.5 object-contain shadow-control',
+        'shrink-0 rounded-full bg-[#FFFFFF] p-0.5 object-contain shadow-control',
         surface === 'graphite' ? 'border border-sidebar-border' : 'border border-hairline',
         className,
       )}

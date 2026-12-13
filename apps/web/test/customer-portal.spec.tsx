@@ -2736,7 +2736,8 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
       const brandMark = container.querySelector('img[data-brand-mark="high-speed"]');
       expect(brandMark).not.toBeNull();
       expect(brandMark?.getAttribute('src')).toContain('high-speed-logo');
-      expect(screen.getAllByText(/احجز رحلتك بسهولة/).length).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByText(/توصّل إلى وجهتك/).length).toBeGreaterThanOrEqual(1);
+      expect(screen.getByLabelText('تاريخ السفر')).toBeInTheDocument();
       expect(container.querySelector('[data-motion-progress="high-speed-route"]')).not.toBeNull();
 
       // Strictly clean unslop rules: zero exclamation marks, hype words, or emojis

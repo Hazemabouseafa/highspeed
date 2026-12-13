@@ -398,7 +398,7 @@ export function FleetMap({
       const polyline = new gMaps.Polyline({
         map,
         path: resolvedPolylinePoints.map((pt) => ({ lat: pt.latitude, lng: pt.longitude })),
-        strokeColor: '#0D6B4F',
+        strokeColor: '#1653A8',
         strokeWeight: 4,
         strokeOpacity: 0.9,
       });

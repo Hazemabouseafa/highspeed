@@ -1692,8 +1692,8 @@ async function run() {
             if (!box) return null;
             return getComputedStyle(box).getPropertyValue('--bg-canvas').trim();
           });
-          if (driverBg !== '#0E1110') {
-            throw new Error(`Expected [data-surface="driver"][data-theme="dark"] --bg-canvas=#0E1110, got "${driverBg}"`);
+          if (driverBg !== '#060E1B') {
+            throw new Error(`Expected [data-surface="driver"][data-theme="dark"] --bg-canvas=#060E1B, got "${driverBg}"`);
           }
           // Restore light theme for subsequent checks
           await page.getByRole('button', { name: 'الوضع النهاري' }).click();

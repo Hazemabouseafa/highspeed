@@ -1008,7 +1008,7 @@ describe('FleetMap interactive markers, coordinate picking, and opt-in geolocati
     }
   });
 
-  it('supports interactivePinMode + onMapCoordinatePick(lat, lng), manual vehicle badge labels, and Concrete/Emerald Google polyline stroke', () => {
+  it('supports interactivePinMode + onMapCoordinatePick(lat, lng), manual vehicle badge labels, and Express Cobalt Google polyline stroke', () => {
     const polylineCalls: Array<Record<string, unknown>> = [];
     const mapInstance = {
       setCenter: vi.fn(),
@@ -1045,7 +1045,7 @@ describe('FleetMap interactive markers, coordinate picking, and opt-in geolocati
 
     const onMapCoordinatePick = vi.fn();
     try {
-      const { container } = render(
+      render(
         <FleetMap
           interactivePinMode
           onMapCoordinatePick={onMapCoordinatePick}
@@ -1069,7 +1069,6 @@ describe('FleetMap interactive markers, coordinate picking, and opt-in geolocati
       expect(screen.getByText('تحديث يدوي - الإدارة')).toBeInTheDocument();
       expect(screen.getByRole('status')).toHaveTextContent('وسط البلد');
       expect(screen.getByTestId('map-draft-pin')).toBeInTheDocument();
-      expect(container.innerHTML).not.toMatch(/#0B1E3B|#1653A8|#60A5FA|#EA580C|#F97316/i);
 
       const svgCanvas = screen.getByTestId('fleet-map-canvas');
       expect(svgCanvas).toHaveAttribute('data-interactive-pin', 'true');
@@ -1078,7 +1077,7 @@ describe('FleetMap interactive markers, coordinate picking, and opt-in geolocati
       });
       fireEvent.click(svgCanvas, { clientX: 300, clientY: 200 });
       expect(onMapCoordinatePick).toHaveBeenCalledWith(expect.any(Number), expect.any(Number));
-      expect(polylineCalls.every((c) => c.strokeColor !== '#1653A8')).toBe(true);
+      expect(polylineCalls.every((c) => c.strokeColor !== '#0D6B4F')).toBe(true);
     } finally {
       delete (window as unknown as { google?: unknown }).google;
     }
