@@ -35,7 +35,7 @@ import {
 } from '@/lib/customer-api';
 import { useRealtimeConnection } from '@/lib/realtime-client';
 
-type HistoryFilterTab = 'ALL' | 'UPCOMING' | 'PAST' | 'CANCELLED' | 'REQUESTS';
+type HistoryFilterTab = 'ALL' | 'UPCOMING' | 'PAST' | 'CANCELLED';
 
 const UPCOMING_STATUSES = new Set<BookingStatus>([
   BookingStatus.PENDING,
@@ -156,8 +156,6 @@ export function CustomerBookingsListClient() {
         return bookings.filter((b) => b.status === BookingStatus.COMPLETED);
       case 'CANCELLED':
         return bookings.filter((b) => CANCELLED_STATUSES.has(b.status));
-      case 'REQUESTS':
-        return [];
       case 'ALL':
       default:
         return bookings;
@@ -183,13 +181,12 @@ export function CustomerBookingsListClient() {
     { key: 'UPCOMING', label: 'القادمة' },
     { key: 'PAST', label: 'السابقة' },
     { key: 'CANCELLED', label: 'الملغاة' },
-    { key: 'REQUESTS', label: 'الطلبات المرنة' },
   ];
 
   return (
     <div className="min-h-screen bg-canvas text-primary">
       <PortalHeader
-        subtitle="سجل الحجوزات والطلبات"
+        subtitle="سجل الحجوزات"
         connectionState={isAuthenticated ? realtime.connectionState : undefined}
         onRetryConnection={realtime.reconnect}
         rightSlot={
@@ -205,7 +202,7 @@ export function CustomerBookingsListClient() {
       <main id="main-content" className="mx-auto max-w-4xl px-4 py-6 sm:px-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-2xl font-semibold leading-[1.3] text-primary">
-            حجوزاتي وطلبات الرحلات
+            حجوزاتي
           </h1>
           <Link
             href="/trips"
@@ -284,8 +281,7 @@ export function CustomerBookingsListClient() {
                 <SkeletonBlock variant="card" />
               </div>
             ) : (
-              <div className="mt-5 flex flex-col gap-6">
-                {activeTab !== 'REQUESTS' ? (
+                <div className="mt-5 flex flex-col gap-6">
                   <section aria-labelledby="bookings-list-heading" className="flex flex-col gap-3">
                     <h2 id="bookings-list-heading" className="text-lg font-semibold text-primary">
                       الحجوزات
@@ -294,7 +290,7 @@ export function CustomerBookingsListClient() {
                     {filteredBookings.length === 0 ? (
                       <EmptyState
                         title="لا توجد حجوزات في هذا التصنيف"
-                        description="يمكنك البحث عن رحلة ثابتة أو إرسال طلب رحلة مرنة جديدة."
+                        description="ابحث عن رحلتك القادمة واحجز مقعدك في دقائق."
                         actionLabel="حجز رحلة الآن"
                         onAction={() => {
                           router.push('/book');
@@ -380,21 +376,14 @@ export function CustomerBookingsListClient() {
                       </div>
                     )}
                   </section>
-                ) : null}
 
-                {activeTab === 'ALL' || activeTab === 'REQUESTS' ? (
+                {activeTab === 'ALL' && tripRequests.length > 0 ? (
                   <section aria-labelledby="requests-list-heading" className="flex flex-col gap-3">
                     <h2 id="requests-list-heading" className="text-lg font-semibold text-primary">
-                      طلبات الرحلات المرنة
+                      طلبات سابقة
                     </h2>
 
-                    {tripRequests.length === 0 ? (
-                      <EmptyState
-                        title="لا توجد طلبات رحلات مرنة"
-                        description="عند إرسال طلب رحلة مرنة ستتمكن من متابعة حالة القبول هنا."
-                      />
-                    ) : (
-                      <div className="flex flex-col gap-3">
+                    <div className="flex flex-col gap-3">
                         {tripRequests.map((req) => (
                           <article
                             key={req.id}
@@ -459,8 +448,7 @@ export function CustomerBookingsListClient() {
                             </div>
                           </article>
                         ))}
-                      </div>
-                    )}
+                    </div>
                   </section>
                 ) : null}
               </div>
@@ -471,7 +459,7 @@ export function CustomerBookingsListClient() {
 
       <ConfirmDialog
         open={Boolean(cancelTargetId)}
-        title="إلغاء طلب الرحلة المرنة"
+        title="إلغاء الطلب"
         description="هل تريد تأكيد إلغاء هذا الطلب؟ لن يتمكن السائقون من قبوله بعد الإلغاء."
         confirmLabel="تأكيد الإلغاء"
         cancelLabel="تراجع"

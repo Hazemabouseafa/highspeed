@@ -36,7 +36,7 @@ export interface TripResultsListProps {
   selectedTripId: string | null;
   onSelectTrip: (trip: PublicTripDto) => void;
   onRetry: () => void;
-  onSwitchToFlexible: () => void;
+  onSwitchToFlexible?: () => void;
 }
 
 export function TripResultsList({
@@ -50,7 +50,7 @@ export function TripResultsList({
   selectedTripId,
   onSelectTrip,
   onRetry,
-  onSwitchToFlexible,
+  onSwitchToFlexible: _onSwitchToFlexible,
 }: TripResultsListProps) {
   if (loading) {
     return (
@@ -81,10 +81,10 @@ export function TripResultsList({
     if (bookableFixedTrips.length === 0) {
       return (
         <EmptyState
-          title="لا توجد رحلات ثابتة متاحة بهذه المعايير"
-          description="يمكنك تغيير التاريخ أو المسار أو إرسال طلب رحلة مرنة للسائقين القريبين."
-          actionLabel="الانتقال إلى الرحلة المرنة"
-          onAction={onSwitchToFlexible}
+          title="لا توجد رحلات متاحة حاليًا بهذا المسار"
+          description="يمكنك تغيير المحطة أو تحديث القائمة للتحقق من المواعيد المتاحة."
+          actionLabel="تحديث المواعيد"
+          onAction={onRetry}
         />
       );
     }
@@ -213,11 +213,11 @@ export function TripResultsList({
     <div className="flex flex-col gap-3">
       {eligibleMatches.length === 0 ? (
         <EmptyState
-          title="لا توجد مركبات مرنة محددة حالياً"
-          description="يمكنك إرسال طلب رحلة مرنة الآن وسيصل فوراً إلى فريق التشغيل والسائقين المؤهلين."
+          title="لا توجد مركبات متاحة حاليًا"
+          description="يرجى اختيار خط آخر أو تجربة البحث لاحقًا."
         />
       ) : (
-        <div className="flex flex-col gap-3" role="list" aria-label="المركبات المرنة القريبة">
+        <div className="flex flex-col gap-3" role="list" aria-label="المركبات المتاحة">
           {eligibleMatches.map((candidate, index) => {
             const isManualCandidate = isManualOrUnpinnedCandidate(candidate);
 

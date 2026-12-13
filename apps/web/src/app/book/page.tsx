@@ -6,7 +6,7 @@ import { SkeletonBlock } from '@/components/primitives';
 
 export const metadata: Metadata = {
   title: 'حجز رحلة | هاي سبيد للنقل',
-  description: 'حجز الخطوط الثابتة أو طلب رحلة مرنة عبر الخريطة التفاعلية',
+  description: 'احجز مقعدك أو العربية بالكامل في خطوات واضحة وسريعة',
 };
 
 export default function BookPage() {

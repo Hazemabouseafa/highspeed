@@ -393,8 +393,8 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
     // Selecting Cairo hub presets updates interactive corridor preview readout
     const ramsesCode = CAIRO_HUB_PRESETS[0]!.code.toLowerCase().replace(/_/g, '-');
     const sheikhZayedCode = CAIRO_HUB_PRESETS[4]!.code.toLowerCase().replace(/_/g, '-');
-    fireEvent.change(screen.getByLabelText(/منطقة الانطلاق/), { target: { value: ramsesCode } });
-    fireEvent.change(screen.getByLabelText(/منطقة الوصول/), { target: { value: sheikhZayedCode } });
+    fireEvent.change(screen.getByLabelText('من'), { target: { value: ramsesCode } });
+    fireEvent.change(screen.getByLabelText('إلى'), { target: { value: sheikhZayedCode } });
     expect(container.querySelector('[data-corridor-pickup]')?.getAttribute('data-corridor-pickup')).toBe(
       ramsesCode,
     );
@@ -409,17 +409,16 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
     expect(minibusTab).toHaveAttribute('aria-selected', 'true');
     expect(microbusTab).toHaveAttribute('aria-selected', 'false');
     expect(screen.getByRole('tabpanel')).toHaveTextContent(/28/);
-    expect(screen.getByRole('tabpanel')).toHaveTextContent(/نقدي/);
 
     // Instant quick-search submits to /book with query params
     const searchRegion = container.querySelector('search');
     expect(searchRegion).not.toBeNull();
 
-    fireEvent.click(screen.getByRole('radio', { name: /حجز المركبة بالكامل/ }));
+    fireEvent.click(screen.getByRole('radio', { name: /العربية بالكامل/ }));
     const seatInput = screen.getByLabelText(/عدد المقاعد/);
     expect(seatInput).toBeDisabled();
 
-    fireEvent.click(screen.getByRole('button', { name: /ابحث عن رحلة/ }));
+    fireEvent.click(screen.getByRole('button', { name: /ابحث واحجز الآن/ }));
     expect(pushMock).toHaveBeenCalledWith(expect.stringMatching(/^\/book\?/));
     expect(pushMock.mock.calls[0]?.[0]).toContain('bookingType=FULL_VEHICLE');
   });
@@ -447,9 +446,7 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
     );
 
     await waitFor(() => {
-      expect(
-        screen.getByText(/تتم جدولة مواعيد الخطوط حاليًا من لوحة التشغيل/),
-      ).toBeInTheDocument();
+      expect(screen.getByText(/لا توجد رحلات مجدولة حاليًا/)).toBeInTheDocument();
     });
 
     const runway = container.querySelector('#fixed-routes-runway') as HTMLElement;
@@ -457,18 +454,11 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
     expect(runway.textContent).not.toContain('08:30');
     expect(runway.textContent).not.toContain('09:00');
     expect(
-      within(runway).getByRole('link', { name: /طلب رحلة مرنة/ }),
-    ).toHaveAttribute('href', '/book?mode=FLEXIBLE_TRIP');
+      within(runway).getByRole('link', { name: /عرض الخطوط/ }),
+    ).toHaveAttribute('href', '/trips');
   });
 
-  it('supports Mainframe-inspired hero interactions on /: mouse-scrub canvas, typewriter line, 400ms pill reveal, copy contact pill, and mobile menu overlay', async () => {
-    vi.useFakeTimers();
-    const writeTextMock = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, 'clipboard', {
-      configurable: true,
-      value: { writeText: writeTextMock },
-    });
-
+  it('renders streamlined daylight landing nav & mobile hamburger overlay with zero flexible-trip controls', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.endsWith('/settings/public')) {
@@ -484,53 +474,18 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
       </AuthProvider>,
     );
 
-    // 1. Mouse-scrubbed background canvas present + responds to horizontal mouse movement & pause toggle
-    const scrubCanvas = container.querySelector('[data-testid="hero-scrub-canvas"]') as HTMLElement;
-    expect(scrubCanvas).not.toBeNull();
-    const initialTime = Number(scrubCanvas.getAttribute('data-scrub-time') ?? '0');
-    fireEvent.mouseMove(window, { clientX: 100 });
-    fireEvent.mouseMove(window, { clientX: 420 });
-    expect(Number(scrubCanvas.getAttribute('data-scrub-time'))).not.toBe(initialTime);
-
-    const motionToggleBtn = screen.getByRole('button', { name: /إيقاف حركة الخلفية|تشغيل حركة الخلفية/ });
-    expect(scrubCanvas.getAttribute('data-scrub-paused')).toBe('false');
-    fireEvent.click(motionToggleBtn);
-    expect(scrubCanvas.getAttribute('data-scrub-paused')).toBe('true');
-
-    // 2. Action pill container reveals independently after 400ms before typewriter finishes
-    const pillsGroup = container.querySelector('[data-testid="hero-action-pills"]') as HTMLElement;
-    expect(pillsGroup).not.toBeNull();
-    expect(pillsGroup.getAttribute('data-revealed')).toBe('false');
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(450);
+    await waitFor(() => {
+      expect(screen.getByText(/لا توجد رحلات مجدولة حاليًا/)).toBeInTheDocument();
     });
-    expect(pillsGroup.getAttribute('data-revealed')).toBe('true');
 
-    // 3. Typewriter hook streams characters with blinking caret and clears caret upon completion
-    const typewriterEl = container.querySelector('[data-testid="hero-typewriter-text"]') as HTMLElement;
-    expect(typewriterEl).not.toBeNull();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(350);
-    });
-    expect(container.querySelector('[data-testid="hero-typewriter-cursor"]')).not.toBeNull();
+    // Concise customer copy without flexible-trip clutter
+    expect(container.textContent).not.toMatch(/الرحلات المرنة|طلب رحلة مرنة|الطلبات المرنة/);
 
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(5000);
-    });
-    expect(container.querySelector('[data-testid="hero-typewriter-cursor"]')).toBeNull();
-    expect(typewriterEl.textContent?.length).toBeGreaterThan(25);
+    // Footer contact link reflects company email
+    const emailLink = screen.getByRole('link', { name: /care@deltafleet\.eg/ });
+    expect(emailLink).toHaveAttribute('href', 'mailto:care@deltafleet.eg');
 
-    // 4. Copyable contact pill writes branding contactEmail cleanly and announces copy state
-    const copyPill = screen.getByRole('button', { name: /care@deltafleet\.eg/ });
-    await act(async () => {
-      fireEvent.click(copyPill);
-      await Promise.resolve();
-    });
-    expect(writeTextMock).toHaveBeenCalledWith('care@deltafleet.eg');
-    expect(screen.getByText(/تم النسخ/)).toBeInTheDocument();
-
-    // 5. Mobile hamburger toggles overlay and closes on Escape
+    // Mobile hamburger toggles overlay and closes on Escape
     const hamburgerBtn = screen.getByRole('button', { name: /فتح القائمة/ });
     expect(hamburgerBtn).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(hamburgerBtn);
@@ -542,8 +497,6 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(overlay.getAttribute('data-open')).toBe('false');
     expect(hamburgerBtn).toHaveAttribute('aria-expanded', 'false');
-
-    vi.useRealTimers();
   });
 
   it('evaluates isBookableMatchingCandidate accurately for manual pins, unpinned manual dispatch, unassigned fixed trips, and CAPACITY_FULL guards', () => {
@@ -1047,9 +1000,9 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
     expect(pushMock).toHaveBeenCalledWith(`/bookings/${BOOKING_UUID}?pay=1`);
   });
 
-  it('creates flexible TripRequest omitting acceptedByDriverId and renders driver-redacted pending state', async () => {
+  it('forces FIXED_ROUTE booking mode even when ?mode=FLEXIBLE_TRIP is passed and hides flexible-trip controls', async () => {
     setAccessToken('customer_jwt_token');
-    let capturedTripRequestBody: Record<string, unknown> | null = null;
+    mockSearchParamsString = 'mode=FLEXIBLE_TRIP';
     const matchingSearchBodies: Array<Record<string, unknown>> = [];
 
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -1073,146 +1026,33 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
           degradedMode: false,
           degradedReason: null,
           generatedAtUtc: new Date().toISOString(),
-          totalCandidates: 1,
-          eligibleCount: 1,
+          totalCandidates: 0,
+          eligibleCount: 0,
           excludedCount: 0,
-          results: [
-            {
-              vehicleId: VEHICLE_LIVE_UUID,
-              tripId: null,
-              tripKind: TripKind.FLEXIBLE_TRIP,
-              tripStatus: null,
-              scheduledDepartureAt: null,
-              route: null,
-              vehicle: { make: 'Hyundai', model: 'H1', vehicleType: 'VAN', seatCapacity: 8 },
-              eligible: true,
-              exclusionReasons: [],
-              score: 0.94,
-              pickupDistanceMeters: 550,
-              detourMeters: 100,
-              etaMinutes: 7,
-              etaSource: 'GOOGLE_ROUTES',
-              corridorAlignmentScore: 0.96,
-              availableSeats: 8,
-              quotedPriceEgp: '180.00',
-              locationFreshness: LocationFreshness.LIVE,
-              lastGpsRecordedAt: new Date(Date.now() - 12_000).toISOString(),
-            },
-          ],
+          results: [],
         });
-      }
-      if (url.endsWith('/bookings/quote')) {
-        return jsonResponse({
-          pricingSource: 'PRICING_RULE',
-          pricingRuleId: 'rule-1',
-          tripId: null,
-          tripKind: TripKind.FLEXIBLE_TRIP,
-          bookingType: BookingType.FULL_VEHICLE,
-          seatCount: 1,
-          unitPrice: '180.00',
-          totalAmount: '180.00',
-          currency: 'EGP',
-          availableSeats: null,
-          distanceKm: '18.50',
-        });
-      }
-      if (url.endsWith('/trip-requests') && init?.method === 'POST') {
-        capturedTripRequestBody = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>;
-        return jsonResponse(
-          {
-            id: REQUEST_UUID,
-            customerId: SAMPLE_CUSTOMER.id,
-            bookingType: BookingType.FULL_VEHICLE,
-            seatCount: 1,
-            status: TripRequestStatus.OPEN,
-            pickupAddress: String(capturedTripRequestBody.pickupAddress),
-            pickupLat: 30.0444,
-            pickupLng: 31.2357,
-            destinationAddress: String(capturedTripRequestBody.destinationAddress),
-            destinationLat: 30.0074,
-            destinationLng: 31.4913,
-            requestedPickupAt: new Date().toISOString(),
-            preferredPaymentMethod: PaymentMethod.CASH,
-            quotedPrice: '180.00',
-            currency: 'EGP',
-            notes: null,
-            expiresAt: new Date(Date.now() + 900_000).toISOString(),
-            driverAssigned: false,
-            acceptedAt: null,
-            rejectionReason: null,
-            tripId: null,
-            booking: null,
-            version: 1,
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
-            routeEstimate: {
-              distanceMeters: 18500,
-              distanceKm: '18.50',
-              etaMinutes: 25,
-              etaSource: 'GOOGLE_ROUTES',
-              pricingSource: 'PRICING_RULE',
-              pricingRuleId: 'rule-1',
-            },
-          },
-          201,
-        );
       }
       return jsonResponse({}, 404);
     });
     vi.stubGlobal('fetch', fetchMock);
 
     mockPathname = '/book';
-    render(
+    const { container } = render(
       <AuthProvider>
         <BookPage />
       </AuthProvider>,
     );
 
     await waitFor(() => {
-      expect(screen.getByRole('tab', { name: /الرحلات المرنة/ })).toBeInTheDocument();
+      expect(screen.getByLabelText(/تصفية حسب الخط/)).toBeInTheDocument();
     });
 
-    // Set fixed route filter first, then switch to FLEXIBLE_TRIP -> matching/search MUST omit routeId
-    fireEvent.change(screen.getByLabelText(/تصفية حسب الخط/), { target: { value: ROUTE_UUID } });
-    fireEvent.click(screen.getByRole('tab', { name: /الرحلات المرنة/ }));
-    fireEvent.click(screen.getByRole('radio', { name: /حجز المركبة بالكامل/ }));
-
-    await waitFor(() => {
-      expect(screen.getByText(/Hyundai/)).toBeInTheDocument();
-    });
-    const flexibleSearchCall = matchingSearchBodies.find(
-      (b) => b.tripKind === TripKind.FLEXIBLE_TRIP,
-    );
-    expect(flexibleSearchCall).toBeDefined();
-    expect(flexibleSearchCall).not.toHaveProperty('routeId');
-    expect(flexibleSearchCall).not.toHaveProperty('departureDate');
-
-    fireEvent.change(screen.getByLabelText(/عنوان نقطة الانطلاق/), {
-      target: { value: 'ميدان التحرير، وسط البلد' },
-    });
-    fireEvent.change(screen.getByLabelText(/عنوان الوجهة/), {
-      target: { value: 'التجمع الخامس، شارع التسعين' },
-    });
-
-    fireEvent.click(screen.getByRole('button', { name: /إرسال طلب الرحلة المرنة/ }));
-
-    await waitFor(() => {
-      expect(capturedTripRequestBody).not.toBeNull();
-    });
-
-    expect(capturedTripRequestBody).not.toHaveProperty('acceptedByDriverId');
-    expect(capturedTripRequestBody).not.toHaveProperty('driverId');
-    expect(capturedTripRequestBody).not.toHaveProperty('quotedPrice');
-    expect(capturedTripRequestBody).not.toHaveProperty('status');
-    expect(capturedTripRequestBody).toMatchObject({
-      bookingType: BookingType.FULL_VEHICLE,
-      pickupAddress: 'ميدان التحرير، وسط البلد',
-      destinationAddress: 'التجمع الخامس، شارع التسعين',
-    });
-
-    await waitFor(() => {
-      expect(screen.getByText(TRIP_REQUEST_STATUS_META.OPEN.labelAr)).toBeInTheDocument();
-    });
+    expect(screen.queryByRole('tab', { name: /الرحلات المرنة/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /إرسال طلب الرحلة المرنة/ })).not.toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/الرحلات المرنة|طلب رحلة مرنة/);
+    expect(
+      matchingSearchBodies.every((body) => body.tripKind === TripKind.FIXED_ROUTE),
+    ).toBe(true);
   });
 
   it('renders /bookings with visually distinct BookingStatus, PaymentStatus, and TripStatus badges', async () => {
@@ -2107,7 +1947,7 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
 
     // 1. Unselected FIXED_ROUTE mode (0 trips, no route filter): must NOT show routes[0] stops on map or selectors
     await waitFor(() => {
-      expect(screen.getByText(/لا توجد رحلات ثابتة متاحة بهذه المعايير/)).toBeInTheDocument();
+      expect(screen.getByText(/لا توجد رحلات متاحة حاليًا بهذا المسار/)).toBeInTheDocument();
     });
     expect(container.querySelectorAll('[data-stop-order]').length).toBe(0);
     expect(screen.queryByLabelText(/محطة الركوب/)).not.toBeInTheDocument();
@@ -2163,18 +2003,36 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
     expect(bookingPayloads[0]).not.toHaveProperty('dropoffStopId');
   });
 
-  it('clears stale quoteLoading ("جارٍ تسعير الطلب") and stale quote when returning to FIXED_ROUTE without an available trip', async () => {
+  it('clears selected trip quote cleanly when switching route filter to a route without scheduled trips', async () => {
     mockPathname = '/book';
+    const EMPTY_ROUTE_UUID = '40404040-4040-4040-8040-404040404099';
+    const routesWithEmpty = [
+      ...SAMPLE_ROUTES,
+      {
+        ...SAMPLE_ROUTES[0]!,
+        id: EMPTY_ROUTE_UUID,
+        code: 'EMPTY-LINE',
+        nameAr: 'خط الساحل',
+      },
+    ];
 
-    let resolveFlexibleQuote: ((res: Response) => void) | null = null;
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.endsWith('/settings/public')) return jsonResponse(SAMPLE_BRANDING);
       if (url.includes('/routes')) {
-        return jsonResponse({ items: SAMPLE_ROUTES, total: 1, page: 1, limit: 20, totalPages: 1 });
+        return jsonResponse({ items: routesWithEmpty, total: 2, page: 1, limit: 20, totalPages: 1 });
       }
       if (url.includes('/trips')) {
-        return jsonResponse({ items: [], total: 0, page: 1, limit: 20, totalPages: 1 });
+        if (url.includes(`routeId=${EMPTY_ROUTE_UUID}`)) {
+          return jsonResponse({ items: [], total: 0, page: 1, limit: 20, totalPages: 1 });
+        }
+        return jsonResponse({
+          items: [SAMPLE_TRIPS[0]!],
+          total: 1,
+          page: 1,
+          limit: 20,
+          totalPages: 1,
+        });
       }
       if (url.endsWith('/matching/search')) {
         return jsonResponse({
@@ -2189,12 +2047,19 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
         });
       }
       if (url.endsWith('/bookings/quote')) {
-        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
-        if (body.tripKind === TripKind.FLEXIBLE_TRIP) {
-          return new Promise<Response>((resolve) => {
-            resolveFlexibleQuote = resolve;
-          });
-        }
+        return jsonResponse({
+          pricingSource: 'ROUTE_FIXED',
+          pricingRuleId: null,
+          tripId: TRIP_OPEN_UUID,
+          tripKind: TripKind.FIXED_ROUTE,
+          bookingType: BookingType.SEAT,
+          seatCount: 1,
+          unitPrice: '85.00',
+          totalAmount: '85.00',
+          currency: 'EGP',
+          availableSeats: 11,
+          distanceKm: null,
+        });
       }
       return jsonResponse({}, 404);
     });
@@ -2207,40 +2072,17 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByRole('tab', { name: /الرحلات المرنة/ })).toBeInTheDocument();
+      expect(screen.getAllByText(SAMPLE_ROUTES[0]!.nameAr).length).toBeGreaterThanOrEqual(1);
     });
 
-    fireEvent.click(screen.getByRole('tab', { name: /الرحلات المرنة/ }));
+    fireEvent.change(screen.getByLabelText(/تصفية حسب الخط/), {
+      target: { value: EMPTY_ROUTE_UUID },
+    });
+
     await waitFor(() => {
-      expect(screen.getByText('جارٍ تسعير الطلب')).toBeInTheDocument();
+      expect(screen.getByText(/لا توجد رحلات متاحة حاليًا بهذا المسار/)).toBeInTheDocument();
     });
-
-    // Switch back to FIXED_ROUTE while flexible quote is still in flight and selectedTrip is null
-    fireEvent.click(screen.getByRole('tab', { name: /الخطوط الثابتة/ }));
-
-    expect(screen.queryByText('جارٍ تسعير الطلب')).not.toBeInTheDocument();
-
-    // Even if the stale promise later resolves, stale quote banner must remain cleared
-    if (resolveFlexibleQuote) {
-      await act(async () => {
-        resolveFlexibleQuote!(
-          jsonResponse({
-            pricingSource: 'PRICING_RULE',
-            pricingRuleId: null,
-            tripId: null,
-            tripKind: TripKind.FLEXIBLE_TRIP,
-            bookingType: BookingType.SEAT,
-            seatCount: 1,
-            unitPrice: '150.00',
-            totalAmount: '150.00',
-            currency: 'EGP',
-            availableSeats: null,
-            distanceKm: '12.00',
-          }),
-        );
-      });
-    }
-    expect(screen.queryByText('جارٍ تسعير الطلب')).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /الرحلات المرنة/ })).not.toBeInTheDocument();
     expect(screen.queryByText(/التسعير التقديري للرحلة المرنة/)).not.toBeInTheDocument();
   });
 
@@ -2679,6 +2521,8 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
       expect(screen.getByText('الزمالك')).toBeInTheDocument();
     });
 
+    expect(screen.queryByRole('tab', { name: /الطلبات المرنة/ })).not.toBeInTheDocument();
+
     fireEvent.click(screen.getByRole('tab', { name: 'القادمة' }));
     expect(screen.getByText('SF-UP01')).toBeInTheDocument();
     expect(screen.queryByText('SF-PAST02')).not.toBeInTheDocument();
@@ -2693,8 +2537,7 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
     expect(screen.getByText('SF-CANC03')).toBeInTheDocument();
     expect(screen.queryByText('SF-PAST02')).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('tab', { name: 'الطلبات المرنة' }));
-    expect(screen.queryByText('SF-CANC03')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'الكل' }));
     expect(screen.getByText('الزمالك')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /إلغاء الطلب/ }));
@@ -2893,7 +2736,7 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
       const brandMark = container.querySelector('img[data-brand-mark="high-speed"]');
       expect(brandMark).not.toBeNull();
       expect(brandMark?.getAttribute('src')).toContain('high-speed-logo');
-      expect(screen.getAllByText(/خط الجامعات/).length).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByText(/احجز رحلتك بسهولة/).length).toBeGreaterThanOrEqual(1);
       expect(container.querySelector('[data-motion-progress="high-speed-route"]')).not.toBeNull();
 
       // Strictly clean unslop rules: zero exclamation marks, hype words, or emojis

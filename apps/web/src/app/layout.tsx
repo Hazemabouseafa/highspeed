@@ -13,7 +13,7 @@ import './globals.css';
 export const metadata: Metadata = {
   title: 'هاي سبيد للنقل — حجز وإدارة رحلات الركاب والأسطول',
   description:
-    'منصة هاي سبيد للنقل (High Speed Transportation) لحجز الخطوط الثابتة وخطوط الجامعات والرحلات المرنة والتتبع اللحظي في مصر',
+    'منصة هاي سبيد للنقل (High Speed Transportation) لحجز الرحلات وخطوط الركاب ومتابعة المواعيد في مصر',
 };
 
 export const viewport: Viewport = {

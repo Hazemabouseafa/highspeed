@@ -164,8 +164,10 @@ export function CustomerBookingPortal({
     const patch: Partial<BookingDraftState> = {};
 
     const modeParam = params.get('mode');
-    if (modeParam === TripKind.FIXED_ROUTE || modeParam === TripKind.FLEXIBLE_TRIP) {
-      patch.tripKind = modeParam;
+    if (modeParam === TripKind.FIXED_ROUTE) {
+      patch.tripKind = TripKind.FIXED_ROUTE;
+    } else {
+      patch.tripKind = TripKind.FIXED_ROUTE;
     }
     const bookingTypeParam = params.get('bookingType');
     if (bookingTypeParam === BookingType.SEAT || bookingTypeParam === BookingType.FULL_VEHICLE) {
@@ -800,10 +802,10 @@ export function CustomerBookingPortal({
               onSnapChange={setSheetSnap}
               title={
                 draft.tripKind === TripKind.FIXED_ROUTE
-                  ? 'حجز الخطوط الثابتة'
-                  : 'طلب رحلة مرنة'
+                  ? 'حجز رحلة'
+                  : 'تفاصيل الحجز'
               }
-              subtitle={isQuoteLoading ? 'جارٍ تسعير الطلب' : undefined}
+              subtitle={isQuoteLoading ? 'جارٍ حساب السعر' : undefined}
               className="md:h-auto md:max-h-[calc(100dvh-100px)] md:rounded-card-lg"
               footer={
                 <BookingStickyCta
@@ -812,8 +814,8 @@ export function CustomerBookingPortal({
                   ctaLabel={ctaLabel}
                   summaryLabel={
                     draft.tripKind === TripKind.FIXED_ROUTE
-                      ? 'إجمالي الحجز (شامل الخطة)'
-                      : 'التقدير المبدئي للأجرة'
+                      ? 'إجمالي الحجز'
+                      : 'السعر الإجمالي'
                   }
                   hintText={
                     draft.tripKind === TripKind.FIXED_ROUTE
@@ -834,42 +836,6 @@ export function CustomerBookingPortal({
               }
             >
               <div className="flex flex-col gap-5">
-                {/* Mode Tabs: FIXED_ROUTE vs FLEXIBLE_TRIP */}
-                <div
-                  role="tablist"
-                  aria-label="نوع الرحلة"
-                  className="grid grid-cols-2 gap-2 rounded-card border border-hairline bg-raised p-1"
-                >
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={draft.tripKind === TripKind.FIXED_ROUTE}
-                    onClick={() => updateDraft({ tripKind: TripKind.FIXED_ROUTE })}
-                    className={cn(
-                      'inline-flex min-h-[44px] items-center justify-center rounded-control px-3 text-sm font-semibold transition-colors duration-fast ease-standard',
-                      draft.tripKind === TripKind.FIXED_ROUTE
-                        ? 'bg-card text-accent-primary shadow-control'
-                        : 'text-secondary hover:text-primary',
-                    )}
-                  >
-                    الخطوط الثابتة
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={draft.tripKind === TripKind.FLEXIBLE_TRIP}
-                    onClick={() => updateDraft({ tripKind: TripKind.FLEXIBLE_TRIP })}
-                    className={cn(
-                      'inline-flex min-h-[44px] items-center justify-center rounded-control px-3 text-sm font-semibold transition-colors duration-fast ease-standard',
-                      draft.tripKind === TripKind.FLEXIBLE_TRIP
-                        ? 'bg-card text-accent-signal shadow-control'
-                        : 'text-secondary hover:text-primary',
-                    )}
-                  >
-                    الرحلات المرنة
-                  </button>
-                </div>
-
                 {/* Pickup & Destination + Opt-In Geolocation */}
                 <div className="flex flex-col gap-3 rounded-card border border-hairline bg-canvas p-3.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1072,12 +1038,12 @@ export function CustomerBookingPortal({
                 {/* Flexible TripRequest Live Waiting Card */}
                 {createdRequest ? (
                   <section
-                    aria-label="حالة طلب الرحلة المرنة"
+                    aria-label="حالة الطلب"
                     className="flex flex-col gap-3 rounded-card border border-hairline bg-card p-4 shadow-card"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h3 className="text-base font-semibold text-primary">
-                        طلب رحلة مرنة مرسل
+                        تم إرسال طلب الحجز
                       </h3>
                       <StatusBadge domain="tripRequest" status={createdRequest.status} />
                     </div>
