@@ -12,7 +12,7 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 COPY packages/config/package.json ./packages/config/package.json
 COPY packages/shared/package.json ./packages/shared/package.json
 COPY apps/web/package.json ./apps/web/package.json
-RUN pnpm install --frozen-lockfile --filter @smart-fleet/web...
+RUN NODE_ENV=development pnpm install --prod=false --frozen-lockfile --filter @smart-fleet/web...
 
 FROM deps AS builder
 ARG NEXT_PUBLIC_API_URL=/api/v1
@@ -27,9 +27,9 @@ COPY packages/config ./packages/config
 COPY packages/shared ./packages/shared
 COPY apps/web ./apps/web
 
-RUN pnpm --filter @smart-fleet/config build \
-  && pnpm --filter @smart-fleet/shared build \
-  && pnpm --filter @smart-fleet/web build \
+RUN NODE_ENV=development pnpm --filter @smart-fleet/config build \
+  && NODE_ENV=development pnpm --filter @smart-fleet/shared build \
+  && NODE_ENV=production pnpm --filter @smart-fleet/web build \
   && mkdir -p /app/apps/web/public
 
 FROM node:24-alpine AS runner

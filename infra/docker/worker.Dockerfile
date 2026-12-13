@@ -12,16 +12,16 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 COPY packages/config/package.json ./packages/config/package.json
 COPY packages/shared/package.json ./packages/shared/package.json
 COPY apps/worker/package.json ./apps/worker/package.json
-RUN pnpm install --frozen-lockfile --filter @smart-fleet/worker...
+RUN NODE_ENV=development pnpm install --prod=false --frozen-lockfile --filter @smart-fleet/worker...
 
 FROM deps AS builder
 COPY packages/config ./packages/config
 COPY packages/shared ./packages/shared
 COPY apps/worker ./apps/worker
 
-RUN pnpm --filter @smart-fleet/config build \
-  && pnpm --filter @smart-fleet/shared build \
-  && pnpm --filter @smart-fleet/worker build
+RUN NODE_ENV=development pnpm --filter @smart-fleet/config build \
+  && NODE_ENV=development pnpm --filter @smart-fleet/shared build \
+  && NODE_ENV=development pnpm --filter @smart-fleet/worker build
 
 FROM node:24-alpine AS runner
 RUN apk add --no-cache openssl
