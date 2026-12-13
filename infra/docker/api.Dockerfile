@@ -21,8 +21,11 @@ COPY apps/api ./apps/api
 
 RUN NODE_ENV=development pnpm --filter @smart-fleet/config build \
   && NODE_ENV=development pnpm --filter @smart-fleet/shared build \
+  && node -e "const fs=require('node:fs'),path=require('node:path');const p=require.resolve('prisma/package.json',{paths:['/app/apps/api']});const e=require.resolve('@prisma/engines/scripts/postinstall.js',{paths:[path.dirname(p),'/app/node_modules']});if(fs.existsSync(e))require(e);" \
   && NODE_ENV=development pnpm --filter @smart-fleet/api exec prisma generate \
-  && NODE_ENV=development pnpm --filter @smart-fleet/api build
+  && NODE_ENV=development pnpm --filter @smart-fleet/api build \
+  && find /app/node_modules -name 'schema-engine-*' -type f -exec chmod +x {} + \
+  && test -n "$(find /app/node_modules -name 'schema-engine-*' -type f)"
 
 FROM node:24-alpine AS runner
 RUN apk add --no-cache openssl
@@ -31,6 +34,8 @@ ENV NODE_ENV=production
 ENV PORT=4000
 ENV UPLOADS_DIR=/data/uploads
 ENV RUN_MIGRATIONS_ON_BOOT=true
+ENV CHECKPOINT_DISABLE=1
+ENV PRISMA_HIDE_UPDATE_MESSAGE=1
 
 RUN (deluser node 2>/dev/null || true) \
   && (delgroup node 2>/dev/null || true) \

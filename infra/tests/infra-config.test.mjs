@@ -114,6 +114,8 @@ const REQUIRED_FILES = [
   'docker-compose.standalone.yml',
   'infra/docker/init-postgis.sql',
   'infra/docker/postgres.Dockerfile',
+  'infra/docker/postgres-entrypoint.sh',
+  'infra/docker/postgres-health.sh',
   'infra/docker/redis.Dockerfile',
   'infra/docker/nginx.Dockerfile',
   'infra/docker/web.Dockerfile',
@@ -129,6 +131,8 @@ const REQUIRED_FILES = [
 ];
 
 const SHELL_SCRIPTS = [
+  'infra/docker/postgres-entrypoint.sh',
+  'infra/docker/postgres-health.sh',
   'infra/docker/api-entrypoint.sh',
   'infra/docker/worker-entrypoint.sh',
   'infra/scripts/lib.sh',

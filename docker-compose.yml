@@ -6,14 +6,16 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-fleet_prod}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-${SERVICE_PASSWORD_POSTGRES}}
+      POSTGRES_PASSWORD: ${SERVICE_PASSWORD_POSTGRES}
+      FLEET_OVERRIDE_POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
       POSTGRES_DB: ${POSTGRES_DB:-smart_fleet_prod}
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - secrets_data:/run/fleet-secrets
     networks:
       - fleet_internal
     healthcheck:
-      test: ["CMD", "pg_isready", "-h", "127.0.0.1"]
+      test: ["CMD", "/usr/local/bin/fleet-pg-health.sh"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -25,13 +27,14 @@ services:
       dockerfile: infra/docker/redis.Dockerfile
     restart: unless-stopped
     environment:
-      REDISCLI_AUTH: ${REDIS_PASSWORD:-${SERVICE_PASSWORD_REDIS}}
+      REDISCLI_AUTH: ${SERVICE_PASSWORD_REDIS}
+      FLEET_OVERRIDE_REDIS_PASSWORD: ${REDIS_PASSWORD:-}
     volumes:
       - redis_data:/data
     networks:
       - fleet_internal
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$${FLEET_OVERRIDE_REDIS_PASSWORD:-$${REDISCLI_AUTH:-}}\" redis-cli ping | grep -q PONG"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -54,17 +57,19 @@ services:
       DEFAULT_CURRENCY: ${DEFAULT_CURRENCY:-EGP}
       DEFAULT_LOCALE: ${DEFAULT_LOCALE:-ar}
       POSTGRES_USER: ${POSTGRES_USER:-fleet_prod}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-${SERVICE_PASSWORD_POSTGRES}}
+      POSTGRES_PASSWORD: ${SERVICE_PASSWORD_POSTGRES}
+      FLEET_OVERRIDE_POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
       POSTGRES_DB: ${POSTGRES_DB:-smart_fleet_prod}
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-${SERVICE_PASSWORD_REDIS}}
+      REDIS_PASSWORD: ${SERVICE_PASSWORD_REDIS}
+      FLEET_OVERRIDE_REDIS_PASSWORD: ${REDIS_PASSWORD:-}
       DATABASE_URL: ${DATABASE_URL:-}
       REDIS_URL: ${REDIS_URL:-}
       CORS_ORIGINS: ${CORS_ORIGINS:-}
       COOLIFY_URL: ${COOLIFY_URL:-}
       SERVICE_URL_NGINX: ${SERVICE_URL_NGINX:-}
       SERVICE_FQDN_NGINX: ${SERVICE_FQDN_NGINX:-}
-      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-${SERVICE_PASSWORD_64_JWTACCESS}}
-      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-${SERVICE_PASSWORD_64_JWTREFRESH}}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-}
       JWT_ACCESS_TTL: ${JWT_ACCESS_TTL:-15m}
       JWT_REFRESH_TTL: ${JWT_REFRESH_TTL:-30d}
       COOKIE_DOMAIN: ${COOKIE_DOMAIN:-}
@@ -123,9 +128,11 @@ services:
       DEFAULT_CURRENCY: ${DEFAULT_CURRENCY:-EGP}
       DEFAULT_LOCALE: ${DEFAULT_LOCALE:-ar}
       POSTGRES_USER: ${POSTGRES_USER:-fleet_prod}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-${SERVICE_PASSWORD_POSTGRES}}
+      POSTGRES_PASSWORD: ${SERVICE_PASSWORD_POSTGRES}
+      FLEET_OVERRIDE_POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
       POSTGRES_DB: ${POSTGRES_DB:-smart_fleet_prod}
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-${SERVICE_PASSWORD_REDIS}}
+      REDIS_PASSWORD: ${SERVICE_PASSWORD_REDIS}
+      FLEET_OVERRIDE_REDIS_PASSWORD: ${REDIS_PASSWORD:-}
       DATABASE_URL: ${DATABASE_URL:-}
       REDIS_URL: ${REDIS_URL:-}
       GPS_PROVIDER: ${GPS_PROVIDER:-manual}
