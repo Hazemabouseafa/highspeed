@@ -382,11 +382,13 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
     );
     expect(footer.textContent).toContain('care@deltafleet.eg');
 
-    // Zero exclamation marks, hype words, emojis, or legacy hex colors
+    // Zero exclamation marks, hype words, emojis, or AI purple slop; uses High Speed logo palette
     expect(container.textContent).not.toContain('!');
     expect(container.textContent).not.toMatch(/ثوري|سحري|بلا حدود|بضغطة زر/);
     expect(container.innerHTML).not.toMatch(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u);
-    expect(container.innerHTML).not.toMatch(/#0B1E3B|#1653A8|#60A5FA|#EA580C|#F97316/i);
+    expect(container.innerHTML).not.toMatch(/purple|animate-pulse/i);
+    expect(container.innerHTML).toMatch(/#060E1B|#071426|#0B1F3A/i);
+    expect(container.innerHTML).toMatch(/#1653A8|#38BDF8|#EA580C/i);
 
     // Selecting Cairo hub presets updates interactive corridor preview readout
     const ramsesCode = CAIRO_HUB_PRESETS[0]!.code.toLowerCase().replace(/_/g, '-');
@@ -457,6 +459,91 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
     expect(
       within(runway).getByRole('link', { name: /طلب رحلة مرنة/ }),
     ).toHaveAttribute('href', '/book?mode=FLEXIBLE_TRIP');
+  });
+
+  it('supports Mainframe-inspired hero interactions on /: mouse-scrub canvas, typewriter line, 400ms pill reveal, copy contact pill, and mobile menu overlay', async () => {
+    vi.useFakeTimers();
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: writeTextMock },
+    });
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/settings/public')) {
+        return jsonResponse(SAMPLE_BRANDING);
+      }
+      return jsonResponse({ items: [], total: 0, page: 1, limit: 20, totalPages: 1 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { container } = render(
+      <AuthProvider>
+        <HomePage />
+      </AuthProvider>,
+    );
+
+    // 1. Mouse-scrubbed background canvas present + responds to horizontal mouse movement & pause toggle
+    const scrubCanvas = container.querySelector('[data-testid="hero-scrub-canvas"]') as HTMLElement;
+    expect(scrubCanvas).not.toBeNull();
+    const initialTime = Number(scrubCanvas.getAttribute('data-scrub-time') ?? '0');
+    fireEvent.mouseMove(window, { clientX: 100 });
+    fireEvent.mouseMove(window, { clientX: 420 });
+    expect(Number(scrubCanvas.getAttribute('data-scrub-time'))).not.toBe(initialTime);
+
+    const motionToggleBtn = screen.getByRole('button', { name: /إيقاف حركة الخلفية|تشغيل حركة الخلفية/ });
+    expect(scrubCanvas.getAttribute('data-scrub-paused')).toBe('false');
+    fireEvent.click(motionToggleBtn);
+    expect(scrubCanvas.getAttribute('data-scrub-paused')).toBe('true');
+
+    // 2. Action pill container reveals independently after 400ms before typewriter finishes
+    const pillsGroup = container.querySelector('[data-testid="hero-action-pills"]') as HTMLElement;
+    expect(pillsGroup).not.toBeNull();
+    expect(pillsGroup.getAttribute('data-revealed')).toBe('false');
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(450);
+    });
+    expect(pillsGroup.getAttribute('data-revealed')).toBe('true');
+
+    // 3. Typewriter hook streams characters with blinking caret and clears caret upon completion
+    const typewriterEl = container.querySelector('[data-testid="hero-typewriter-text"]') as HTMLElement;
+    expect(typewriterEl).not.toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(350);
+    });
+    expect(container.querySelector('[data-testid="hero-typewriter-cursor"]')).not.toBeNull();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(container.querySelector('[data-testid="hero-typewriter-cursor"]')).toBeNull();
+    expect(typewriterEl.textContent?.length).toBeGreaterThan(25);
+
+    // 4. Copyable contact pill writes branding contactEmail cleanly and announces copy state
+    const copyPill = screen.getByRole('button', { name: /care@deltafleet\.eg/ });
+    await act(async () => {
+      fireEvent.click(copyPill);
+      await Promise.resolve();
+    });
+    expect(writeTextMock).toHaveBeenCalledWith('care@deltafleet.eg');
+    expect(screen.getByText(/تم النسخ/)).toBeInTheDocument();
+
+    // 5. Mobile hamburger toggles overlay and closes on Escape
+    const hamburgerBtn = screen.getByRole('button', { name: /فتح القائمة/ });
+    expect(hamburgerBtn).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(hamburgerBtn);
+    expect(hamburgerBtn).toHaveAttribute('aria-expanded', 'true');
+    const overlay = container.querySelector('#landing-mobile-overlay') as HTMLElement;
+    expect(overlay).not.toBeNull();
+    expect(overlay.getAttribute('data-open')).toBe('true');
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(overlay.getAttribute('data-open')).toBe('false');
+    expect(hamburgerBtn).toHaveAttribute('aria-expanded', 'false');
+
+    vi.useRealTimers();
   });
 
   it('evaluates isBookableMatchingCandidate accurately for manual pins, unpinned manual dispatch, unassigned fixed trips, and CAPACITY_FULL guards', () => {

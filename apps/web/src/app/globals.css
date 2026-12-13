@@ -240,8 +240,22 @@
     animation: sf-fade-rise var(--duration-sheet) var(--ease-standard) both;
   }
 
+  .sf-caret-blink {
+    animation: sf-caret-blink 1s step-end infinite;
+  }
+
   .admin-drawer-scroller {
     scroll-behavior: smooth;
+  }
+}
+
+@keyframes sf-caret-blink {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0;
   }
 }
 

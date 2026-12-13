@@ -11,6 +11,7 @@ import {
   ArrowRight,
   Bus,
   CalendarClock,
+  Check,
   CheckCircle2,
   Compass,
   CreditCard,
@@ -48,6 +49,7 @@ import {
   SkeletonBlock,
 } from '@/components/primitives';
 import { BrandMark } from '@/components/ui';
+import { usePrefersReducedMotion, useTypewriter } from '@/hooks/useTypewriter';
 import { useAuth } from '@/lib/auth-context';
 import { cn } from '@/lib/cn';
 import {
@@ -56,6 +58,7 @@ import {
   type PublicRouteDto,
   type PublicTripDto,
 } from '@/lib/customer-api';
+import { HighSpeedScrubBackdrop } from './HighSpeedScrubBackdrop';
 import { useLandingMotion } from './useLandingMotion';
 
 const NILE_POINTS = CAIRO_NILE_CORRIDOR.map((pt) => {
@@ -80,6 +83,9 @@ const SPACED_ANCHOR_CODES = new Set([
   'FIFTH_SETTLEMENT',
   'SHEIKH_ZAYED',
 ]);
+
+const HERO_TYPEWRITER_PROMPT =
+  'خطوط يومية منتظمة بمواعيد ثابتة، أو مركبة خاصة تصلك إلى بابك في القاهرة. حدّد وجهتك وابدأ رحلتك الآن.';
 
 interface FleetTierSpec {
   id: 'sedan' | 'microbus' | 'minibus';
@@ -109,25 +115,25 @@ const FLEET_TIERS: readonly FleetTierSpec[] = [
     id: 'microbus',
     label: 'ميكروباص 14 راكب',
     capacitySeats: 14,
-    serviceFit: 'العمود الأساسي للخطوط الثابتة اليومية ومحاور العمل والجامعات',
-    seatingRule: 'حجز مقعد فردي أو متعدد بمراقبة صارمة للسعة، أو حجز المركبة بالكامل عند فراغها',
-    dispatchPolicy: 'تأكيد فوري على الرحلات المجدولة مع متابعة مراحل التحرك والتسليم',
-    paymentSummary: 'نقدي عند الصعود أو دفع إلكتروني قابل للربط بفاتورة واضحة بالجنيه',
+    serviceFit: 'العمود الفقري للخطوط الثابتة وخط الجامعات بمواعيد انطلاق مجدولة',
+    seatingRule: 'حجز مقعد واحد أو عدة مقاعد مع إقفال آلي للسعة ومنع الحجز الزائد',
+    dispatchPolicy: 'تأكيد تلقائي للرحلات الثابتة عند توفر المقاعد الشاغرة',
+    paymentSummary: 'تسعير موحّد للمقعد مع خيار حجز المركبة بالكامل للمجموعات',
     bookingHref: '/book?mode=FIXED_ROUTE&bookingType=SEAT',
-    ctaLabel: 'احجز مقعد على خط ثابت',
+    ctaLabel: 'احجز على الخطوط الثابتة',
   },
   {
     id: 'minibus',
     label: 'ميني باص 28 راكب',
     capacitySeats: 28,
-    serviceFit: 'مخصص لخطوط الجامعات والرحلات الجماعية ذات الكثافة الصباحية العالية',
-    seatingRule: 'تخصيص حتى 28 مقعداً بمحطات صعود ونزول مرتبة أو حجز كامل للمجموعات',
-    dispatchPolicy: 'إشراف تشغيلي مركزي مع تحديث يدوي ومباشر لحالة التمركز والانطلاق',
-    paymentSummary: 'نقدي عند الصعود أو دفع إلكتروني قابل للربط ومعتمد على التسعير الثابت',
-    bookingHref: '/trips',
-    ctaLabel: 'استعراض مواعيد الخطوط',
+    serviceFit: 'مخصص للخطوط عالية الكثافة والرحلات الجماعية والشركات والجامعات',
+    seatingRule: 'توزيع مقاعد أو حجز كامل بسعة 28 راكبًا دون تعارض تشغيلي',
+    dispatchPolicy: 'إشراف كامل من مركز الإدارة مع متابعة مستمرة لمحطة الانطلاق والوصول',
+    paymentSummary: 'فواتير وسداد نقدي أو إلكتروني موثق داخل سجل المعاملات',
+    bookingHref: '/book?mode=FIXED_ROUTE&bookingType=FULL_VEHICLE',
+    ctaLabel: 'اطلب مركبة جماعية',
   },
-] as const;
+];
 
 const DEFAULT_PICKUP_NODE =
   CORRIDOR_NODES.find((node) => node.code === 'MAADI') ?? CORRIDOR_NODES[0]!;
@@ -136,9 +142,11 @@ const DEFAULT_DEST_NODE =
 
 export function LandingPageClient() {
   const router = useRouter();
-  const { user, branding, isAuthenticated, logout, getDefaultRedirectPath } = useAuth();
+  const { user, isAuthenticated, branding, logout, getDefaultRedirectPath } = useAuth();
   const rootRef = useRef<HTMLDivElement | null>(null);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const hamburgerRef = useRef<HTMLButtonElement | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
 
   useLandingMotion(rootRef);
 
@@ -153,6 +161,52 @@ export function LandingPageClient() {
   const [routesTotal, setRoutesTotal] = useState<number>(0);
   const [trips, setTrips] = useState<PublicTripDto[]>([]);
   const [scheduleLoaded, setScheduleLoaded] = useState<boolean>(false);
+
+  // Mainframe hero choreography & overlay states
+  const prefersReducedMotion = usePrefersReducedMotion();
+  const { displayed: typedLead, done: typingDone } = useTypewriter(HERO_TYPEWRITER_PROMPT, 30, 480);
+  const [delayElapsed, setDelayElapsed] = useState<boolean>(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
+  const [copiedContact, setCopiedContact] = useState<boolean>(false);
+  const pillsReady = prefersReducedMotion || delayElapsed;
+
+  const directContactValue = useMemo(() => {
+    return branding.contactEmail?.trim() || branding.contactPhone?.trim() || 'care@highspeed.eg';
+  }, [branding.contactEmail, branding.contactPhone]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || prefersReducedMotion) return;
+
+    const timer = window.setTimeout(() => {
+      setDelayElapsed(true);
+    }, 400);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [prefersReducedMotion]);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMobileMenuOpen(false);
+        hamburgerRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [mobileMenuOpen]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null && typeof window !== 'undefined') {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -219,6 +273,26 @@ export function LandingPageClient() {
     router.push(`/book?${params.toString()}`);
   };
 
+  const handleCopyContact = async () => {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(directContactValue);
+      }
+      setCopiedContact(true);
+      if (typeof window !== 'undefined') {
+        if (copyTimerRef.current !== null) {
+          window.clearTimeout(copyTimerRef.current);
+        }
+        copyTimerRef.current = window.setTimeout(() => {
+          setCopiedContact(false);
+        }, 2200);
+      }
+    } catch {
+      // Clipboard blocked in restricted context; preserve link fallback without throwing
+      setCopiedContact(false);
+    }
+  };
+
   const handleTierKeyDown = (event: KeyboardEvent<HTMLButtonElement>, currentIndex: number) => {
     let nextIndex: number | null = null;
     if (event.key === 'ArrowLeft') {
@@ -242,255 +316,460 @@ export function LandingPageClient() {
   };
 
   return (
-    <div ref={rootRef} className="min-h-screen bg-canvas text-primary">
-      {/* Quiet Editorial Public Header */}
-      <header className="border-b border-hairline bg-card">
-        <div className="mx-auto flex min-h-[4.5rem] max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-2 sm:px-6">
+    <div ref={rootRef} className="min-h-screen bg-[#060E1B] text-[#0B1F3A]">
+      {/* Fixed Minimal Editorial Navbar (Mainframe-inspired, High Speed Logo Navy + Blue + Orange) */}
+      <header className="fixed inset-x-0 top-0 z-30 border-b border-white/10 bg-[#060E1B]/80 backdrop-blur-md">
+        <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-3 px-5 py-3 sm:px-8 sm:py-3.5">
           <Link
             href="/"
-            className="inline-flex min-h-[44px] min-w-0 items-center gap-2.5 rounded-control px-1 text-primary transition-colors duration-fast ease-standard hover:opacity-90"
+            className="inline-flex min-h-[44px] min-w-0 items-center gap-2.5 rounded-control px-1 text-white transition-opacity duration-fast ease-standard hover:opacity-85"
           >
             {branding.logoUrl ? (
               <Image
                 src={branding.logoUrl}
                 alt={branding.companyName}
-                width={44}
-                height={44}
-                className="h-11 w-11 shrink-0 rounded-full border border-hairline bg-canvas p-0.5 object-contain shadow-control"
+                width={42}
+                height={42}
+                className="h-10 w-10 shrink-0 rounded-full border border-white/20 bg-white p-0.5 object-contain shadow-control"
               />
             ) : (
-              <BrandMark size="md" priority />
+              <BrandMark size="md" priority surface="graphite" />
             )}
-            <span className="truncate text-base font-semibold text-primary">
+            <span className="truncate font-display text-[19px] font-semibold text-white sm:text-[22px]">
               {branding.companyName}
+              <sup className="ms-0.5 text-[11px] font-medium text-[#38BDF8]">®</sup>
             </span>
+            {/* Geometric Transit Starburst matching High Speed Shield Blue & Flame Orange (SVG, zero Unicode emoji) */}
+            <svg
+              aria-hidden="true"
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              className="hidden shrink-0 select-none sm:block"
+            >
+              <path
+                d="M12 2L14.2 9.8L22 12L14.2 14.2L12 22L9.8 14.2L2 12L9.8 9.8L12 2Z"
+                fill="#38BDF8"
+              />
+              <circle cx="12" cy="12" r="2.8" fill="#EA580C" />
+            </svg>
           </Link>
 
-          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-            <nav aria-label="التنقل الرئيسي" className="flex flex-wrap items-center gap-1">
-              <Link
-                href="/trips"
-                className="inline-flex min-h-[44px] items-center rounded-control px-2.5 text-sm font-medium text-secondary transition-colors duration-fast ease-standard hover:bg-raised hover:text-primary sm:px-3"
-              >
-                الخطوط الثابتة
-              </Link>
-              <Link
-                href="/book"
-                className="inline-flex min-h-[44px] items-center rounded-control px-2.5 text-sm font-medium text-secondary transition-colors duration-fast ease-standard hover:bg-raised hover:text-primary sm:px-3"
-              >
-                احجز الآن
-              </Link>
-              <Link
-                href="/bookings"
-                className="inline-flex min-h-[44px] items-center rounded-control px-2.5 text-sm font-medium text-secondary transition-colors duration-fast ease-standard hover:bg-raised hover:text-primary sm:px-3"
-              >
-                حجوزاتي
-              </Link>
-            </nav>
+          {/* Desktop Center Navigation Links (comma-separated editorial links) */}
+          <nav
+            aria-label="التنقل الرئيسي"
+            className="hidden items-center gap-1.5 text-[16px] text-white/90 md:flex lg:text-[18px]"
+          >
+            <Link
+              href="/trips"
+              className="inline-flex min-h-[44px] items-center rounded-control px-2 transition-opacity duration-fast ease-standard hover:opacity-65"
+            >
+              الخطوط الثابتة
+            </Link>
+            <span aria-hidden="true" className="select-none text-white/40">
+              ،
+            </span>
+            <Link
+              href="/book"
+              className="inline-flex min-h-[44px] items-center rounded-control px-2 transition-opacity duration-fast ease-standard hover:opacity-65"
+            >
+              احجز الآن
+            </Link>
+            <span aria-hidden="true" className="select-none text-white/40">
+              ،
+            </span>
+            <Link
+              href="/bookings"
+              className="inline-flex min-h-[44px] items-center rounded-control px-2 transition-opacity duration-fast ease-standard hover:opacity-65"
+            >
+              حجوزاتي
+            </Link>
+            <span aria-hidden="true" className="select-none text-white/40">
+              ،
+            </span>
+            <a
+              href="#quick-book-console"
+              className="inline-flex min-h-[44px] items-center rounded-control px-2 transition-opacity duration-fast ease-standard hover:opacity-65"
+            >
+              البحث السريع
+            </a>
+          </nav>
 
-            {isAuthenticated && user ? (
-              <div className="flex items-center gap-2">
+          {/* Desktop End Auth CTA + Mobile 3-Bar Hamburger */}
+          <div className="flex items-center gap-2">
+            <div className="hidden items-center gap-2 md:flex">
+              {isAuthenticated && user ? (
+                <>
+                  <Link
+                    href={getDefaultRedirectPath(user.primaryRole)}
+                    className="inline-flex min-h-[44px] items-center rounded-full border border-white/25 bg-white/10 px-4 text-sm font-medium text-white transition-colors duration-fast ease-standard hover:bg-white hover:text-[#071426]"
+                  >
+                    <Bdi>{user.fullName}</Bdi>
+                  </Link>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="text-white hover:bg-white/10 hover:text-white"
+                    onClick={() => {
+                      void logout();
+                    }}
+                  >
+                    <DirectionalIcon icon={LogOut} directional size={18} />
+                    <span>تسجيل الخروج</span>
+                  </Button>
+                </>
+              ) : (
                 <Link
-                  href={getDefaultRedirectPath(user.primaryRole)}
-                  className="inline-flex min-h-[44px] items-center rounded-control border border-hairline bg-raised px-3 text-sm font-medium text-primary transition-colors duration-fast ease-standard hover:bg-card"
+                  href="/login"
+                  className="inline-flex min-h-[44px] items-center px-2 text-[17px] font-medium text-white underline underline-offset-4 transition-opacity duration-fast ease-standard hover:opacity-70"
                 >
-                  <Bdi>{user.fullName}</Bdi>
+                  تسجيل الدخول
                 </Link>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    void logout();
-                  }}
-                >
-                  <DirectionalIcon icon={LogOut} directional size={18} />
-                  <span>تسجيل الخروج</span>
-                </Button>
-              </div>
-            ) : (
-              <Link
-                href="/login"
-                className="inline-flex min-h-[44px] items-center rounded-control border border-hairline bg-card px-3.5 text-sm font-medium text-primary transition-colors duration-fast ease-standard hover:bg-raised"
-              >
-                تسجيل الدخول
-              </Link>
-            )}
+              )}
+            </div>
+
+            <button
+              ref={hamburgerRef}
+              type="button"
+              aria-expanded={mobileMenuOpen}
+              aria-controls="landing-mobile-overlay"
+              aria-label={mobileMenuOpen ? 'إغلاق القائمة' : 'فتح القائمة'}
+              onClick={() => setMobileMenuOpen((prev) => !prev)}
+              className="inline-flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-[5px] rounded-control p-2 text-white md:hidden"
+            >
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'block h-[2px] w-6 rounded-full bg-white motion-safe:transition-transform duration-300 ease-standard',
+                  mobileMenuOpen ? 'translate-y-[7px] rotate-45' : '',
+                )}
+              />
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'block h-[2px] w-6 rounded-full bg-white transition-opacity duration-300 ease-standard',
+                  mobileMenuOpen ? 'opacity-0' : 'opacity-100',
+                )}
+              />
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'block h-[2px] w-6 rounded-full bg-white motion-safe:transition-transform duration-300 ease-standard',
+                  mobileMenuOpen ? '-translate-y-[7px] -rotate-45' : '',
+                )}
+              />
+            </button>
           </div>
         </div>
+
+        {/* Route Waypoint Progress Line in Express Blue + Orange */}
+        <div
+          aria-hidden="true"
+          data-motion-progress="high-speed-route"
+          className="h-[2px] w-full origin-right"
+          style={{
+            background: 'linear-gradient(270deg, #EA580C 0%, #38BDF8 55%, #1653A8 100%)',
+          }}
+        />
       </header>
 
-      {/* High Speed signature Transit Waypoint Rail */}
-      <div className="w-full overflow-hidden bg-accent-primary-subtle">
-        <div
-          data-motion-progress="high-speed-route"
-          className="h-[3px] w-full bg-accent-primary"
-        />
+      {/* Mobile Full-Screen Overlay Menu (sibling outside <header>, hidden when closed) */}
+      <div
+        id="landing-mobile-overlay"
+        data-open={mobileMenuOpen ? 'true' : 'false'}
+        aria-hidden={!mobileMenuOpen}
+        className={cn(
+          'fixed inset-0 z-20 flex flex-col items-start justify-center gap-6 bg-[#060E1B]/95 px-8 backdrop-blur-md transition-opacity duration-300 md:hidden',
+          mobileMenuOpen ? 'pointer-events-auto opacity-100' : 'pointer-events-none invisible opacity-0',
+        )}
+      >
+        <nav aria-label="قائمة الهاتف" className="flex w-full flex-col items-start gap-4">
+          <Link
+            href="/trips"
+            onClick={() => setMobileMenuOpen(false)}
+            className="inline-flex min-h-[48px] items-center text-[28px] font-medium text-white transition-colors duration-fast ease-standard hover:text-[#38BDF8]"
+          >
+            الخطوط الثابتة
+          </Link>
+          <Link
+            href="/book"
+            onClick={() => setMobileMenuOpen(false)}
+            className="inline-flex min-h-[48px] items-center text-[28px] font-medium text-white transition-colors duration-fast ease-standard hover:text-[#38BDF8]"
+          >
+            احجز الآن
+          </Link>
+          <Link
+            href="/bookings"
+            onClick={() => setMobileMenuOpen(false)}
+            className="inline-flex min-h-[48px] items-center text-[28px] font-medium text-white transition-colors duration-fast ease-standard hover:text-[#38BDF8]"
+          >
+            حجوزاتي
+          </Link>
+          {isAuthenticated && user ? (
+            <Link
+              href={getDefaultRedirectPath(user.primaryRole)}
+              onClick={() => setMobileMenuOpen(false)}
+              className="inline-flex min-h-[48px] items-center text-[24px] font-medium text-[#38BDF8] underline underline-offset-4"
+            >
+              <Bdi>{user.fullName}</Bdi>
+            </Link>
+          ) : (
+            <Link
+              href="/login"
+              onClick={() => setMobileMenuOpen(false)}
+              className="inline-flex min-h-[48px] items-center text-[26px] font-medium text-[#FB923C] underline underline-offset-4"
+            >
+              تسجيل الدخول
+            </Link>
+          )}
+        </nav>
       </div>
 
       <main id="main-content">
-        {/* Chapter 1: Above-the-Fold Asymmetric Split Hero */}
+        {/* CHAPTER 1 — Full-Viewport Interactive Mouse-Scrubbed High Speed Hero */}
         <section
-          aria-labelledby="hero-heading"
-          className="mx-auto flex min-h-[calc(100svh-4.5rem)] max-w-6xl items-center px-4 py-8 sm:px-6 lg:py-12"
+          aria-labelledby="landing-hero-title"
+          className="relative flex min-h-screen flex-col justify-end overflow-hidden bg-[#060E1B] px-5 pb-12 pt-24 sm:px-8 md:justify-center md:px-10 md:pb-16 md:pt-28"
         >
-          <div className="grid w-full grid-cols-1 gap-8 lg:grid-cols-12 lg:items-center lg:gap-10">
-            {/* Start Column (Right in RTL): Open Typographic Editorial Column */}
-            <div data-hero-reveal className="flex min-w-0 flex-col gap-6 lg:col-span-6">
-              <div className="flex flex-col gap-4">
-                <span className="inline-flex items-center gap-2 text-sm font-medium text-secondary">
+          <HighSpeedScrubBackdrop />
+
+          <div className="relative z-10 mx-auto w-full max-w-6xl">
+            <div className="max-w-2xl">
+              {/* 1. Atmospheric blurred dispatch whisper (Mainframe signature element adapted for High Speed) */}
+              <p
+                data-hero-reveal
+                className="pointer-events-none mb-4 select-none text-[clamp(16px,3.2vw,22px)] font-normal leading-[1.35] text-[#BAE6FD]/85 [filter:blur(2.5px)] sm:mb-5"
+              >
+                مرحبًا بك في شبكة التشغيل المباشر — هاي سبيد
+                <br />
+                منسّق الحجوزات الفوري للخطوط الثابتة والرحلات المرنة في مصر
+              </p>
+
+              {/* 2. Primary Expressive Headline */}
+              <h1
+                id="landing-hero-title"
+                data-hero-reveal
+                className="mb-4 font-display text-[clamp(2rem,1.3rem+2.7vw,3.55rem)] font-semibold leading-[1.25] text-white"
+              >
+                تنقّل يومي منضبط بين أحياء القاهرة وخط الجامعات
+              </h1>
+
+              {/* 3. Custom Typewriter Line + Blinking Speed-Orange Caret */}
+              <p
+                data-testid="hero-typewriter-text"
+                className="mb-6 min-h-[54px] text-[clamp(17px,3.4vw,24px)] font-normal leading-[1.4] text-white/95 sm:mb-7"
+              >
+                <span>{typedLead}</span>
+                {!typingDone ? (
                   <span
+                    data-testid="hero-typewriter-cursor"
                     aria-hidden="true"
-                    className="inline-block h-2 w-2 shrink-0 rounded-full bg-accent-primary"
+                    className="sf-caret-blink ms-1 inline-block h-[1.1em] w-[2px] align-middle bg-[#F97316]"
                   />
-                  <span>شبكة النقل المنضبط داخل القاهرة الكبرى وخط الجامعات</span>
-                </span>
+                ) : null}
+              </p>
 
-                <h1
-                  id="hero-heading"
-                  className="font-display text-[clamp(2.1rem,1.4rem+2.3vw,3.35rem)] font-semibold leading-[1.28] text-primary"
-                >
-                  تنقّل يومي منضبط بين أحياء القاهرة وخط الجامعات
-                </h1>
-
-                <p className="max-w-[54ch] text-[1.0625rem] leading-[1.7] text-secondary">
-                  احجز مقعدك على الخطوط الثابتة أو اطلب مركبة كاملة لرحلة مرنة عبر{' '}
-                  <Bdi>{branding.companyName}</Bdi>، بتسعير واضح بالجنيه المصري (
-                  <Bdi ltr>{branding.currency}</Bdi>) وتنسيق مباشر مع الأسطول.
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-3">
+              {/* 4. Action Pill Buttons (reveal at 400ms independent of typewriter completion) */}
+              <div
+                data-testid="hero-action-pills"
+                data-revealed={pillsReady ? 'true' : 'false'}
+                className={cn(
+                  'flex flex-wrap items-center gap-2.5 transition-opacity duration-300 motion-safe:transition-transform',
+                  pillsReady ? 'translate-y-0 opacity-100' : 'translate-y-2 opacity-0',
+                )}
+              >
                 <Link
                   href="/book"
-                  className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-control bg-accent-primary px-6 text-base font-medium text-accent-primary-fg shadow-control transition-colors duration-fast ease-standard hover:bg-accent-primary-hover"
+                  className="inline-flex min-h-[44px] items-center justify-center whitespace-nowrap rounded-full border border-[#F97316] bg-[#EA580C] px-5 py-2 text-[14px] font-medium text-white transition-colors duration-200 hover:bg-[#C2410C] sm:text-[15px]"
                 >
-                  <span>حجز مقعد أو مركبة</span>
-                  <DirectionalIcon icon={ArrowRight} directional size={18} />
+                  احجز مقعدًا أو مركبة
                 </Link>
                 <a
-                  href="#fixed-routes-runway"
-                  className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-control border border-hairline bg-card px-5 text-base font-medium text-primary transition-colors duration-fast ease-standard hover:bg-raised"
+                  href="#quick-book-console"
+                  className="inline-flex min-h-[44px] items-center justify-center whitespace-nowrap rounded-full border border-white/15 bg-white px-5 py-2 text-[14px] font-medium text-[#071426] transition-colors duration-200 hover:bg-[#1653A8] hover:text-white sm:text-[15px]"
                 >
-                  <span>جدول الخطوط الثابتة</span>
+                  بحث وحجز سريع
                 </a>
+                <a
+                  href="#fixed-routes-runway"
+                  className="inline-flex min-h-[44px] items-center justify-center whitespace-nowrap rounded-full border border-white/15 bg-white px-5 py-2 text-[14px] font-medium text-[#071426] transition-colors duration-200 hover:bg-[#1653A8] hover:text-white sm:text-[15px]"
+                >
+                  جدول الخطوط الثابتة
+                </a>
+                <Link
+                  href="/book?mode=FLEXIBLE_TRIP"
+                  className="inline-flex min-h-[44px] items-center justify-center whitespace-nowrap rounded-full border border-white/15 bg-white px-5 py-2 text-[14px] font-medium text-[#071426] transition-colors duration-200 hover:bg-[#1653A8] hover:text-white sm:text-[15px]"
+                >
+                  اطلب رحلة مرنة
+                </Link>
+
+                {/* Copyable Contact Outline Pill with overlapping-rectangles SVG */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    void handleCopyContact();
+                  }}
+                  className="inline-flex min-h-[44px] max-w-full items-center justify-center gap-2.5 whitespace-nowrap rounded-full border border-white/75 bg-transparent px-5 py-2 text-[14px] font-medium text-white transition-colors duration-200 hover:bg-white hover:text-[#071426] sm:gap-3 sm:text-[15px]"
+                >
+                  <span>
+                    تواصل مباشر:{' '}
+                    <Bdi ltr className="underline underline-offset-2">
+                      {directContactValue}
+                    </Bdi>
+                  </span>
+                  {copiedContact ? (
+                    <Check size={14} strokeWidth={2} aria-hidden="true" className="shrink-0 text-[#38BDF8]" />
+                  ) : (
+                    <svg
+                      aria-hidden="true"
+                      width="13"
+                      height="13"
+                      viewBox="0 0 16 16"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      className="shrink-0"
+                    >
+                      <rect x="5" y="5" width="9" height="9" rx="1.5" />
+                      <path d="M3 11V3.5C3 2.67 3.67 2 4.5 2H11" />
+                    </svg>
+                  )}
+                </button>
               </div>
 
-              {/* Grounded Bottom Architectural Rule */}
-              <dl className="grid grid-cols-3 gap-4 border-t border-hairline pt-5">
-                <div className="min-w-0">
-                  <dt className="text-[0.8125rem] text-muted">الخطوط المتاحة</dt>
-                  <dd className="mt-1 font-mono text-lg font-medium tabular-nums text-primary">
+              <div aria-live="polite" className="mt-2 min-h-[22px] text-[13px] font-medium text-[#38BDF8]">
+                {copiedContact ? 'تم النسخ إلى الحافظة' : null}
+              </div>
+
+              {/* Calm Verified Operational Telemetry Rule */}
+              <div
+                data-hero-reveal
+                className="mt-6 grid grid-cols-1 gap-4 border-t border-white/15 pt-5 text-white sm:grid-cols-3"
+              >
+                <div>
+                  <span className="block text-[13px] text-[#93C5FD]">الخطوط المتاحة</span>
+                  <Bdi mono ltr className="mt-0.5 block text-xl font-semibold tabular-nums text-white">
                     {scheduleLoaded ? routesTotal : '—'}
-                  </dd>
+                  </Bdi>
                 </div>
-                <div className="min-w-0">
-                  <dt className="text-[0.8125rem] text-muted">نظام التشغيل</dt>
-                  <dd className="mt-1 text-base font-medium text-primary">تشغيل يدوي ومباشر</dd>
+                <div>
+                  <span className="block text-[13px] text-[#93C5FD]">نظام التشغيل</span>
+                  <span className="mt-0.5 block text-sm font-medium text-white">
+                    تشغيل يدوي ومباشر
+                  </span>
                 </div>
-                <div className="min-w-0">
-                  <dt className="text-[0.8125rem] text-muted">العملة المعتمدة</dt>
-                  <dd className="mt-1 font-mono text-lg font-medium tabular-nums text-primary">
-                    <Bdi ltr>{branding.currency}</Bdi>
-                  </dd>
+                <div>
+                  <span className="block text-[13px] text-[#93C5FD]">العملة المعتمدة</span>
+                  <Bdi mono ltr className="mt-0.5 block text-sm font-medium text-white">
+                    EGP · Africa/Cairo
+                  </Bdi>
                 </div>
-              </dl>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* CHAPTER 2 — Interactive Cairo Corridor Schematic & Quick-Book Console */}
+        <section
+          id="quick-book-console"
+          aria-labelledby="quick-search-heading"
+          className="border-t border-white/10 bg-[#F8FAFC] py-12 text-[#0B1F3A] lg:py-16"
+        >
+          <div className="mx-auto max-w-6xl px-5 sm:px-8">
+            <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
+              <div>
+                <h2
+                  id="quick-search-heading"
+                  className="font-display text-2xl font-semibold text-[#0B1F3A] sm:text-3xl"
+                >
+                  بحث وحجز سريع
+                </h2>
+                <p className="mt-1.5 max-w-[52ch] text-base leading-[1.65] text-[#334155]">
+                  اختر مسارك من محاور القاهرة الكبرى أو حدّد وجهتك على الخريطة لمعرفة الخيارات المتاحة فورًا.
+                </p>
+              </div>
+              <Link
+                href="/book"
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-control border border-[#0B1F3A]/15 bg-white px-4 text-sm font-medium text-[#0B1F3A] transition-colors duration-fast ease-standard hover:border-[#1653A8] hover:text-[#1653A8]"
+              >
+                <Compass size={18} strokeWidth={1.5} aria-hidden="true" />
+                <span>الانتقال لخريطة الحجز الكاملة</span>
+              </Link>
             </div>
 
-            {/* End Column (Left in RTL): Interactive Quick-Book & Live Cairo Corridor Console */}
-            <div
-              data-hero-reveal
-              className="min-w-0 overflow-hidden rounded-panel border border-hairline bg-card shadow-floating lg:col-span-6"
-            >
-              {/* Asphalt Graphite Live Corridor Schematic */}
-              <div
-                data-theme="dark"
-                className="border-b border-hairline bg-[#111413] px-4 py-4 text-primary sm:px-5"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <MapPin size={18} strokeWidth={1.5} className="shrink-0 text-accent-primary" />
-                    <span className="truncate text-sm font-medium text-primary">
-                      شبكة محاور القاهرة الكبرى
-                    </span>
-                  </div>
-                  <span className="inline-flex shrink-0 items-center gap-1.5 text-[0.8125rem] font-medium text-secondary">
-                    <span
-                      aria-hidden="true"
-                      className="inline-block h-2 w-2 rounded-full bg-accent-primary"
-                    />
+            <div className="overflow-hidden rounded-panel border border-[#0B1F3A]/15 bg-white shadow-panel lg:grid lg:grid-cols-12">
+              {/* Interactive Cairo Corridor Schematic */}
+              <div className="border-b border-[#0B1F3A]/10 bg-[#071426] p-5 text-white lg:col-span-5 lg:border-b-0 lg:border-e lg:border-white/10 lg:p-6">
+                <div className="mb-3 flex items-center justify-between gap-2 text-[13px] font-medium">
+                  <span className="inline-flex items-center gap-2 text-white">
+                    <MapPin size={16} strokeWidth={1.75} className="text-[#38BDF8]" aria-hidden="true" />
+                    <span>شبكة محاور القاهرة الكبرى</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 text-[#BAE6FD]">
+                    <span className="h-2 w-2 rounded-full bg-[#38BDF8]" aria-hidden="true" />
                     <span>تشغيل مباشر</span>
                   </span>
                 </div>
 
                 <svg
-                  aria-hidden="true"
+                  role="img"
+                  aria-label="مخطط شبكة محاور القاهرة الكبرى"
                   viewBox={`0 0 ${MAP_VIEWBOX_WIDTH} ${MAP_VIEWBOX_HEIGHT}`}
-                  className="mt-3 h-40 w-full rounded-control border border-hairline bg-[#0A0D0C] sm:h-44"
+                  className="h-48 w-full rounded-control border border-white/15 bg-[#050C17] sm:h-56"
                 >
-                  <polyline
-                    points={RING_POINTS}
-                    fill="none"
-                    stroke="rgba(236, 237, 235, 0.14)"
-                    strokeWidth={3}
-                    strokeDasharray="8 6"
-                  />
                   <polyline
                     points={NILE_POINTS}
                     fill="none"
-                    stroke="rgba(34, 168, 126, 0.22)"
-                    strokeWidth={14}
+                    stroke="rgba(56, 189, 248, 0.28)"
+                    strokeWidth={6}
                     strokeLinecap="round"
-                    strokeLinejoin="round"
+                  />
+                  <polygon
+                    points={RING_POINTS}
+                    fill="none"
+                    stroke="rgba(226, 232, 240, 0.22)"
+                    strokeWidth={1.6}
+                    strokeDasharray="6 6"
                   />
                   <line
-                    data-testid="corridor-active-vector"
                     x1={selectedPickupNode.point.x}
                     y1={selectedPickupNode.point.y}
                     x2={selectedDestNode.point.x}
                     y2={selectedDestNode.point.y}
-                    stroke="#22A87E"
-                    strokeWidth={3.5}
+                    stroke="#F97316"
+                    strokeWidth={2.75}
                     strokeLinecap="round"
                   />
                   {CORRIDOR_NODES.map((node) => {
                     const isPickup = node.id === selectedPickupNode.id;
                     const isDest = node.id === selectedDestNode.id;
-                    const showLabel =
-                      isPickup || isDest || SPACED_ANCHOR_CODES.has(node.code);
+                    const showLabel = isPickup || isDest || SPACED_ANCHOR_CODES.has(node.code);
 
                     return (
-                      <g
-                        key={node.id}
-                        data-corridor-node={node.id}
-                        data-corridor-role={isPickup ? 'pickup' : isDest ? 'destination' : 'hub'}
-                      >
+                      <g key={node.id}>
                         {isPickup || isDest ? (
                           <circle
                             cx={node.point.x}
                             cy={node.point.y}
-                            r={13}
-                            fill="none"
-                            stroke={isPickup ? '#22A87E' : '#F59E0B'}
-                            strokeOpacity={0.5}
-                            strokeWidth={2}
+                            r={10}
+                            fill={isPickup ? '#38BDF8' : '#EA580C'}
+                            fillOpacity={0.28}
                           />
                         ) : null}
                         <circle
                           cx={node.point.x}
                           cy={node.point.y}
-                          r={isPickup || isDest ? 7.5 : 4.5}
-                          fill={isPickup ? '#22A87E' : isDest ? '#F59E0B' : '#8F9994'}
-                          stroke="#111413"
-                          strokeWidth={2}
+                          r={isPickup || isDest ? 5 : 2.5}
+                          fill={isPickup ? '#38BDF8' : isDest ? '#F97316' : '#CBD5E1'}
                         />
                         {showLabel ? (
                           <text
                             x={node.point.x}
-                            y={isDest && isPickup ? node.point.y - 16 : node.point.y - 14}
+                            y={Math.max(16, node.point.y - 10)}
                             textAnchor="middle"
                             fontSize={12}
                             fontWeight={isPickup || isDest ? 600 : 400}
-                            fill={isPickup || isDest ? '#ECEDEB' : '#A2ACA7'}
+                            fill={isPickup || isDest ? '#FFFFFF' : '#94A3B8'}
                           >
                             {node.nameAr}
                           </text>
@@ -503,41 +782,36 @@ export function LandingPageClient() {
                 <div
                   data-corridor-pickup={selectedPickupNode.id}
                   data-corridor-destination={selectedDestNode.id}
-                  className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[13px] text-secondary"
+                  className="mt-4 flex flex-wrap items-center justify-between gap-2 text-[13px] text-[#CBD5E1]"
                 >
                   <span>
                     المسار المختار:{' '}
-                    <strong className="font-medium text-primary">
+                    <strong className="font-semibold text-white">
                       <Bdi>{selectedPickupNode.nameAr}</Bdi>
                     </strong>{' '}
                     ←{' '}
-                    <strong className="font-medium text-primary">
+                    <strong className="font-semibold text-white">
                       <Bdi>{selectedDestNode.nameAr}</Bdi>
                     </strong>
                   </span>
-                  <Bdi mono ltr className="text-[12px] text-muted">
+                  <Bdi mono ltr className="text-[12px] text-[#38BDF8]">
                     {selectedPickupNode.code} → {selectedDestNode.code}
                   </Bdi>
                 </div>
               </div>
 
-              <div className="p-5 sm:p-6">
-                <h2
-                  id="quick-search-heading"
-                  className="text-xl font-medium leading-[1.35] text-primary"
-                >
-                  بحث وحجز سريع
-                </h2>
-                <p className="mt-1 text-sm text-secondary">
+              {/* Search & Book Controls */}
+              <div className="p-5 sm:p-6 lg:col-span-7">
+                <p className="text-sm text-[#475569]">
                   حدّد نمط الرحلة والمحاور للانتقال مباشرة إلى الخيارات المتاحة
                 </p>
 
                 <search className="mt-4 block">
                   <form onSubmit={handleQuickSearch} className="flex flex-col gap-4">
                     <fieldset className="flex flex-col gap-2">
-                      <legend className="text-sm font-medium text-primary">نوع الخدمة</legend>
+                      <legend className="text-sm font-semibold text-[#0B1F3A]">نوع الخدمة</legend>
                       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                        <label className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-control border border-hairline bg-raised px-3 text-sm font-medium text-primary transition-colors duration-fast ease-standard has-[:checked]:border-accent-primary has-[:checked]:bg-accent-primary-subtle">
+                        <label className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-control border border-[#0B1F3A]/15 bg-[#F8FAFC] px-3 text-sm font-medium text-[#0B1F3A] transition-colors duration-fast ease-standard has-[:checked]:border-[#1653A8] has-[:checked]:bg-[#EFF6FF]">
                           <input
                             type="radio"
                             name="landing-trip-kind"
@@ -547,7 +821,7 @@ export function LandingPageClient() {
                           />
                           <span>الخطوط الثابتة</span>
                         </label>
-                        <label className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-control border border-hairline bg-raised px-3 text-sm font-medium text-primary transition-colors duration-fast ease-standard has-[:checked]:border-accent-primary has-[:checked]:bg-accent-primary-subtle">
+                        <label className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-control border border-[#0B1F3A]/15 bg-[#F8FAFC] px-3 text-sm font-medium text-[#0B1F3A] transition-colors duration-fast ease-standard has-[:checked]:border-[#1653A8] has-[:checked]:bg-[#EFF6FF]">
                           <input
                             type="radio"
                             name="landing-trip-kind"
@@ -562,15 +836,14 @@ export function LandingPageClient() {
 
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <div className="flex min-w-0 flex-col gap-1.5">
-                        <label htmlFor="landing-pickup" className="text-sm font-medium text-primary">
+                        <label htmlFor="landing-pickup" className="text-sm font-semibold text-[#0B1F3A]">
                           منطقة الانطلاق
                         </label>
                         <select
                           id="landing-pickup"
-                          name="pickupId"
                           value={pickupId}
-                          onChange={(e) => setPickupId(e.target.value)}
-                          className="sf-input w-full min-w-0 px-3 text-base"
+                          onChange={(event) => setPickupId(event.target.value)}
+                          className="min-h-[44px] w-full rounded-input border border-[#0B1F3A]/20 bg-white px-3 text-sm text-[#0B1F3A] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1653A8]"
                         >
                           {CORRIDOR_NODES.map((preset) => (
                             <option key={preset.id} value={preset.id}>
@@ -581,18 +854,14 @@ export function LandingPageClient() {
                       </div>
 
                       <div className="flex min-w-0 flex-col gap-1.5">
-                        <label
-                          htmlFor="landing-destination"
-                          className="text-sm font-medium text-primary"
-                        >
+                        <label htmlFor="landing-destination" className="text-sm font-semibold text-[#0B1F3A]">
                           منطقة الوصول
                         </label>
                         <select
                           id="landing-destination"
-                          name="destinationId"
                           value={destinationId}
-                          onChange={(e) => setDestinationId(e.target.value)}
-                          className="sf-input w-full min-w-0 px-3 text-base"
+                          onChange={(event) => setDestinationId(event.target.value)}
+                          className="min-h-[44px] w-full rounded-input border border-[#0B1F3A]/20 bg-white px-3 text-sm text-[#0B1F3A] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1653A8]"
                         >
                           {CORRIDOR_NODES.map((preset) => (
                             <option key={preset.id} value={preset.id}>
@@ -604,9 +873,9 @@ export function LandingPageClient() {
                     </div>
 
                     <fieldset className="flex flex-col gap-2">
-                      <legend className="text-sm font-medium text-primary">نظام الحجز</legend>
+                      <legend className="text-sm font-semibold text-[#0B1F3A]">نظام الحجز</legend>
                       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                        <label className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-control border border-hairline bg-raised px-3 text-sm font-medium text-primary transition-colors duration-fast ease-standard has-[:checked]:border-accent-primary has-[:checked]:bg-accent-primary-subtle">
+                        <label className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-control border border-[#0B1F3A]/15 bg-[#F8FAFC] px-3 text-sm font-medium text-[#0B1F3A] transition-colors duration-fast ease-standard has-[:checked]:border-[#EA580C] has-[:checked]:bg-[#FFF7ED]">
                           <input
                             type="radio"
                             name="landing-booking-type"
@@ -616,7 +885,7 @@ export function LandingPageClient() {
                           />
                           <span>حجز مقعد</span>
                         </label>
-                        <label className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-control border border-hairline bg-raised px-3 text-sm font-medium text-primary transition-colors duration-fast ease-standard has-[:checked]:border-accent-primary has-[:checked]:bg-accent-primary-subtle">
+                        <label className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-control border border-[#0B1F3A]/15 bg-[#F8FAFC] px-3 text-sm font-medium text-[#0B1F3A] transition-colors duration-fast ease-standard has-[:checked]:border-[#EA580C] has-[:checked]:bg-[#FFF7ED]">
                           <input
                             type="radio"
                             name="landing-booking-type"
@@ -629,39 +898,34 @@ export function LandingPageClient() {
                       </div>
                     </fieldset>
 
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-12 sm:items-end">
-                      <div className="flex flex-col gap-1.5 sm:col-span-5">
-                        <label
-                          htmlFor="landing-seat-count"
-                          className="text-sm font-medium text-primary"
-                        >
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                      <div className="flex flex-col gap-1.5 sm:w-36">
+                        <label htmlFor="landing-seat-count" className="text-sm font-semibold text-[#0B1F3A]">
                           عدد المقاعد
                         </label>
                         <input
                           id="landing-seat-count"
-                          name="seatCount"
-                          type="text"
-                          inputMode="numeric"
-                          dir="ltr"
+                          type="number"
+                          min={1}
+                          max={14}
                           disabled={bookingType === BookingType.FULL_VEHICLE}
-                          value={bookingType === BookingType.FULL_VEHICLE ? '—' : String(seatCount)}
-                          onChange={(e) => {
-                            const parsed = Number.parseInt(e.target.value.replace(/\D/g, ''), 10);
-                            if (Number.isFinite(parsed)) {
-                              setSeatCount(Math.max(1, Math.min(14, parsed)));
-                            } else if (e.target.value.trim() === '') {
-                              setSeatCount(1);
-                            }
+                          value={seatCount}
+                          onChange={(event) => {
+                            const nextVal = Number(event.target.value);
+                            setSeatCount(Number.isFinite(nextVal) ? Math.max(1, Math.min(14, nextVal)) : 1);
                           }}
-                          className="sf-input px-3 font-mono text-base tabular-nums disabled:opacity-50"
+                          className="min-h-[44px] w-full rounded-input border border-[#0B1F3A]/20 bg-white px-3 text-sm font-mono tabular-nums text-[#0B1F3A] disabled:opacity-50"
                         />
                       </div>
-                      <div className="sm:col-span-7">
-                        <Button type="submit" size="lg" fullWidth>
-                          <span>ابحث عن رحلة</span>
-                          <DirectionalIcon icon={ArrowRight} directional size={18} />
-                        </Button>
-                      </div>
+
+                      <Button
+                        type="submit"
+                        size="lg"
+                        className="flex-1 bg-[#EA580C] text-white hover:bg-[#C2410C]"
+                      >
+                        <DirectionalIcon icon={ArrowRight} directional size={18} />
+                        <span>ابحث عن رحلة</span>
+                      </Button>
                     </div>
                   </form>
                 </search>
@@ -670,32 +934,28 @@ export function LandingPageClient() {
           </div>
         </section>
 
-        {/* Chapter 2: Live Hydrated Fixed Routes Timetable Runway (Dark Graphite Chapter) */}
+        {/* CHAPTER 3 — Live Hydrated Fixed Routes Timetable Runway (Midnight Shield Navy) */}
         <section
           id="fixed-routes-runway"
-          aria-labelledby="timetable-runway-heading"
-          data-theme="dark"
-          data-scroll-reveal
-          className="border-y border-hairline bg-[#111413] py-12 text-primary lg:py-16"
+          aria-labelledby="fixed-routes-heading"
+          className="border-t border-white/10 bg-[#071426] py-12 text-white lg:py-16"
         >
-          <div className="mx-auto max-w-6xl px-4 sm:px-6">
-            <div className="flex flex-wrap items-end justify-between gap-4 border-b border-hairline pb-6">
+          <div className="mx-auto max-w-6xl px-5 sm:px-8">
+            <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
               <div>
                 <h2
-                  id="timetable-runway-heading"
-                  className="font-display text-2xl font-semibold leading-[1.32] text-primary sm:text-3xl"
+                  id="fixed-routes-heading"
+                  className="font-display text-2xl font-semibold text-white sm:text-3xl"
                 >
                   جدول رحلات الخطوط الثابتة
                 </h2>
-                <p className="mt-2 max-w-[58ch] text-sm leading-[1.7] text-secondary">
-                  الرحلات المجدولة والمفعّلة مباشرة من قاعدة التشغيل بتوقيت القاهرة (
-                  <Bdi ltr>{branding.timezone}</Bdi>)
+                <p className="mt-1.5 max-w-[52ch] text-base text-[#CBD5E1]">
+                  مواعيد فعلية محدثة مباشرة من جدول التشغيل بتوقيت القاهرة الكبرى وعملة الجنيه المصري.
                 </p>
               </div>
-
               <Link
                 href="/trips"
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-control border border-hairline bg-card px-4 text-sm font-medium text-primary transition-colors duration-fast ease-standard hover:bg-raised"
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-control border border-white/20 bg-[#0B1F3A] px-4 text-sm font-medium text-white transition-colors duration-fast ease-standard hover:border-[#38BDF8] hover:text-[#38BDF8]"
               >
                 <span>عرض كل الرحلات</span>
                 <DirectionalIcon icon={ArrowRight} directional size={16} />
@@ -703,343 +963,294 @@ export function LandingPageClient() {
             </div>
 
             {!scheduleLoaded ? (
-              <div className="mt-6 flex flex-col gap-3">
-                <SkeletonBlock variant="row" label="جارٍ تحميل مواعيد الخطوط" />
-                <SkeletonBlock variant="row" label="جارٍ تحميل الرحلات المتاحة" />
+              <div className="grid gap-3 md:grid-cols-2" aria-busy="true" aria-label="جارٍ تحميل الرحلات">
+                <SkeletonBlock className="h-28 w-full opacity-20" />
+                <SkeletonBlock className="h-28 w-full opacity-20" />
               </div>
             ) : trips.length > 0 ? (
-              <ul className="mt-6 divide-y divide-hairline overflow-hidden rounded-card-lg border border-hairline bg-card">
+              <div data-scroll-reveal className="grid gap-4 md:grid-cols-2">
                 {trips.map((trip) => {
-                  const routeTitle =
-                    trip.route?.nameAr ?? `${trip.originNameAr} — ${trip.destinationNameAr}`;
-                  const cairoDeparture = formatCairoDateTime(trip.scheduledDepartureAt, 'ar-EG', {
-                    month: '2-digit',
-                    day: '2-digit',
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  });
-                  const bookHref = trip.routeId
-                    ? `/book?mode=FIXED_ROUTE&routeId=${encodeURIComponent(trip.routeId)}&tripId=${encodeURIComponent(trip.id)}`
-                    : `/book?mode=FIXED_ROUTE&tripId=${encodeURIComponent(trip.id)}`;
-                  const isBookable =
+                  const isOpenForBooking =
                     trip.availableSeats > 0 &&
-                    trip.status !== TripStatus.IN_PROGRESS &&
-                    trip.status !== TripStatus.COMPLETED &&
-                    trip.status !== TripStatus.CANCELLED &&
-                    (trip.allowSeatBooking || trip.allowFullVehicleBooking);
+                    (trip.status === TripStatus.SCHEDULED ||
+                      trip.status === TripStatus.ACCEPTING_REQUESTS ||
+                      trip.status === TripStatus.DRIVER_ASSIGNED ||
+                      trip.status === TripStatus.READY);
 
                   return (
-                    <li
+                    <article
                       key={trip.id}
-                      className="flex flex-wrap items-center justify-between gap-4 px-5 py-4 transition-colors duration-fast ease-standard hover:bg-raised"
+                      className="flex flex-col justify-between gap-4 rounded-panel border border-white/15 bg-[#0B1F3A] p-5"
                     >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          {trip.route?.code ? (
-                            <Bdi
-                              mono
-                              ltr
-                              className="rounded-tag border border-hairline bg-raised px-2 py-0.5 text-[12px] text-secondary"
-                            >
-                              {trip.route.code}
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <h3 className="text-lg font-semibold text-white">
+                            <Bdi>{trip.route?.nameAr ?? `${trip.originNameAr} — ${trip.destinationNameAr}`}</Bdi>
+                          </h3>
+                          <p className="mt-1 flex items-center gap-2 text-sm text-[#CBD5E1]">
+                            <CalendarClock size={16} strokeWidth={1.5} aria-hidden="true" />
+                            <Bdi ltr mono className="tabular-nums">
+                              {formatCairoDateTime(trip.scheduledDepartureAt)}
                             </Bdi>
-                          ) : null}
-                          <span className="text-[13px] text-secondary">
-                            <Bdi>{trip.originNameAr}</Bdi> ← <Bdi>{trip.destinationNameAr}</Bdi>
-                          </span>
+                          </p>
                         </div>
-                        <div className="mt-1.5 text-base font-medium text-primary">
-                          {routeTitle}
+
+                        <div className="text-end">
+                          <Bdi mono ltr className="block text-base font-semibold tabular-nums text-[#38BDF8]">
+                            {formatEgpCurrency(trip.seatPrice)}
+                          </Bdi>
+                          <span className="mt-0.5 block text-[13px] text-[#94A3B8]">
+                            سعر المقعد
+                          </span>
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-4 sm:gap-6">
-                        <div className="flex items-center gap-1.5 text-sm text-secondary">
-                          <DirectionalIcon icon={CalendarClock} size={16} />
-                          <Bdi mono ltr className="font-medium text-primary">
-                            {cairoDeparture}
-                          </Bdi>
-                        </div>
+                      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-3">
+                        <span className="text-sm text-[#CBD5E1]">
+                          {trip.availableSeats > 0 ? (
+                            <>
+                              المقاعد المتاحة:{' '}
+                              <strong className="font-mono tabular-nums text-white">
+                                {trip.availableSeats} / {trip.totalSeatCapacity}
+                              </strong>
+                            </>
+                          ) : (
+                            <span className="text-[#FCA5A5]">مكتملة المقاعد</span>
+                          )}
+                        </span>
 
-                        <div className="flex items-center gap-1.5 text-sm text-secondary tabular-nums">
-                          <DirectionalIcon icon={Users} size={16} />
-                          <span>
-                            {trip.availableSeats > 0
-                              ? `متاح ${trip.availableSeats} من ${trip.totalSeatCapacity}`
-                              : 'مكتملة المقاعد'}
-                          </span>
-                        </div>
-
-                        <div className="font-mono text-base font-medium tabular-nums text-primary">
-                          <Bdi mono>{formatEgpCurrency(trip.seatPrice, 'ar-EG')}</Bdi>
-                        </div>
-
-                        {isBookable ? (
+                        {isOpenForBooking ? (
                           <Link
-                            href={bookHref}
-                            aria-label={`احجز رحلة ${routeTitle} موعد ${cairoDeparture}`}
-                            className="inline-flex min-h-[44px] items-center justify-center rounded-control bg-accent-primary px-4 text-sm font-medium text-accent-primary-fg transition-colors duration-fast ease-standard hover:bg-accent-primary-hover"
+                            href={`/book?mode=FIXED_ROUTE&routeId=${trip.routeId ?? ''}&tripId=${trip.id}`}
+                            aria-label={`احجز ${trip.route?.nameAr ?? trip.originNameAr}`}
+                            className="inline-flex min-h-[44px] items-center gap-2 rounded-control bg-[#EA580C] px-4 text-sm font-medium text-white transition-colors duration-fast ease-standard hover:bg-[#C2410C]"
                           >
-                            احجز
+                            <span>احجز</span>
+                            <DirectionalIcon icon={ArrowRight} directional size={16} />
                           </Link>
                         ) : (
-                          <span className="inline-flex min-h-[44px] items-center justify-center rounded-control border border-hairline bg-raised px-3 text-sm font-medium text-muted">
+                          <span className="inline-flex min-h-[44px] items-center rounded-control border border-white/15 px-3 text-sm text-[#94A3B8]">
                             غير متاح للحجز
                           </span>
                         )}
                       </div>
-                    </li>
+                    </article>
                   );
                 })}
-              </ul>
+              </div>
             ) : (
-              <div className="mt-6 rounded-card-lg border border-hairline bg-card p-6 sm:p-8">
-                <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="max-w-[56ch]">
-                    <div className="flex items-center gap-2 text-sm font-medium text-accent-primary">
-                      <DirectionalIcon icon={CalendarClock} size={18} />
-                      <span>جدولة الخطوط الثابتة</span>
+              <div
+                data-scroll-reveal
+                className="flex flex-col items-start justify-between gap-5 rounded-panel border border-white/15 bg-[#0B1F3A] p-6 sm:flex-row sm:items-center"
+              >
+                <div className="space-y-2">
+                  <p className="text-lg font-medium text-white">
+                    تتم جدولة مواعيد الخطوط حاليًا من لوحة التشغيل
+                  </p>
+                  <p className="max-w-[54ch] text-sm leading-[1.65] text-[#CBD5E1]">
+                    لا توجد رحلات ثابتة مجدولة للانطلاق الفوري الآن. يمكنك إرسال طلب رحلة مرنة وسيتم تنسيق أقرب مركبة وسائق عبر فريق التشغيل.
+                  </p>
+                  {routes.length > 0 ? (
+                    <div className="flex flex-wrap gap-2 pt-2">
+                      {routes.map((route) => (
+                        <span
+                          key={route.id}
+                          className="inline-flex items-center gap-2 rounded-tag border border-white/15 bg-[#071426] px-3 py-1.5 text-[13px] text-[#CBD5E1]"
+                        >
+                          <span>{route.nameAr}</span>
+                          <Bdi mono ltr className="text-[#38BDF8]">
+                            {formatEgpCurrency(route.seatPrice)}
+                          </Bdi>
+                        </span>
+                      ))}
                     </div>
-                    <h3 className="mt-2 text-lg font-medium text-primary">
-                      تتم جدولة مواعيد الخطوط حاليًا من لوحة التشغيل
-                    </h3>
-                    <p className="mt-1.5 text-sm leading-[1.65] text-secondary">
-                      لم تُطرح مواعيد انطلاق ثابتة متاحة للحجز الفوري في هذه اللحظة، ويمكنك إرسال
-                      طلب رحلة مرنة الآن وسيتولى فريق التشغيل تنسيقه وتأكيد الموعد.
-                    </p>
-                  </div>
-
-                  <Link
-                    href="/book?mode=FLEXIBLE_TRIP"
-                    className="inline-flex min-h-[48px] shrink-0 items-center justify-center gap-2 rounded-control bg-accent-primary px-5 text-base font-medium text-accent-primary-fg transition-colors duration-fast ease-standard hover:bg-accent-primary-hover"
-                  >
-                    <span>طلب رحلة مرنة الآن</span>
-                    <DirectionalIcon icon={ArrowRight} directional size={18} />
-                  </Link>
+                  ) : null}
                 </div>
 
-                {routes.length > 0 ? (
-                  <div className="mt-6 border-t border-hairline pt-5">
-                    <div className="text-[13px] font-medium text-muted">
-                      الخطوط المعرّفة في المنصة
-                    </div>
-                    <ul className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                      {routes.map((route) => (
-                        <li
-                          key={route.id}
-                          className="flex items-center justify-between gap-3 rounded-control border border-hairline bg-raised px-3.5 py-2.5 text-sm"
-                        >
-                          <span className="min-w-0 truncate font-medium text-primary">
-                            {route.nameAr}
-                          </span>
-                          <Bdi mono className="shrink-0 text-[13px] text-secondary">
-                            {formatEgpCurrency(route.seatPrice, 'ar-EG')}
-                          </Bdi>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null}
+                <Link
+                  href="/book?mode=FLEXIBLE_TRIP"
+                  className="inline-flex min-h-[48px] shrink-0 items-center gap-2 rounded-control bg-[#EA580C] px-5 text-sm font-medium text-white transition-colors duration-fast ease-standard hover:bg-[#C2410C]"
+                >
+                  <span>طلب رحلة مرنة الآن</span>
+                  <DirectionalIcon icon={ArrowRight} directional size={18} />
+                </Link>
               </div>
             )}
           </div>
         </section>
 
-        {/* Chapter 3: Asymmetric Operating Models & Fleet Tier Showcase */}
+        {/* CHAPTER 4 — Asymmetric Operating Models & Fleet Classes (High Speed Ice + Cobalt + Orange) */}
         <section
-          aria-labelledby="operations-model-heading"
-          data-scroll-reveal
-          className="mx-auto max-w-6xl px-4 py-12 sm:px-6 lg:py-16"
+          aria-labelledby="operating-models-heading"
+          className="border-t border-[#0B1F3A]/10 bg-white py-12 text-[#0B1F3A] lg:py-16"
         >
-          {/* Asymmetric Contrast Split */}
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-            <div className="flex min-w-0 flex-col justify-between gap-6 rounded-card-lg border border-hairline bg-card p-6 shadow-card lg:col-span-7">
-              <div>
-                <div className="flex items-center gap-2 text-sm font-medium text-accent-primary">
-                  <DirectionalIcon icon={Bus} size={18} />
-                  <span>التشغيل المجدول</span>
-                </div>
-                <h2
-                  id="operations-model-heading"
-                  className="mt-2 font-display text-xl font-semibold leading-[1.35] text-primary sm:text-2xl"
-                >
-                  الخطوط الثابتة وخط الجامعات
-                </h2>
-                <p className="mt-2 max-w-[54ch] text-sm leading-[1.7] text-secondary">
-                  مسارات يومية بمحطات ركوب ونزول مرتبة ومواعيد انطلاق مجدولة بتوقيت القاهرة، مع
-                  تأكيد فوري للمقاعد عند توفر السعة وأسعار محددة مسبقاً.
-                </p>
-                <ul className="mt-5 flex flex-col gap-2.5 text-sm text-secondary">
-                  <li className="flex items-center gap-2.5">
-                    <DirectionalIcon icon={CheckCircle2} size={18} className="text-accent-primary" />
-                    <span>تأكيد مباشر لحجز المقعد أو المركبة بالكامل ضمن السعة المتاحة</span>
-                  </li>
-                  <li className="flex items-center gap-2.5">
-                    <DirectionalIcon icon={CheckCircle2} size={18} className="text-accent-primary" />
-                    <span>اختيار محطة الركوب ومحطة النزول حسب ترتيب المسار الفعلي</span>
-                  </li>
-                </ul>
-              </div>
-
-              <div>
-                <Link
-                  href="/trips"
-                  className="inline-flex min-h-[44px] items-center gap-2 rounded-control border border-hairline bg-raised px-4 text-sm font-medium text-primary transition-colors duration-fast ease-standard hover:bg-card"
-                >
-                  <span>استعراض الخطوط الثابتة</span>
-                  <DirectionalIcon icon={ArrowRight} directional size={16} />
-                </Link>
-              </div>
-            </div>
-
-            <div className="flex min-w-0 flex-col justify-between gap-6 rounded-card-lg border border-hairline bg-raised p-6 lg:col-span-5">
-              <div>
-                <div className="flex items-center gap-2 text-sm font-medium text-accent-signal">
-                  <DirectionalIcon icon={Compass} size={18} />
-                  <span>الطلب المرن من الباب للباب</span>
-                </div>
-                <h3 className="mt-2 font-display text-xl font-semibold leading-[1.35] text-primary">
-                  الرحلات المرنة وحجز المركبة بالكامل
-                </h3>
-                <p className="mt-2 text-sm leading-[1.7] text-secondary">
-                  حدّد نقطة الانطلاق والوجهة داخل القاهرة الكبرى على الخريطة أو من نقاط المحاور،
-                  مع مراجعة وإسناد مباشر من غرفة التشغيل أو السائق دون أي حجز مزدوج.
-                </p>
-                <ul className="mt-5 flex flex-col gap-2.5 text-sm text-secondary">
-                  <li className="flex items-center gap-2.5">
-                    <DirectionalIcon icon={ShieldCheck} size={18} className="text-accent-primary" />
-                    <span>فصل واضح بين حالة الحجز وحالة السداد وحالة تنفيذ الرحلة</span>
-                  </li>
-                  <li className="flex items-center gap-2.5">
-                    <DirectionalIcon icon={CreditCard} size={18} className="text-accent-primary" />
-                    <span>دعم الدفع النقدي وبوابات الدفع الإلكتروني المتصلة بالخادم</span>
-                  </li>
-                </ul>
-              </div>
-
-              <div>
-                <Link
-                  href="/book?mode=FLEXIBLE_TRIP"
-                  className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-control bg-accent-primary px-5 text-base font-medium text-accent-primary-fg transition-colors duration-fast ease-standard hover:bg-accent-primary-hover"
-                >
-                  <span>طلب رحلة مرنة</span>
-                  <DirectionalIcon icon={ArrowRight} directional size={18} />
-                </Link>
-              </div>
-            </div>
-          </div>
-
-          {/* Interactive Fleet Tier Showcase */}
-          <div className="mt-8 rounded-card-lg border border-hairline bg-card p-6 shadow-card">
-            <div className="flex flex-wrap items-baseline justify-between gap-3">
-              <div>
-                <h3 className="text-lg font-medium text-primary">فئات الأسطول ونظام السداد</h3>
-                <p className="mt-1 text-sm text-secondary">
-                  اختر فئة المركبة لمراجعة سعة المقاعد وقواعد الحجز وخيارات الدفع
-                </p>
-              </div>
-              <span className="font-mono text-[13px] text-muted tabular-nums">
-                {FLEET_TIERS.length} فئات تشغيلية
-              </span>
-            </div>
-
-            <div
-              role="tablist"
-              aria-label="فئات الأسطول"
-              className="mt-5 flex overflow-x-auto border-b border-hairline"
+          <div className="mx-auto max-w-6xl px-5 sm:px-8">
+            <h2
+              id="operating-models-heading"
+              className="font-display text-2xl font-semibold text-[#0B1F3A] sm:text-3xl"
             >
-              {FLEET_TIERS.map((tier, index) => {
-                const isSelected = tier.id === activeTier.id;
-                return (
-                  <button
-                    key={tier.id}
-                    ref={(el) => {
-                      tabRefs.current[index] = el;
-                    }}
-                    id={`fleet-tab-${tier.id}`}
-                    type="button"
-                    role="tab"
-                    tabIndex={isSelected ? 0 : -1}
-                    aria-selected={isSelected}
-                    onClick={() => setActiveTierId(tier.id)}
-                    onKeyDown={(e) => handleTierKeyDown(e, index)}
-                    className={cn(
-                      'relative inline-flex min-h-[44px] shrink-0 items-center px-4 text-sm font-medium transition-colors duration-fast ease-standard',
-                      isSelected
-                        ? 'border-b-2 border-accent-primary text-accent-primary'
-                        : 'border-b-2 border-transparent text-secondary hover:text-primary',
-                    )}
-                  >
-                    {tier.label}
-                  </button>
-                );
-              })}
-            </div>
+              أنظمة التشغيل وفئات الأسطول
+            </h2>
 
-            <div
-              role="tabpanel"
-              aria-labelledby={`fleet-tab-${activeTier.id}`}
-              className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-center"
-            >
-              <div className="flex flex-col gap-3 lg:col-span-8">
-                <div className="flex flex-wrap items-center gap-3">
-                  <span className="text-lg font-semibold text-primary">{activeTier.label}</span>
-                  <span className="rounded-tag border border-hairline bg-raised px-2.5 py-0.5 font-mono text-[13px] font-medium tabular-nums text-primary">
-                    {activeTier.capacitySeats} مقاعد
-                  </span>
-                </div>
-                <p className="text-sm leading-[1.65] text-secondary">{activeTier.serviceFit}</p>
+            <div data-scroll-reveal className="mt-8 grid gap-6 lg:grid-cols-12">
+              <div className="grid gap-6 sm:grid-cols-2 lg:col-span-7">
+                <article className="flex flex-col justify-between rounded-panel border border-[#0B1F3A]/12 bg-[#F8FAFC] p-5 shadow-card">
+                  <div>
+                    <div className="inline-flex h-10 w-10 items-center justify-center rounded-control bg-[#EFF6FF] text-[#1653A8]">
+                      <CheckCircle2 size={18} strokeWidth={1.75} aria-hidden="true" />
+                    </div>
+                    <h3 className="mt-4 text-xl font-semibold text-[#0B1F3A]">
+                      الخطوط الثابتة وخط الجامعات
+                    </h3>
+                    <p className="mt-2 text-sm leading-[1.7] text-[#334155]">
+                      نقاط صعود ونزول معروفة ومواعيد ثابتة بتوقيت القاهرة، مع تأكيد آلي للمقعد عند توفر السعة ومنع تضارب الحجوزات داخل قاعدة البيانات.
+                    </p>
+                  </div>
+                  <div className="mt-5 border-t border-[#0B1F3A]/10 pt-3">
+                    <Link
+                      href="/trips"
+                      className="inline-flex min-h-[44px] items-center gap-2 text-sm font-semibold text-[#1653A8] hover:underline"
+                    >
+                      <span>استعراض الخطوط المجدولة</span>
+                      <DirectionalIcon icon={ArrowRight} directional size={16} />
+                    </Link>
+                  </div>
+                </article>
 
-                <dl className="mt-2 grid grid-cols-1 gap-3 border-t border-hairline pt-4 sm:grid-cols-3">
+                <article className="flex flex-col justify-between rounded-panel border border-[#0B1F3A]/12 bg-[#F8FAFC] p-5 shadow-card">
                   <div>
-                    <dt className="text-[13px] font-medium text-muted">قواعد المقاعد</dt>
-                    <dd className="mt-1 text-sm text-primary">{activeTier.seatingRule}</dd>
+                    <div className="inline-flex h-10 w-10 items-center justify-center rounded-control bg-[#FFF7ED] text-[#EA580C]">
+                      <ShieldCheck size={18} strokeWidth={1.75} aria-hidden="true" />
+                    </div>
+                    <h3 className="mt-4 text-xl font-semibold text-[#0B1F3A]">
+                      الرحلات المرنة وحجز المركبة بالكامل
+                    </h3>
+                    <p className="mt-2 text-sm leading-[1.7] text-[#334155]">
+                      تحديد نقطة الانطلاق والوجهة على الخريطة مع مطابقة يدوية أو مباشرة للأسطول الجاهز، وقفل تشغيل كامل للمركبة دون تداخل مع حجوزات المقاعد.
+                    </p>
                   </div>
-                  <div>
-                    <dt className="text-[13px] font-medium text-muted">الإسناد والتشغيل</dt>
-                    <dd className="mt-1 text-sm text-primary">{activeTier.dispatchPolicy}</dd>
+                  <div className="mt-5 border-t border-[#0B1F3A]/10 pt-3">
+                    <Link
+                      href="/book?mode=FLEXIBLE_TRIP"
+                      className="inline-flex min-h-[44px] items-center gap-2 text-sm font-semibold text-[#EA580C] hover:underline"
+                    >
+                      <span>إنشاء طلب رحلة مرنة</span>
+                      <DirectionalIcon icon={ArrowRight} directional size={16} />
+                    </Link>
                   </div>
-                  <div>
-                    <dt className="text-[13px] font-medium text-muted">خيارات السداد</dt>
-                    <dd className="mt-1 text-sm text-primary">{activeTier.paymentSummary}</dd>
-                  </div>
-                </dl>
+                </article>
               </div>
 
-              <div className="flex flex-col gap-2 rounded-card border border-hairline bg-raised p-4 lg:col-span-4">
-                <span className="text-[13px] text-secondary">
-                  حجز فوري وفق التوفر الفعلي والتسعير بالجنيه المصري (<Bdi ltr>{branding.currency}</Bdi>)
-                </span>
-                <Link
-                  href={activeTier.bookingHref}
-                  className="mt-1 inline-flex min-h-[44px] items-center justify-center gap-2 rounded-control bg-accent-primary px-4 text-sm font-medium text-accent-primary-fg transition-colors duration-fast ease-standard hover:bg-accent-primary-hover"
+              {/* Interactive Fleet Class Selector Tabs */}
+              <div className="rounded-panel border border-[#0B1F3A]/15 bg-[#F8FAFC] p-5 shadow-card lg:col-span-5">
+                <div
+                  role="tablist"
+                  aria-label="فئات الأسطول"
+                  className="flex flex-nowrap gap-1 overflow-x-auto border-b border-[#0B1F3A]/10 pb-1"
                 >
-                  <span>{activeTier.ctaLabel}</span>
-                  <DirectionalIcon icon={ArrowRight} directional size={16} />
-                </Link>
+                  {FLEET_TIERS.map((tier, index) => {
+                    const selected = tier.id === activeTier.id;
+                    return (
+                      <button
+                        key={tier.id}
+                        ref={(el) => {
+                          tabRefs.current[index] = el;
+                        }}
+                        type="button"
+                        role="tab"
+                        id={`tier-tab-${tier.id}`}
+                        aria-selected={selected}
+                        aria-controls={`tier-panel-${tier.id}`}
+                        tabIndex={selected ? 0 : -1}
+                        onClick={() => setActiveTierId(tier.id)}
+                        onKeyDown={(event) => handleTierKeyDown(event, index)}
+                        className={cn(
+                          'min-h-[44px] shrink-0 border-b-2 px-3 py-2 text-sm font-medium transition-colors duration-fast ease-standard',
+                          selected
+                            ? 'border-[#1653A8] bg-white text-[#1653A8]'
+                            : 'border-transparent text-[#475569] hover:text-[#0B1F3A]',
+                        )}
+                      >
+                        {tier.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div
+                  role="tabpanel"
+                  id={`tier-panel-${activeTier.id}`}
+                  aria-labelledby={`tier-tab-${activeTier.id}`}
+                  className="pt-4"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-lg font-semibold text-[#0B1F3A]">{activeTier.label}</h3>
+                    <span className="inline-flex items-center gap-1.5 rounded-tag bg-white px-2.5 py-1 text-[13px] font-medium text-[#0B1F3A] border border-[#0B1F3A]/10">
+                      <Users size={15} strokeWidth={1.5} aria-hidden="true" />
+                      <Bdi mono ltr>{activeTier.capacitySeats} مقاعد</Bdi>
+                    </span>
+                  </div>
+
+                  <dl className="mt-4 space-y-3 text-sm">
+                    <div className="flex items-start gap-2.5">
+                      <Bus size={17} strokeWidth={1.5} className="mt-0.5 shrink-0 text-[#1653A8]" aria-hidden="true" />
+                      <div>
+                        <dt className="font-semibold text-[#0B1F3A]">نطاق الاستخدام</dt>
+                        <dd className="text-[#334155]">{activeTier.serviceFit}</dd>
+                      </div>
+                    </div>
+                    <div className="flex items-start gap-2.5">
+                      <CheckCircle2 size={17} strokeWidth={1.5} className="mt-0.5 shrink-0 text-[#1653A8]" aria-hidden="true" />
+                      <div>
+                        <dt className="font-semibold text-[#0B1F3A]">قواعد المقاعد والإسناد</dt>
+                        <dd className="text-[#334155]">{activeTier.seatingRule}</dd>
+                        <dd className="mt-0.5 text-[13px] text-[#475569]">{activeTier.dispatchPolicy}</dd>
+                      </div>
+                    </div>
+                    <div className="flex items-start gap-2.5">
+                      <CreditCard size={17} strokeWidth={1.5} className="mt-0.5 shrink-0 text-[#EA580C]" aria-hidden="true" />
+                      <div>
+                        <dt className="font-semibold text-[#0B1F3A]">السداد المتاح</dt>
+                        <dd className="text-[#334155]">{activeTier.paymentSummary}</dd>
+                      </div>
+                    </div>
+                  </dl>
+
+                  <div className="mt-5 pt-2">
+                    <Link
+                      href={activeTier.bookingHref}
+                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-control bg-[#1653A8] px-4 text-sm font-medium text-white transition-colors duration-fast ease-standard hover:bg-[#0B1F3A]"
+                    >
+                      <span>{activeTier.ctaLabel}</span>
+                      <DirectionalIcon icon={ArrowRight} directional size={16} />
+                    </Link>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
         </section>
       </main>
 
-      {/* Chapter 4: Quiet Architectural Waypoint Footer */}
-      <footer className="border-t border-hairline bg-card py-10 text-sm text-secondary">
-        <div className="mx-auto grid max-w-6xl grid-cols-1 gap-8 px-4 sm:px-6 md:grid-cols-12">
-          <div className="flex flex-col gap-3 md:col-span-5">
+      {/* Architectural Footer — Shield Navy Branding + Discreet Staff Portals */}
+      <footer className="border-t border-white/10 bg-[#060E1B] py-10 text-sm text-white">
+        <div className="mx-auto grid max-w-6xl gap-8 px-5 sm:px-8 md:grid-cols-12">
+          <div className="space-y-3 md:col-span-5">
             <div className="flex items-center gap-2.5">
-              <BrandMark size="sm" />
-              <span className="text-base font-semibold text-primary">{branding.companyName}</span>
+              <BrandMark size="sm" surface="graphite" />
+              <span className="font-display text-base font-semibold text-white">
+                {branding.companyName}
+              </span>
             </div>
-            <p className="max-w-[44ch] text-sm leading-[1.65] text-secondary">
+            <p className="max-w-[44ch] text-sm leading-[1.65] text-[#CBD5E1]">
               منصة حجز وتشغيل الخطوط الثابتة والرحلات المرنة داخل القاهرة الكبرى بتوقيت{' '}
-              <Bdi ltr>{branding.timezone}</Bdi> وعملة <Bdi ltr>{branding.currency}</Bdi>.
+              <Bdi ltr>Africa/Cairo</Bdi> وعملة <Bdi ltr>EGP</Bdi>.
             </p>
             <div className="flex flex-wrap items-center gap-4 pt-1 text-[13px]">
               {branding.contactPhone ? (
                 <a
                   href={`tel:${branding.contactPhone}`}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 text-secondary transition-colors duration-fast ease-standard hover:text-primary"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 text-[#CBD5E1] transition-colors duration-fast ease-standard hover:text-[#38BDF8]"
                 >
                   <DirectionalIcon icon={Phone} size={16} />
                   <Bdi ltr mono>
@@ -1050,7 +1261,7 @@ export function LandingPageClient() {
               {branding.contactEmail ? (
                 <a
                   href={`mailto:${branding.contactEmail}`}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 text-secondary transition-colors duration-fast ease-standard hover:text-primary"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 text-[#CBD5E1] transition-colors duration-fast ease-standard hover:text-[#38BDF8]"
                 >
                   <DirectionalIcon icon={Mail} size={16} />
                   <Bdi ltr>{branding.contactEmail}</Bdi>
@@ -1058,7 +1269,7 @@ export function LandingPageClient() {
               ) : null}
               {branding.supportWhatsapp &&
               branding.supportWhatsapp !== branding.contactPhone ? (
-                <span className="inline-flex min-h-[44px] items-center gap-1.5 text-secondary">
+                <span className="inline-flex min-h-[44px] items-center gap-1.5 text-[#CBD5E1]">
                   <span>واتساب الدعم:</span>
                   <Bdi ltr mono>
                     {branding.supportWhatsapp}
@@ -1069,45 +1280,45 @@ export function LandingPageClient() {
           </div>
 
           <nav aria-label="روابط الركاب" className="flex flex-col gap-1 md:col-span-4">
-            <span className="mb-1 text-[13px] font-medium text-muted">خدمات الركاب</span>
+            <span className="mb-1 text-[13px] font-medium text-[#93C5FD]">خدمات الركاب</span>
             <Link
               href="/book"
-              className="inline-flex min-h-[44px] items-center text-secondary transition-colors duration-fast ease-standard hover:text-primary"
+              className="inline-flex min-h-[44px] items-center text-[#CBD5E1] transition-colors duration-fast ease-standard hover:text-white"
             >
               حجز رحلة جديدة
             </Link>
             <Link
               href="/trips"
-              className="inline-flex min-h-[44px] items-center text-secondary transition-colors duration-fast ease-standard hover:text-primary"
+              className="inline-flex min-h-[44px] items-center text-[#CBD5E1] transition-colors duration-fast ease-standard hover:text-white"
             >
               الخطوط الثابتة
             </Link>
             <Link
               href="/bookings"
-              className="inline-flex min-h-[44px] items-center text-secondary transition-colors duration-fast ease-standard hover:text-primary"
+              className="inline-flex min-h-[44px] items-center text-[#CBD5E1] transition-colors duration-fast ease-standard hover:text-white"
             >
               حجوزاتي وطلباتي
             </Link>
             <Link
               href="/login"
-              className="inline-flex min-h-[44px] items-center text-secondary transition-colors duration-fast ease-standard hover:text-primary"
+              className="inline-flex min-h-[44px] items-center text-[#CBD5E1] transition-colors duration-fast ease-standard hover:text-white"
             >
               تسجيل الدخول
             </Link>
           </nav>
 
           <nav aria-label="بوابات التشغيل" className="flex flex-col gap-1 md:col-span-3">
-            <span className="mb-1 text-[13px] font-medium text-muted">فريق التشغيل</span>
+            <span className="mb-1 text-[13px] font-medium text-[#93C5FD]">فريق التشغيل</span>
             <Link
               href="/driver"
-              className="inline-flex min-h-[44px] items-center text-[13px] text-muted transition-colors duration-fast ease-standard hover:text-primary"
+              className="inline-flex min-h-[44px] items-center text-[13px] text-[#94A3B8] transition-colors duration-fast ease-standard hover:text-white"
             >
               بوابة السائق
             </Link>
             <Link
               href="/login?redirect=%2Fadmin"
               prefetch={false}
-              className="inline-flex min-h-[44px] items-center text-[13px] text-muted transition-colors duration-fast ease-standard hover:text-primary"
+              className="inline-flex min-h-[44px] items-center text-[13px] text-[#94A3B8] transition-colors duration-fast ease-standard hover:text-white"
             >
               دخول الإدارة
             </Link>

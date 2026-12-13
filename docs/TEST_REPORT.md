@@ -9,7 +9,7 @@
 
 ## 1. Executive Summary
 
-All automated schema validation (`prisma validate`), full monorepo TypeScript compilation (`typecheck`, 5/5 packages), strict zero-warning ESLint (`eslint . --max-warnings 0`, 5/5 packages), full workspace builds (`config`, `shared`, `api`, `worker`, `web` 34/34 App Router pages), unit/integration test suites (**`457`** tests passed across **`34`** test files: `33` Vitest suites + `1` `node --test` suite), compiled API (`API_APP_MODULE_MANUAL_BOOT_OK`) and Worker (`Worker booted with SKIP_WORKER_CONNECT_ON_BOOT=true`) dry-boot checks in `NODE_ENV=production` with `GPS_PROVIDER=manual`, TypeScript AST security & RBAC controller audits (`31` controller files / `32` `@Controller` classes / `98` routes -> `13 @Public()` + `85` protected), and the **231-check 10-portrait + mobile landscape Playwright RTL E2E matrix** exited **`0`** with **0 failures, 0 skipped tests, 0 console/page errors, and 0 horizontal overflow**.
+All automated schema validation (`prisma validate`), full monorepo TypeScript compilation (`typecheck`, 5/5 packages), strict zero-warning ESLint (`eslint . --max-warnings 0`, 5/5 packages), full workspace builds (`config`, `shared`, `api`, `worker`, `web` 34/34 App Router pages), unit/integration test suites (**`458`** tests passed across **`34`** test files: `33` Vitest suites + `1` `node --test` suite), compiled API (`API_APP_MODULE_MANUAL_BOOT_OK`) and Worker (`Worker booted with SKIP_WORKER_CONNECT_ON_BOOT=true`) dry-boot checks in `NODE_ENV=production` with `GPS_PROVIDER=manual`, TypeScript AST security & RBAC controller audits (`31` controller files / `32` `@Controller` classes / `98` routes -> `13 @Public()` + `85` protected), and the **231-check 10-portrait + mobile landscape Playwright RTL E2E matrix** exited **`0`** with **0 failures, 0 skipped tests, 0 console/page errors, and 0 horizontal overflow**.
 
 > [!IMPORTANT]
 > **Honest Runtime Environment Boundary:** The local Windows verification host has **no running Docker daemon, live PostgreSQL 16 + PostGIS 3.4 instance, or Redis server**. Accordingly, running Prisma migrations (`0001_init_postgis` + `0002_manual_fleet_ops`), live PostGIS spatial queries (`ST_DWithin`, `ST_LineLocatePoint`), database exclusion constraints (`EXCLUDE USING gist`), BullMQ live job execution, Socket.IO Redis adapter scaling, optional external `iTrack` GPS API polling, online payment gateway webhooks, and Coolify VPS backup/restore drills remain **Pending Staging/Docker Execution** (detailed in Section 7).
@@ -32,7 +32,7 @@ Every check below executed after all code, migration, E2E harness, and documenta
 | **Shared Contracts Suite** | `pnpm.cmd --filter @smart-fleet/shared test` | 7 files, **142 passed** (`0` failed, `0` skipped) | `0` |
 | **Worker Suite** | `pnpm.cmd --filter @smart-fleet/worker test` | 1 file, **21 passed** (`0` failed, `0` skipped) | `0` |
 | **API Suite** | `pnpm.cmd --filter @smart-fleet/api test` | 17 files, **172 passed** (`0` failed, `0` skipped) | `0` |
-| **Web RTL UI Suite** | `pnpm.cmd --filter @smart-fleet/web test` | 7 files, **104 passed** (`0` failed, `0` skipped) | `0` |
+| **Web RTL UI Suite** | `pnpm.cmd --filter @smart-fleet/web test` | 7 files, **105 passed** (`0` failed, `0` skipped) | `0` |
 | **Infrastructure Safety Suite** | `node infra/tests/infra-config.test.mjs` | 2 suites, **14 passed** (`0` failed, `0` skipped) | `0` |
 | **Playwright RTL E2E Matrix** | `pnpm.cmd --filter @smart-fleet/web test:e2e` | **231 checks passed** (`next start`), 0 errors, 0 overflow | `0` |
 
@@ -46,9 +46,9 @@ Every check below executed after all code, migration, E2E harness, and documenta
 | `@smart-fleet/shared` | Vitest v4.1.12 | 7 | 142 | 0 | 0 |
 | `@smart-fleet/api` | Vitest v4.1.12 | 17 | 172 | 0 | 0 |
 | `@smart-fleet/worker` | Vitest v4.1.12 | 1 | 21 | 0 | 0 |
-| `@smart-fleet/web` | Vitest v4.1.12 + jsdom | 7 | 104 | 0 | 0 |
+| `@smart-fleet/web` | Vitest v4.1.12 + jsdom | 7 | 105 | 0 | 0 |
 | `infra` | `node --test` | 1 | 14 | 0 | 0 |
-| **Automated Unit / Integration Total** | — | **34** | **457** | **0** | **0** |
+| **Automated Unit / Integration Total** | — | **34** | **458** | **0** | **0** |
 | `@smart-fleet/web` (E2E) | `playwright-core` + `next start` | 1 (`responsive-design-system.mjs`) | **231 checks** | **0** | **0** |
 
 ### Per-File Counts
@@ -56,7 +56,7 @@ Every check below executed after all code, migration, E2E harness, and documenta
 - **`packages/shared` (142/142):** `enums.test.ts` (**6**), `formatting.test.ts` (**6**), `payment.test.ts` (**3**), `matching.test.ts` (**8**), `state-machines.test.ts` (**73**), `gps.test.ts` (**9**), `schemas.test.ts` (**37**).
 - **`apps/api` (172/172):** `auth-rbac.spec.ts` (**14**), `booking-concurrency-security.spec.ts` (**8**), `bookings.spec.ts` (**13**), `bootstrap-admin.spec.ts` (**8**), `env-security.spec.ts` (**14**), `fleet-assignments.spec.ts` (**9**), `gps.spec.ts` (**17**), `health.controller.spec.ts` (**9**), `infrastructure-services.spec.ts` (**6**), `matching.spec.ts` (**9**), `password-jwt.spec.ts` (**7**), `payments-notifications.spec.ts` (**11**), `realtime.spec.ts` (**10**), `routes-trips.spec.ts` (**11**), `schema-migration.test.ts` (**8**), `settings-audit.spec.ts` (**8**), `trip-requests.spec.ts` (**10**).
 - **`apps/worker` (21/21):** `worker.spec.ts` (**21**).
-- **`apps/web` (104/104):** `customer-portal.spec.tsx` (**20**), `driver-portal.spec.tsx` (**18**), `auth-map-client.spec.tsx` (**22**), `admin-portal.spec.tsx` (**24**), `primitives.test.tsx` (**12**), `design-system-primitives.spec.tsx` (**4**), `tokens.test.ts` (**4**).
+- **`apps/web` (105/105):** `customer-portal.spec.tsx` (**21**), `driver-portal.spec.tsx` (**18**), `auth-map-client.spec.tsx` (**22**), `admin-portal.spec.tsx` (**24**), `primitives.test.tsx` (**12**), `design-system-primitives.spec.tsx` (**4**), `tokens.test.ts` (**4**).
 - **`infra` (14/14):** `infra/tests/infra-config.test.mjs` (**14** across 2 suites).
 
 ---
