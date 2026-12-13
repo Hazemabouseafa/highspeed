@@ -12,6 +12,7 @@ import {
   ArrowRight,
   Bus,
   CalendarClock,
+  Check,
   Clock,
   CreditCard,
   Headphones,
@@ -37,15 +38,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from 'react';
-import {
-  CAIRO_NILE_CORRIDOR,
-  CAIRO_PRESETS,
-  CAIRO_RING_CORRIDOR,
-  DEFAULT_MAP_VIEWPORT,
-  MAP_VIEWBOX_HEIGHT,
-  MAP_VIEWBOX_WIDTH,
-  projectCoordToCanvas,
-} from '@/components/map/map-geometry';
+import { CAIRO_PRESETS } from '@/components/map/map-geometry';
 import {
   Bdi,
   Button,
@@ -62,29 +55,6 @@ import {
   type PublicTripDto,
 } from '@/lib/customer-api';
 import { useLandingMotion } from './useLandingMotion';
-
-const NILE_POINTS = CAIRO_NILE_CORRIDOR.map((pt) => {
-  const projected = projectCoordToCanvas(pt, DEFAULT_MAP_VIEWPORT);
-  return `${projected.x.toFixed(1)},${projected.y.toFixed(1)}`;
-}).join(' ');
-
-const RING_POINTS = CAIRO_RING_CORRIDOR.map((pt) => {
-  const projected = projectCoordToCanvas(pt, DEFAULT_MAP_VIEWPORT);
-  return `${projected.x.toFixed(1)},${projected.y.toFixed(1)}`;
-}).join(' ');
-
-const CORRIDOR_NODES = CAIRO_PRESETS.map((preset) => ({
-  ...preset,
-  point: projectCoordToCanvas(preset, DEFAULT_MAP_VIEWPORT),
-}));
-
-const SPACED_ANCHOR_CODES = new Set([
-  'RAMSES',
-  'MAADI',
-  'NASR_CITY',
-  'FIFTH_SETTLEMENT',
-  'SHEIKH_ZAYED',
-]);
 
 interface FleetTierSpec {
   id: 'sedan' | 'microbus' | 'minibus';
@@ -120,23 +90,23 @@ const FLEET_TIERS: readonly FleetTierSpec[] = [
 
 const HERO_PILLARS = [
   { label: 'حجز سريع في دقائق', icon: Clock },
-  { label: 'تغطية واسعة للمحافظات', icon: MapPin },
+  { label: 'تغطية واسعة لجميع المحافظات', icon: MapPin },
   { label: 'دعم متواصل', icon: Headphones },
   { label: 'رحلات آمنة', icon: ShieldCheck },
 ] as const;
 
 const SYSTEM_CAPABILITIES = [
   { label: 'حجز موثوق ومنع التعارض', icon: ShieldCheck },
-  { label: 'تتبع الأسطول يدويًا أو GPS', icon: MapPin },
+  { label: 'تتبع الأسطول يدويًا أو GPS', icon: Bus },
   { label: 'دفع نقدي وإلكتروني', icon: CreditCard },
   { label: 'أمان وصلاحيات', icon: Lock },
-  { label: 'رحلات يومية منتظمة', icon: Bus },
+  { label: 'رحلات يومية منتظمة', icon: CalendarClock },
 ] as const;
 
 const DEFAULT_PICKUP_NODE =
-  CORRIDOR_NODES.find((node) => node.code === 'MAADI') ?? CORRIDOR_NODES[0]!;
+  CAIRO_PRESETS.find((node) => node.code === 'MAADI') ?? CAIRO_PRESETS[0]!;
 const DEFAULT_DEST_NODE =
-  CORRIDOR_NODES.find((node) => node.code === 'FIFTH_SETTLEMENT') ?? CORRIDOR_NODES[1]!;
+  CAIRO_PRESETS.find((node) => node.code === 'FIFTH_SETTLEMENT') ?? CAIRO_PRESETS[1]!;
 
 function getCairoTodayDateString(): string {
   try {
@@ -213,15 +183,6 @@ export function LandingPageClient() {
     };
   }, []);
 
-  const selectedPickupNode = useMemo(
-    () => CORRIDOR_NODES.find((node) => node.id === pickupId) ?? DEFAULT_PICKUP_NODE,
-    [pickupId],
-  );
-  const selectedDestNode = useMemo(
-    () => CORRIDOR_NODES.find((node) => node.id === destinationId) ?? DEFAULT_DEST_NODE,
-    [destinationId],
-  );
-
   const activeTier = useMemo(
     () => FLEET_TIERS.find((tier) => tier.id === activeTierId) ?? FLEET_TIERS[1]!,
     [activeTierId],
@@ -291,8 +252,13 @@ export function LandingPageClient() {
             ) : (
               <BrandMark size="md" surface="graphite" priority />
             )}
-            <span className="truncate font-display text-lg font-semibold text-white">
-              {branding.companyName}
+            <span className="min-w-0 leading-tight">
+              <span className="block truncate font-display text-lg font-extrabold text-white">
+                {branding.companyName}
+              </span>
+              <Bdi ltr className="block text-[11px] font-semibold text-[#38BDF8]">
+                High Speed
+              </Bdi>
             </span>
           </Link>
 
@@ -300,31 +266,31 @@ export function LandingPageClient() {
             <Link
               href="/"
               aria-current="page"
-              className="inline-flex min-h-[44px] items-center rounded-control px-3 text-sm font-semibold text-white underline decoration-[#EA580C] decoration-2 underline-offset-8"
+              className="inline-flex min-h-[44px] items-center rounded-control px-3 text-sm font-bold text-white underline decoration-[#EA580C] decoration-2 underline-offset-8"
             >
               الرئيسية
             </Link>
             <Link
               href="/trips"
-              className="inline-flex min-h-[44px] items-center rounded-control px-3 text-sm font-medium text-[#CBD5E1] hover:bg-white/10 hover:text-white"
+              className="inline-flex min-h-[44px] items-center rounded-control px-3 text-sm font-semibold text-[#CBD5E1] hover:bg-white/10 hover:text-white"
             >
               الرحلات
             </Link>
             <Link
               href="/bookings"
-              className="inline-flex min-h-[44px] items-center rounded-control px-3 text-sm font-medium text-[#CBD5E1] hover:bg-white/10 hover:text-white"
+              className="inline-flex min-h-[44px] items-center rounded-control px-3 text-sm font-semibold text-[#CBD5E1] hover:bg-white/10 hover:text-white"
             >
               حجوزاتي
             </Link>
             <a
               href="#about-company"
-              className="inline-flex min-h-[44px] items-center rounded-control px-3 text-sm font-medium text-[#CBD5E1] hover:bg-white/10 hover:text-white"
+              className="inline-flex min-h-[44px] items-center rounded-control px-3 text-sm font-semibold text-[#CBD5E1] hover:bg-white/10 hover:text-white"
             >
               عن الشركة
             </a>
             <a
               href="#contact-footer"
-              className="inline-flex min-h-[44px] items-center rounded-control px-3 text-sm font-medium text-[#CBD5E1] hover:bg-white/10 hover:text-white"
+              className="inline-flex min-h-[44px] items-center rounded-control px-3 text-sm font-semibold text-[#CBD5E1] hover:bg-white/10 hover:text-white"
             >
               تواصل معنا
             </a>
@@ -334,7 +300,7 @@ export function LandingPageClient() {
             <div className="hidden items-center gap-2 md:flex">
               <Link
                 href="/book"
-                className="inline-flex min-h-[44px] items-center rounded-control bg-[#EA580C] px-4 text-sm font-semibold text-white hover:bg-[#C2410C]"
+                className="inline-flex min-h-[44px] items-center whitespace-nowrap rounded-control bg-[#EA580C] px-4 text-sm font-bold text-white hover:bg-[#C2410C]"
               >
                 حجز رحلة
               </Link>
@@ -342,7 +308,7 @@ export function LandingPageClient() {
                 <>
                   <Link
                     href={getDefaultRedirectPath(user.primaryRole)}
-                    className="inline-flex min-h-[44px] items-center rounded-control border border-white/25 bg-white/10 px-3 text-sm font-medium text-white hover:bg-white/20"
+                    className="inline-flex min-h-[44px] items-center rounded-control border border-white/25 bg-white/10 px-3 text-sm font-semibold text-white hover:bg-white/20"
                   >
                     <Bdi>{user.fullName}</Bdi>
                   </Link>
@@ -361,7 +327,7 @@ export function LandingPageClient() {
               ) : (
                 <Link
                   href="/login"
-                  className="inline-flex min-h-[44px] items-center rounded-control border border-white/25 bg-white/5 px-4 text-sm font-semibold text-white hover:bg-white/15"
+                  className="inline-flex min-h-[44px] items-center whitespace-nowrap rounded-control border border-white/25 bg-white/5 px-4 text-sm font-semibold text-white hover:bg-white/15"
                 >
                   تسجيل الدخول
                 </Link>
@@ -422,21 +388,21 @@ export function LandingPageClient() {
           <Link
             href="/trips"
             onClick={() => setMobileMenuOpen(false)}
-            className="inline-flex min-h-[48px] items-center text-2xl font-medium text-white hover:text-[#38BDF8]"
+            className="inline-flex min-h-[48px] items-center font-display text-2xl font-bold text-white hover:text-[#38BDF8]"
           >
             الرحلات
           </Link>
           <Link
             href="/book"
             onClick={() => setMobileMenuOpen(false)}
-            className="inline-flex min-h-[48px] items-center text-2xl font-medium text-white hover:text-[#38BDF8]"
+            className="inline-flex min-h-[48px] items-center font-display text-2xl font-bold text-white hover:text-[#38BDF8]"
           >
             احجز الآن
           </Link>
           <Link
             href="/bookings"
             onClick={() => setMobileMenuOpen(false)}
-            className="inline-flex min-h-[48px] items-center text-2xl font-medium text-white hover:text-[#38BDF8]"
+            className="inline-flex min-h-[48px] items-center font-display text-2xl font-bold text-white hover:text-[#38BDF8]"
           >
             حجوزاتي
           </Link>
@@ -444,7 +410,7 @@ export function LandingPageClient() {
             <Link
               href={getDefaultRedirectPath(user.primaryRole)}
               onClick={() => setMobileMenuOpen(false)}
-              className="inline-flex min-h-[48px] items-center text-xl font-medium text-[#38BDF8] underline"
+              className="inline-flex min-h-[48px] items-center text-xl font-bold text-[#38BDF8] underline"
             >
               <Bdi>{user.fullName}</Bdi>
             </Link>
@@ -452,7 +418,7 @@ export function LandingPageClient() {
             <Link
               href="/login"
               onClick={() => setMobileMenuOpen(false)}
-              className="inline-flex min-h-[48px] items-center text-2xl font-medium text-[#FB923C] underline"
+              className="inline-flex min-h-[48px] items-center font-display text-2xl font-bold text-[#FB923C] underline"
             >
               تسجيل الدخول
             </Link>
@@ -461,12 +427,12 @@ export function LandingPageClient() {
       </div>
 
       <main id="main-content">
-        {/* SECTION 1 — Scenic Navy Dusk Hero + Clean 4 Pillars */}
+        {/* SECTION 1 — Authoritative Hero Banner & 4 Feature Pillars */}
         <section
           aria-labelledby="landing-hero-title"
-          className="relative bg-[#0B1F3A] text-white"
+          className="relative flex min-h-[440px] flex-col justify-between bg-[#0B1F3A] text-white md:min-h-[500px]"
         >
-          {/* Bounded atmospheric fleet highway background */}
+          {/* Dusk Highway Fleet Visual */}
           <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
             <Image
               src="/hero-fleet.jpg"
@@ -474,13 +440,13 @@ export function LandingPageClient() {
               fill
               priority
               sizes="100vw"
-              className="object-cover object-[22%_center] sm:object-left"
+              className="object-cover object-[22%_45%] sm:object-left"
             />
             <div
               className="absolute inset-0"
               style={{
                 background:
-                  'linear-gradient(270deg, rgba(6, 14, 27, 0.94) 0%, rgba(11, 31, 58, 0.80) 45%, rgba(11, 31, 58, 0.25) 100%)',
+                  'linear-gradient(270deg, rgba(6, 14, 27, 0.94) 0%, rgba(11, 31, 58, 0.78) 46%, rgba(11, 31, 58, 0.22) 100%)',
               }}
             />
             <div
@@ -492,24 +458,24 @@ export function LandingPageClient() {
             />
           </div>
 
-          <div className="relative z-10 mx-auto max-w-6xl px-4 pb-16 pt-8 sm:px-6 md:pb-24 md:pt-12">
+          <div className="relative z-10 mx-auto flex w-full max-w-6xl flex-1 flex-col justify-between px-4 pb-16 pt-10 sm:px-6 md:pb-24 md:pt-14">
             <div data-hero-reveal className="max-w-xl space-y-4">
-              <p className="text-sm font-semibold text-[#38BDF8]">
+              <p className="font-display text-sm font-bold text-[#38BDF8] sm:text-base">
                 {branding.companyName}
               </p>
               <h1
                 id="landing-hero-title"
-                className="font-display text-[clamp(1.75rem,1.2rem+2.5vw,3rem)] font-semibold leading-[1.3] text-white"
+                className="font-display text-[clamp(2.25rem,1.4rem+3.4vw,3.75rem)] font-black leading-[1.2] text-white"
               >
                 توصّل إلى وجهتك
               </h1>
-              <p className="text-base leading-[1.6] text-[#E2E8F0]">
+              <p className="max-w-md text-base font-medium leading-[1.65] text-[#E2E8F0] sm:text-lg">
                 احجز رحلتك بسهولة بين محافظات مصر بمقاعد مريحة وأسعار مناسبة.
               </p>
-              <div className="pt-1">
+              <div className="pt-2">
                 <Link
                   href="/book"
-                  className="inline-flex min-h-[48px] items-center gap-2 rounded-control bg-[#EA580C] px-6 text-base font-semibold text-white shadow-floating hover:bg-[#C2410C]"
+                  className="inline-flex min-h-[50px] items-center gap-2 rounded-control bg-[#EA580C] px-7 text-base font-bold text-white shadow-floating hover:bg-[#C2410C]"
                 >
                   <span>احجز رحلتك الآن</span>
                   <DirectionalIcon icon={ArrowRight} directional size={18} />
@@ -517,19 +483,19 @@ export function LandingPageClient() {
               </div>
             </div>
 
-            {/* 4 Clean Hero Value Pillars above Search Bar */}
-            <div className="mt-8 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+            {/* 4 Hero Value Pillars above Floating Search Bar */}
+            <div className="mt-10 grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3">
               {HERO_PILLARS.map((pillar) => {
                 const Icon = pillar.icon;
                 return (
                   <div
                     key={pillar.label}
-                    className="flex items-center gap-2.5 rounded-card border border-white/15 bg-[#071426]/85 px-3.5 py-2.5 text-sm font-medium text-white"
+                    className="flex items-center gap-2.5 rounded-card border border-white/15 bg-[#071426]/85 px-3.5 py-3 text-xs font-bold text-white sm:text-sm"
                   >
-                    <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-control bg-[#1653A8]/60 text-[#38BDF8]">
-                      <Icon size={16} strokeWidth={1.75} aria-hidden="true" />
+                    <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-control bg-[#1653A8] text-white">
+                      <Icon size={16} strokeWidth={2} aria-hidden="true" />
                     </span>
-                    <span className="truncate">{pillar.label}</span>
+                    <span className="leading-snug">{pillar.label}</span>
                   </div>
                 );
               })}
@@ -538,19 +504,23 @@ export function LandingPageClient() {
         </section>
 
         {/* FLOATING OVERLAPPING WHITE BOOKING BAR */}
-        <div className="relative z-20 mx-auto -mt-10 max-w-6xl px-4 sm:px-6">
+        <div
+          data-corridor-pickup={pickupId}
+          data-corridor-destination={destinationId}
+          className="relative z-20 mx-auto -mt-10 max-w-6xl px-4 sm:-mt-12 sm:px-6"
+        >
           <section
             aria-label="البحث السريع عن رحلة"
             className="rounded-panel border border-[#0B1F3A]/12 bg-white shadow-floating"
           >
             <search className="block">
               <form onSubmit={handleQuickSearch}>
-                {/* Mode Selector Header Strip */}
-                <fieldset className="flex flex-wrap items-center gap-2 border-b border-[#0B1F3A]/10 bg-[#EFF4FA]/70 px-4 py-3 sm:px-5">
+                {/* Mode Selector Tabs Strip */}
+                <fieldset className="flex flex-wrap items-center justify-center gap-2 border-b border-[#0B1F3A]/10 bg-[#EFF4FA]/70 px-4 py-3 sm:justify-start sm:px-5">
                   <legend className="sr-only">نوع الحجز</legend>
                   <label
                     className={cn(
-                      'inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-control border px-4 text-sm font-semibold transition-colors duration-fast ease-standard',
+                      'inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-control border px-5 text-sm font-bold transition-colors duration-fast ease-standard',
                       bookingType === BookingType.SEAT
                         ? 'border-[#1653A8] bg-[#1653A8] text-white'
                         : 'border-[#0B1F3A]/15 bg-white text-[#0B1F3A] hover:border-[#1653A8]',
@@ -564,13 +534,13 @@ export function LandingPageClient() {
                       onChange={() => setBookingType(BookingType.SEAT)}
                       className="sr-only"
                     />
-                    <Ticket size={16} strokeWidth={1.75} aria-hidden="true" />
+                    <Ticket size={16} strokeWidth={2} aria-hidden="true" />
                     <span>حجز مقعد</span>
                   </label>
 
                   <label
                     className={cn(
-                      'inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-control border px-4 text-sm font-semibold transition-colors duration-fast ease-standard',
+                      'inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-control border px-5 text-sm font-bold transition-colors duration-fast ease-standard',
                       bookingType === BookingType.FULL_VEHICLE
                         ? 'border-[#0B1F3A] bg-[#0B1F3A] text-white'
                         : 'border-[#0B1F3A]/15 bg-white text-[#0B1F3A] hover:border-[#0B1F3A]',
@@ -584,7 +554,7 @@ export function LandingPageClient() {
                       onChange={() => setBookingType(BookingType.FULL_VEHICLE)}
                       className="sr-only"
                     />
-                    <Users size={16} strokeWidth={1.75} aria-hidden="true" />
+                    <Users size={16} strokeWidth={2} aria-hidden="true" />
                     <span>العربية بالكامل</span>
                   </label>
                 </fieldset>
@@ -592,16 +562,16 @@ export function LandingPageClient() {
                 {/* Horizontal Search Bar Fields */}
                 <div className="grid grid-cols-1 gap-3 p-4 sm:p-5 lg:grid-cols-12 lg:items-end">
                   <div className="flex min-w-0 flex-col gap-1.5 lg:col-span-3">
-                    <label htmlFor="landing-pickup" className="text-sm font-semibold text-[#0B1F3A]">
+                    <label htmlFor="landing-pickup" className="text-sm font-bold text-[#0B1F3A]">
                       من
                     </label>
                     <select
                       id="landing-pickup"
                       value={pickupId}
                       onChange={(event) => setPickupId(event.target.value)}
-                      className="min-h-[44px] w-full rounded-input border border-[#0B1F3A]/20 bg-[#F8FAFC] px-3 text-sm font-medium text-[#0B1F3A] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1653A8]"
+                      className="min-h-[44px] w-full rounded-input border border-[#0B1F3A]/20 bg-[#F8FAFC] px-3 text-sm font-semibold text-[#0B1F3A] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1653A8]"
                     >
-                      {CORRIDOR_NODES.map((preset) => (
+                      {CAIRO_PRESETS.map((preset) => (
                         <option key={preset.id} value={preset.id}>
                           {preset.nameAr}
                         </option>
@@ -616,21 +586,21 @@ export function LandingPageClient() {
                       aria-label="تبديل محطة الانطلاق والوجهة"
                       className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-input border border-[#0B1F3A]/15 bg-[#EFF4FA] text-[#1653A8] hover:bg-[#DBEAFE]"
                     >
-                      <ArrowLeftRight size={17} strokeWidth={1.75} aria-hidden="true" />
+                      <ArrowLeftRight size={17} strokeWidth={2} aria-hidden="true" />
                     </button>
                   </div>
 
                   <div className="flex min-w-0 flex-col gap-1.5 lg:col-span-3">
-                    <label htmlFor="landing-destination" className="text-sm font-semibold text-[#0B1F3A]">
+                    <label htmlFor="landing-destination" className="text-sm font-bold text-[#0B1F3A]">
                       إلى
                     </label>
                     <select
                       id="landing-destination"
                       value={destinationId}
                       onChange={(event) => setDestinationId(event.target.value)}
-                      className="min-h-[44px] w-full rounded-input border border-[#0B1F3A]/20 bg-[#F8FAFC] px-3 text-sm font-medium text-[#0B1F3A] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1653A8]"
+                      className="min-h-[44px] w-full rounded-input border border-[#0B1F3A]/20 bg-[#F8FAFC] px-3 text-sm font-semibold text-[#0B1F3A] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1653A8]"
                     >
-                      {CORRIDOR_NODES.map((preset) => (
+                      {CAIRO_PRESETS.map((preset) => (
                         <option key={preset.id} value={preset.id}>
                           {preset.nameAr}
                         </option>
@@ -639,7 +609,7 @@ export function LandingPageClient() {
                   </div>
 
                   <div className="flex min-w-0 flex-col gap-1.5 lg:col-span-2">
-                    <label htmlFor="landing-travel-date" className="text-sm font-semibold text-[#0B1F3A]">
+                    <label htmlFor="landing-travel-date" className="text-sm font-bold text-[#0B1F3A]">
                       تاريخ السفر
                     </label>
                     <input
@@ -648,12 +618,12 @@ export function LandingPageClient() {
                       min={todayCairo}
                       value={travelDate}
                       onChange={(event) => setTravelDate(event.target.value)}
-                      className="min-h-[44px] w-full rounded-input border border-[#0B1F3A]/20 bg-[#F8FAFC] px-3 font-mono text-sm text-[#0B1F3A] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1653A8]"
+                      className="min-h-[44px] w-full rounded-input border border-[#0B1F3A]/20 bg-[#F8FAFC] px-3 font-mono text-sm font-semibold text-[#0B1F3A] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1653A8]"
                     />
                   </div>
 
                   <div className="flex min-w-0 flex-col gap-1.5 lg:col-span-1">
-                    <label htmlFor="landing-seat-count" className="text-sm font-semibold text-[#0B1F3A]">
+                    <label htmlFor="landing-seat-count" className="text-sm font-bold text-[#0B1F3A]">
                       عدد المقاعد
                     </label>
                     <input
@@ -667,7 +637,7 @@ export function LandingPageClient() {
                         const nextVal = Number(event.target.value);
                         setSeatCount(Number.isFinite(nextVal) ? Math.max(1, Math.min(14, nextVal)) : 1);
                       }}
-                      className="min-h-[44px] w-full rounded-input border border-[#0B1F3A]/20 bg-[#F8FAFC] px-3 font-mono text-sm tabular-nums text-[#0B1F3A] disabled:opacity-50"
+                      className="min-h-[44px] w-full rounded-input border border-[#0B1F3A]/20 bg-[#F8FAFC] px-3 font-mono text-sm font-bold tabular-nums text-[#0B1F3A] disabled:opacity-50"
                     />
                   </div>
 
@@ -675,10 +645,10 @@ export function LandingPageClient() {
                     <Button
                       type="submit"
                       size="lg"
-                      className="w-full bg-[#EA580C] text-white hover:bg-[#C2410C]"
+                      className="w-full whitespace-nowrap bg-[#EA580C] font-bold text-white hover:bg-[#C2410C]"
                     >
-                      <Search size={17} strokeWidth={1.75} aria-hidden="true" />
-                      <span>ابحث واحجز الآن</span>
+                      <Search size={17} strokeWidth={2} aria-hidden="true" />
+                      <span>بحث عن الرحلات</span>
                     </Button>
                   </div>
                 </div>
@@ -687,21 +657,24 @@ export function LandingPageClient() {
           </section>
         </div>
 
-        {/* SECTION 2 — Live Schedule + Interactive Corridor Map */}
-        <section className="mx-auto grid max-w-6xl items-start gap-6 px-4 py-8 sm:px-6 sm:py-10 lg:grid-cols-12">
-          {/* Today's Available Trips */}
+        {/* SECTION 2 — Map-Free Live Schedule + Bold Fleet Showcase */}
+        <section className="mx-auto grid max-w-6xl items-start gap-6 px-4 py-10 sm:px-6 sm:py-12 lg:grid-cols-12">
+          {/* Today's Available Trips (Primary Wide Column) */}
           <section
             id="fixed-routes-runway"
             aria-labelledby="fixed-routes-heading"
-            className="rounded-panel border border-[#0B1F3A]/12 bg-white p-4 shadow-card sm:p-5 lg:col-span-7"
+            className="rounded-panel border border-[#0B1F3A]/12 bg-white p-5 shadow-card sm:p-6 lg:col-span-7"
           >
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <h2 id="fixed-routes-heading" className="text-base font-semibold text-[#0B1F3A]">
+            <div className="mb-4 flex items-center justify-between gap-2">
+              <h2
+                id="fixed-routes-heading"
+                className="font-display text-xl font-extrabold text-[#0B1F3A]"
+              >
                 المواعيد المتاحة اليوم
               </h2>
               <Link
                 href="/trips"
-                className="inline-flex min-h-[44px] items-center gap-1 text-sm font-medium text-[#1653A8] hover:underline"
+                className="inline-flex min-h-[44px] items-center gap-1 text-sm font-bold text-[#1653A8] hover:underline"
               >
                 <span>عرض الكل</span>
                 <DirectionalIcon icon={ArrowRight} directional size={15} />
@@ -709,12 +682,12 @@ export function LandingPageClient() {
             </div>
 
             {!scheduleLoaded ? (
-              <div className="space-y-2" aria-busy="true" aria-label="جارٍ التحميل">
-                <SkeletonBlock className="h-14 w-full" />
-                <SkeletonBlock className="h-14 w-full" />
+              <div className="space-y-2.5" aria-busy="true" aria-label="جارٍ التحميل">
+                <SkeletonBlock className="h-16 w-full" />
+                <SkeletonBlock className="h-16 w-full" />
               </div>
             ) : trips.length > 0 ? (
-              <div className="flex flex-col gap-2.5">
+              <div className="flex flex-col gap-3">
                 {trips.slice(0, 4).map((trip) => {
                   const isOpenForBooking =
                     trip.availableSeats > 0 &&
@@ -726,23 +699,23 @@ export function LandingPageClient() {
                   return (
                     <article
                       key={trip.id}
-                      className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-[#0B1F3A]/10 bg-[#F8FAFC] p-3"
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-[#0B1F3A]/10 bg-[#F8FAFC] p-3.5"
                     >
                       <div className="min-w-0">
-                        <h3 className="text-sm font-semibold text-[#0B1F3A]">
+                        <h3 className="font-display text-base font-bold text-[#0B1F3A]">
                           <Bdi>{trip.route?.nameAr ?? `${trip.originNameAr} — ${trip.destinationNameAr}`}</Bdi>
                         </h3>
-                        <div className="mt-1 flex flex-wrap items-center gap-3 text-[13px] text-[#475569]">
+                        <div className="mt-1.5 flex flex-wrap items-center gap-3 text-[13px] font-medium text-[#334155]">
                           <span className="inline-flex items-center gap-1">
-                            <CalendarClock size={14} strokeWidth={1.5} aria-hidden="true" />
-                            <Bdi ltr mono className="tabular-nums">
+                            <CalendarClock size={14} strokeWidth={1.75} aria-hidden="true" />
+                            <Bdi ltr mono className="font-semibold tabular-nums">
                               {formatCairoDateTime(trip.scheduledDepartureAt)}
                             </Bdi>
                           </span>
-                          <Bdi mono ltr className="font-semibold text-[#1653A8] tabular-nums">
+                          <Bdi mono ltr className="font-bold text-[#1653A8] tabular-nums">
                             {formatEgpCurrency(trip.seatPrice)}
                           </Bdi>
-                          <span>
+                          <span className="font-semibold text-[#0B1F3A]">
                             {trip.availableSeats > 0
                               ? `متبقي ${trip.availableSeats}`
                               : 'مكتملة المقاعد'}
@@ -754,13 +727,13 @@ export function LandingPageClient() {
                         <Link
                           href={`/book?mode=FIXED_ROUTE&routeId=${trip.routeId ?? ''}&tripId=${trip.id}`}
                           aria-label={`احجز ${trip.route?.nameAr ?? trip.originNameAr}`}
-                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-control bg-[#EA580C] px-4 text-sm font-medium text-white hover:bg-[#C2410C]"
+                          className="inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-control bg-[#EA580C] px-4 text-sm font-bold text-white hover:bg-[#C2410C]"
                         >
                           <span>احجز</span>
                           <DirectionalIcon icon={ArrowRight} directional size={15} />
                         </Link>
                       ) : (
-                        <span className="inline-flex min-h-[44px] items-center rounded-control border border-[#0B1F3A]/15 px-3 text-xs text-[#64748B]">
+                        <span className="inline-flex min-h-[44px] items-center rounded-control border border-[#0B1F3A]/15 px-3 text-xs font-semibold text-[#64748B]">
                           مكتملة
                         </span>
                       )}
@@ -769,9 +742,9 @@ export function LandingPageClient() {
                 })}
               </div>
             ) : (
-              <div className="flex flex-col items-start justify-between gap-3 rounded-card border border-[#0B1F3A]/10 bg-[#F8FAFC] p-4 sm:flex-row sm:items-center">
-                <div className="space-y-1">
-                  <p className="text-sm font-semibold text-[#0B1F3A]">
+              <div className="flex flex-col items-start justify-between gap-4 rounded-card border border-[#0B1F3A]/10 bg-[#F8FAFC] p-5 sm:flex-row sm:items-center">
+                <div className="space-y-1.5">
+                  <p className="font-display text-base font-bold text-[#0B1F3A]">
                     لا توجد رحلات مجدولة حاليًا
                   </p>
                   {routes.length > 0 ? (
@@ -779,10 +752,10 @@ export function LandingPageClient() {
                       {routes.slice(0, 3).map((route) => (
                         <span
                           key={route.id}
-                          className="inline-flex items-center gap-1.5 rounded-tag border border-[#0B1F3A]/10 bg-white px-2.5 py-1 text-xs font-medium text-[#0B1F3A]"
+                          className="inline-flex items-center gap-1.5 rounded-tag border border-[#0B1F3A]/10 bg-white px-2.5 py-1 text-xs font-semibold text-[#0B1F3A]"
                         >
                           <span>{route.nameAr}</span>
-                          <Bdi mono ltr className="text-[#1653A8]">
+                          <Bdi mono ltr className="font-bold text-[#1653A8]">
                             {formatEgpCurrency(route.seatPrice)}
                           </Bdi>
                         </span>
@@ -792,7 +765,7 @@ export function LandingPageClient() {
                 </div>
                 <Link
                   href="/trips"
-                  className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-control bg-[#1653A8] px-4 text-sm font-medium text-white hover:bg-[#0B1F3A]"
+                  className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-control bg-[#1653A8] px-4 text-sm font-bold text-white hover:bg-[#0B1F3A]"
                 >
                   <span>عرض الخطوط</span>
                   <DirectionalIcon icon={ArrowRight} directional size={15} />
@@ -801,110 +774,70 @@ export function LandingPageClient() {
             )}
           </section>
 
-          {/* Interactive Corridor Map Preview */}
-          <div
-            data-corridor-pickup={pickupId}
-            data-corridor-destination={destinationId}
-            className="rounded-panel border border-[#0B1F3A]/15 bg-[#0B1F3A] p-4 text-white shadow-panel sm:p-5 lg:col-span-5"
-          >
-            <div className="mb-3 flex items-center justify-between gap-2 text-xs font-medium text-[#CBD5E1]">
-              <span className="inline-flex items-center gap-1.5 text-white">
-                <MapPin size={15} strokeWidth={1.75} className="text-[#38BDF8]" aria-hidden="true" />
-                <span>خريطة المحاور</span>
-              </span>
-              <Bdi mono ltr className="text-[#38BDF8]">
-                {selectedPickupNode.code} → {selectedDestNode.code}
-              </Bdi>
+          {/* Company Typography Spotlight Card (Replaces Map Box) */}
+          <aside className="rounded-panel border border-[#0B1F3A]/15 bg-[#0B1F3A] p-6 text-white shadow-panel lg:col-span-5">
+            <div className="flex items-center gap-3">
+              <BrandMark size="md" surface="graphite" />
+              <div>
+                <p className="font-display text-base font-extrabold text-white">
+                  {branding.companyName}
+                </p>
+                <Bdi ltr className="text-xs font-semibold text-[#38BDF8]">
+                  High Speed Transportation
+                </Bdi>
+              </div>
             </div>
 
-            <svg
-              role="img"
-              aria-label="مخطط مسار القاهرة"
-              viewBox={`0 0 ${MAP_VIEWBOX_WIDTH} ${MAP_VIEWBOX_HEIGHT}`}
-              className="h-44 w-full rounded-control border border-white/15 bg-[#071426] sm:h-48"
-            >
-              <polyline
-                points={NILE_POINTS}
-                fill="none"
-                stroke="rgba(56, 189, 248, 0.25)"
-                strokeWidth={5}
-                strokeLinecap="round"
-              />
-              <polygon
-                points={RING_POINTS}
-                fill="none"
-                stroke="rgba(226, 232, 240, 0.18)"
-                strokeWidth={1.5}
-                strokeDasharray="6 6"
-              />
-              <line
-                x1={selectedPickupNode.point.x}
-                y1={selectedPickupNode.point.y}
-                x2={selectedDestNode.point.x}
-                y2={selectedDestNode.point.y}
-                stroke="#EA580C"
-                strokeWidth={3}
-                strokeLinecap="round"
-              />
-              {CORRIDOR_NODES.map((node) => {
-                const isPickup = node.id === selectedPickupNode.id;
-                const isDest = node.id === selectedDestNode.id;
-                const showLabel = isPickup || isDest || SPACED_ANCHOR_CODES.has(node.code);
+            <h2 className="mt-5 font-display text-2xl font-black leading-[1.35] text-white">
+              منصة النقل الذكية لشركات المواصلات في مصر
+            </h2>
 
-                return (
-                  <g key={node.id}>
-                    <circle
-                      cx={node.point.x}
-                      cy={node.point.y}
-                      r={isPickup ? 7 : isDest ? 6.5 : 3.5}
-                      fill={isPickup ? '#38BDF8' : isDest ? '#EA580C' : '#94A3B8'}
-                      stroke="#FFFFFF"
-                      strokeWidth={isPickup || isDest ? 2 : 1}
-                    />
-                    {showLabel ? (
-                      <text
-                        x={node.point.x}
-                        y={node.point.y - (isPickup || isDest ? 12 : 8)}
-                        textAnchor="middle"
-                        fill={isPickup || isDest ? '#FFFFFF' : '#CBD5E1'}
-                        fontSize={isPickup || isDest ? 10.5 : 9}
-                        fontWeight={isPickup || isDest ? 700 : 500}
-                      >
-                        {node.nameAr}
-                      </text>
-                    ) : null}
-                  </g>
-                );
-              })}
-            </svg>
+            <ul className="mt-5 space-y-2.5 text-sm font-medium text-[#CBD5E1]">
+              <li className="flex items-center gap-2.5">
+                <Check size={16} strokeWidth={2.5} className="shrink-0 text-[#EA580C]" aria-hidden="true" />
+                <span>حجز فوري للمقاعد أو العربية بالكامل</span>
+              </li>
+              <li className="flex items-center gap-2.5">
+                <Check size={16} strokeWidth={2.5} className="shrink-0 text-[#38BDF8]" aria-hidden="true" />
+                <span>تأكيد مباشر للرحلات ومتابعة حالة الدفع</span>
+              </li>
+              <li className="flex items-center gap-2.5">
+                <Check size={16} strokeWidth={2.5} className="shrink-0 text-[#38BDF8]" aria-hidden="true" />
+                <span>إدارة منتظمة للأسطول والسائقين</span>
+              </li>
+            </ul>
 
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[#CBD5E1]">
-              <span>
-                <strong className="font-semibold text-white">
-                  <Bdi>{selectedPickupNode.nameAr}</Bdi>
-                </strong>{' '}
-                ←{' '}
-                <strong className="font-semibold text-white">
-                  <Bdi>{selectedDestNode.nameAr}</Bdi>
-                </strong>
-              </span>
-              <Bdi mono ltr className="text-[12px] text-[#93C5FD]">
-                EGP
-              </Bdi>
+            <div className="mt-6 flex flex-wrap gap-2.5">
+              <Link
+                href="/book"
+                className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-control bg-[#EA580C] px-4 text-sm font-bold text-white hover:bg-[#C2410C]"
+              >
+                <span>ابدأ الحجز</span>
+                <DirectionalIcon icon={ArrowRight} directional size={16} />
+              </Link>
+              <Link
+                href="/bookings"
+                className="inline-flex min-h-[44px] items-center justify-center whitespace-nowrap rounded-control border border-white/25 bg-white/10 px-4 text-sm font-semibold text-white hover:bg-white/20"
+              >
+                حجوزاتي
+              </Link>
             </div>
-          </div>
+          </aside>
         </section>
 
-        {/* SECTION 3 — About Company & Fleet Tiers + Bottom Capability Strip */}
+        {/* SECTION 3 — About Company & Interactive Fleet Tiers */}
         <section
           id="about-company"
           aria-labelledby="fleet-tiers-heading"
-          className="border-t border-[#0B1F3A]/10 bg-white py-8 sm:py-10"
+          className="border-t border-[#0B1F3A]/10 bg-white py-10 sm:py-12"
         >
           <div className="mx-auto max-w-6xl px-4 sm:px-6">
             <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
               <div>
-                <h2 id="fleet-tiers-heading" className="text-lg font-semibold text-[#0B1F3A]">
+                <h2
+                  id="fleet-tiers-heading"
+                  className="font-display text-xl font-extrabold text-[#0B1F3A] sm:text-2xl"
+                >
                   فئات الأسطول المتاحة
                 </h2>
               </div>
@@ -931,7 +864,7 @@ export function LandingPageClient() {
                       onClick={() => setActiveTierId(tier.id)}
                       onKeyDown={(event) => handleTierKeyDown(event, index)}
                       className={cn(
-                        'min-h-[44px] shrink-0 border-b-2 px-3 py-2 text-sm font-medium transition-colors duration-fast ease-standard',
+                        'min-h-[44px] shrink-0 border-b-2 px-4 py-2 text-sm font-bold transition-colors duration-fast ease-standard',
                         selected
                           ? 'border-[#1653A8] text-[#1653A8]'
                           : 'border-transparent text-[#475569] hover:text-[#0B1F3A]',
@@ -948,23 +881,25 @@ export function LandingPageClient() {
               role="tabpanel"
               id={`tier-panel-${activeTier.id}`}
               aria-labelledby={`tier-tab-${activeTier.id}`}
-              className="mt-4 flex flex-col justify-between gap-4 rounded-panel border border-[#0B1F3A]/12 bg-[#F8FAFC] p-5 sm:flex-row sm:items-center"
+              className="mt-5 flex flex-col justify-between gap-4 rounded-panel border border-[#0B1F3A]/12 bg-[#F8FAFC] p-5 sm:flex-row sm:items-center"
             >
               <div className="space-y-1.5">
                 <div className="flex flex-wrap items-center gap-3">
-                  <Bus size={18} strokeWidth={1.75} className="text-[#1653A8]" aria-hidden="true" />
-                  <h3 className="text-base font-semibold text-[#0B1F3A]">{activeTier.label}</h3>
-                  <span className="inline-flex items-center gap-1 rounded-tag border border-[#0B1F3A]/10 bg-white px-2.5 py-0.5 text-xs font-medium text-[#0B1F3A]">
-                    <Users size={13} strokeWidth={1.5} aria-hidden="true" />
+                  <Bus size={20} strokeWidth={2} className="text-[#1653A8]" aria-hidden="true" />
+                  <h3 className="font-display text-lg font-extrabold text-[#0B1F3A]">
+                    {activeTier.label}
+                  </h3>
+                  <span className="inline-flex items-center gap-1 rounded-tag border border-[#0B1F3A]/10 bg-white px-2.5 py-0.5 text-xs font-bold text-[#0B1F3A]">
+                    <Users size={13} strokeWidth={1.75} aria-hidden="true" />
                     <Bdi mono ltr>{activeTier.capacitySeats} مقاعد</Bdi>
                   </span>
                 </div>
-                <p className="text-sm text-[#475569]">{activeTier.summary}</p>
+                <p className="text-sm font-medium text-[#475569]">{activeTier.summary}</p>
               </div>
 
               <Link
                 href={`/book?mode=FIXED_ROUTE&bookingType=${activeTier.bookingType}`}
-                className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-control bg-[#EA580C] px-5 text-sm font-medium text-white hover:bg-[#C2410C]"
+                className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-control bg-[#EA580C] px-6 text-sm font-bold text-white hover:bg-[#C2410C]"
               >
                 <span>احجز الآن</span>
                 <DirectionalIcon icon={ArrowRight} directional size={16} />
@@ -978,9 +913,9 @@ export function LandingPageClient() {
                 return (
                   <div
                     key={cap.label}
-                    className="flex items-center gap-2.5 rounded-card border border-[#0B1F3A]/10 bg-[#EFF4FA]/60 px-3 py-2.5 text-xs font-medium text-[#0B1F3A]"
+                    className="flex items-center gap-2.5 rounded-card border border-[#0B1F3A]/10 bg-[#EFF4FA]/70 px-3 py-3 text-xs font-bold text-[#0B1F3A]"
                   >
-                    <Icon size={16} strokeWidth={1.75} className="shrink-0 text-[#1653A8]" aria-hidden="true" />
+                    <Icon size={16} strokeWidth={2} className="shrink-0 text-[#1653A8]" aria-hidden="true" />
                     <span>{cap.label}</span>
                   </div>
                 );
@@ -999,7 +934,7 @@ export function LandingPageClient() {
           <div className="space-y-2 md:col-span-5">
             <div className="flex items-center gap-2.5">
               <BrandMark size="sm" surface="graphite" />
-              <span className="font-display text-base font-semibold text-white">
+              <span className="font-display text-base font-extrabold text-white">
                 {branding.companyName}
               </span>
             </div>
@@ -1028,16 +963,16 @@ export function LandingPageClient() {
           </div>
 
           <nav aria-label="روابط الركاب" className="flex flex-wrap items-center gap-4 md:col-span-4">
-            <Link href="/book" className="inline-flex min-h-[44px] items-center text-[#CBD5E1] hover:text-white">
+            <Link href="/book" className="inline-flex min-h-[44px] items-center font-semibold text-[#CBD5E1] hover:text-white">
               احجز رحلة
             </Link>
-            <Link href="/trips" className="inline-flex min-h-[44px] items-center text-[#CBD5E1] hover:text-white">
+            <Link href="/trips" className="inline-flex min-h-[44px] items-center font-semibold text-[#CBD5E1] hover:text-white">
               الخطوط
             </Link>
-            <Link href="/bookings" className="inline-flex min-h-[44px] items-center text-[#CBD5E1] hover:text-white">
+            <Link href="/bookings" className="inline-flex min-h-[44px] items-center font-semibold text-[#CBD5E1] hover:text-white">
               حجوزاتي
             </Link>
-            <Link href="/login" className="inline-flex min-h-[44px] items-center text-[#CBD5E1] hover:text-white">
+            <Link href="/login" className="inline-flex min-h-[44px] items-center font-semibold text-[#CBD5E1] hover:text-white">
               دخول الركاب
             </Link>
           </nav>
@@ -1064,28 +999,28 @@ export function LandingPageClient() {
         <Link
           href="/"
           aria-current="page"
-          className="flex min-h-[52px] flex-col items-center justify-center gap-0.5 text-xs font-semibold text-[#1653A8]"
+          className="flex min-h-[52px] flex-col items-center justify-center gap-0.5 text-xs font-bold text-[#1653A8]"
         >
-          <Home size={18} strokeWidth={1.75} aria-hidden="true" />
+          <Home size={18} strokeWidth={2} aria-hidden="true" />
           <span>الرئيسية</span>
         </Link>
         <Link
           href="/trips"
-          className="flex min-h-[52px] flex-col items-center justify-center gap-0.5 text-xs font-medium text-[#475569] hover:text-[#1653A8]"
+          className="flex min-h-[52px] flex-col items-center justify-center gap-0.5 text-xs font-semibold text-[#475569] hover:text-[#1653A8]"
         >
           <Bus size={18} strokeWidth={1.75} aria-hidden="true" />
           <span>الرحلات</span>
         </Link>
         <Link
           href="/book"
-          className="flex min-h-[52px] flex-col items-center justify-center gap-0.5 text-xs font-semibold text-[#EA580C]"
+          className="flex min-h-[52px] flex-col items-center justify-center gap-0.5 text-xs font-bold text-[#EA580C]"
         >
-          <Ticket size={18} strokeWidth={1.75} aria-hidden="true" />
+          <Ticket size={18} strokeWidth={2} aria-hidden="true" />
           <span>احجز</span>
         </Link>
         <Link
           href="/bookings"
-          className="flex min-h-[52px] flex-col items-center justify-center gap-0.5 text-xs font-medium text-[#475569] hover:text-[#1653A8]"
+          className="flex min-h-[52px] flex-col items-center justify-center gap-0.5 text-xs font-semibold text-[#475569] hover:text-[#1653A8]"
         >
           <CalendarClock size={18} strokeWidth={1.75} aria-hidden="true" />
           <span>حجوزاتي</span>

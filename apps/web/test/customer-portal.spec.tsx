@@ -418,7 +418,7 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
     const seatInput = screen.getByLabelText(/عدد المقاعد/);
     expect(seatInput).toBeDisabled();
 
-    fireEvent.click(screen.getByRole('button', { name: /ابحث واحجز الآن/ }));
+    fireEvent.click(screen.getByRole('button', { name: /بحث عن الرحلات/ }));
     expect(pushMock).toHaveBeenCalledWith(expect.stringMatching(/^\/book\?/));
     expect(pushMock.mock.calls[0]?.[0]).toContain('bookingType=FULL_VEHICLE');
   });

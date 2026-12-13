@@ -39,7 +39,7 @@ describe('Task 4 — Honed Concrete & Transit Emerald Design System & Primitives
 
     const fontsTs = fs.readFileSync(path.join(webRoot, 'src', 'lib', 'fonts.ts'), 'utf8');
     expect(fontsTs).toContain('Noto_Kufi_Arabic');
-    expect(fontsTs).toContain("weight: ['400', '600']");
+    expect(fontsTs).toContain("'700'");
 
     const layoutTsx = fs.readFileSync(path.join(webRoot, 'src', 'app', 'layout.tsx'), 'utf8');
     expect(layoutTsx).toContain('notoKufiArabic.variable');

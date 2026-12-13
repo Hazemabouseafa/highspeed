@@ -7,14 +7,13 @@ import {
 
 export const notoKufiArabic = Noto_Kufi_Arabic({
   subsets: ['arabic', 'latin'],
-  weight: ['400', '600'],
   variable: '--font-next-display',
   display: 'swap',
 });
 
 export const ibmPlexSansArabic = IBM_Plex_Sans_Arabic({
   subsets: ['arabic', 'latin'],
-  weight: ['400', '500', '600'],
+  weight: ['400', '500', '600', '700'],
   variable: '--font-next-sans-ar',
   display: 'swap',
 });
