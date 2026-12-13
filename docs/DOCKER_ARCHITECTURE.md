@@ -108,7 +108,7 @@ All three application Dockerfiles (`web`, `api`, `worker`) enforce the following
 | **DB/Redis Ports** | `127.0.0.1:5432:5432`, `127.0.0.1:6379:6379` | **Zero host ports** (strictly internal on `fleet_internal`) |
 | **App Services** | Under `profiles: ["full"]` (local `pnpm dev` uses host processes) | Always started (`api`, `worker`, `web`, `nginx` `expose: ["80"]`) |
 | **Volumes** | `postgres_dev_data`, `redis_dev_data`, `uploads_dev_data` | `postgres_data`, `redis_data`, `uploads_data`, `secrets_data`, `api_secrets_data` |
-| **GPS Default** | `GPS_PROVIDER=${GPS_PROVIDER:-mock}` | `GPS_PROVIDER=${GPS_PROVIDER:-itrack}` (`mock` rejected by predeploy + runtime guards) |
+| **GPS Default** | `GPS_PROVIDER=${GPS_PROVIDER:-mock}` | `GPS_PROVIDER=${GPS_PROVIDER:-manual}` (`manual` out of the box; `itrack` optional later; `mock` rejected by predeploy + runtime guards) |
 | **Security Opts** | Standard dev containers | `read_only: true`, `no-new-privileges:true`, `tmpfs: /tmp` |
 
 ### Startup Dependency Chain in `docker-compose.yml` / `docker-compose.prod.yml`

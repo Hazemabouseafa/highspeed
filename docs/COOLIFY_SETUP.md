@@ -66,7 +66,7 @@ In Coolify UI:
 - `DEFAULT_LOCALE=ar`
 - `COOKIE_SECURE=true`
 - `RUN_MIGRATIONS_ON_BOOT=true`
-- `GPS_PROVIDER=itrack`
+- `GPS_PROVIDER=manual` *(recommended default — runs Manual Operations Mode cleanly with zero external iTrack API keys; switch to `GPS_PROVIDER=itrack` only after supplying vendor credentials)*
 - `ONLINE_PAYMENT_PROVIDER=none` (until a live gateway adapter is enabled)
 
 ---

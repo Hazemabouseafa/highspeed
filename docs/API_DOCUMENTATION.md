@@ -80,6 +80,7 @@ Every HTTP route runs through: `ThrottlerGuard -> JwtAuthGuard -> RolesGuard -> 
 | `PATCH` | `/api/v1/admin/drivers/:id` | `ADMIN` | `drivers:manage` | Updates driver/user status; `ARCHIVED` closes active vehicle assignment & revokes sessions. |
 | `GET` | `/api/v1/driver/me` | `DRIVER` | `driver:self:read` | Authenticated driver's own profile (`OwnershipService` self-scoped). |
 | `GET` | `/api/v1/driver/me/vehicle` | `DRIVER` | `driver:self:vehicle:read` | Currently assigned `Vehicle` (`vehicle: null` if unassigned). |
+| `PATCH` | `/api/v1/driver/me/vehicle/location` | `DRIVER` | `driver:self:vehicle:update` | Body: `{ hubCode }` OR `{ useDeviceGps: true, latitude, longitude, accuracyMeters? }`. Updates own active `Trip` or standing `VehicleAssignment` vehicle (`MANUAL_DRIVER`). |
 
 ### 4.2 Vehicles & Assignments (`/api/v1/admin/vehicles`)
 | Method | Path | Role | Permissions | Query / Body & Behavior |
@@ -88,6 +89,7 @@ Every HTTP route runs through: `ThrottlerGuard -> JwtAuthGuard -> RolesGuard -> 
 | `POST` | `/api/v1/admin/vehicles` | `ADMIN` | `vehicles:manage` | Body: `{ plateNumber, fleetCode, make, model, modelYear?, color?, vehicleType, seatCapacity (1..100), status? }`. |
 | `GET` | `/api/v1/admin/vehicles/:id` | `ADMIN` | `vehicles:read` | Vehicle detail with `currentAssignment`. |
 | `PATCH` | `/api/v1/admin/vehicles/:id` | `ADMIN` | `vehicles:manage` | Updates vehicle or soft-archives (`status: 'ARCHIVED'`, closing active assignment). |
+| `PATCH` | `/api/v1/admin/vehicles/:id/manual-location` | `ADMIN` | `vehicles:manage` | Body: `{ latitude, longitude, zoneNameAr?, markActive?, isManualDispatchEnabled?, notes? }` OR `{ clearLocation: true, notes? }`. Persists `MANUAL_ADMIN` fix + `AuditLog` (`200`). |
 | `POST` | `/api/v1/admin/vehicles/:id/assign-driver` | `ADMIN` | `vehicles:manage` | Body: `{ driverId, notes? }`. Transactional swap (`200`). |
 | `POST` | `/api/v1/admin/vehicles/:id/unassign-driver` | `ADMIN` | `vehicles:manage` | Body: `{ reason? }`. Closes current `VehicleAssignment` (`200`). |
 | `GET` | `/api/v1/admin/vehicles/:id/assignments` | `ADMIN` | `vehicles:read` | Query: `page`, `limit`. Historical & current assignments. |

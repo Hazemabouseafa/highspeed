@@ -35,8 +35,8 @@
 
 ## 3. GPS (`iTrack`), Google Maps & Payments Configuration (`Pending Staging/VPS Execution`)
 
-- [ ] **Pending Staging/VPS Execution:** `GPS_PROVIDER=itrack` (and `ALLOW_MOCK_GPS_IN_PRODUCTION` is unset or `false`).
-- [ ] **Pending Staging/VPS Execution:** Official iTrack vendor documentation and production credentials (`ITRACK_BASE_URL`, `ITRACK_AUTH_MODE`, `ITRACK_API_KEY` or `ITRACK_USERNAME`/`ITRACK_PASSWORD`, `ITRACK_WEBHOOK_SECRET`) are configured and live `ITrackGpsAdapter` implementation satisfies all 10 contract items in [`docs/ITRACK_INTEGRATION_CONTRACT.md`](./ITRACK_INTEGRATION_CONTRACT.md#5-missing-vendor-specifications-required-before-live-itrack-implementation).
+- [ ] **Pending Staging/VPS Execution:** `GPS_PROVIDER=manual` (recommended manual operations default; zero external GPS hardware required) **or** `GPS_PROVIDER=itrack` when vendor credentials are active (`ALLOW_MOCK_GPS_IN_PRODUCTION` must stay unset or `false`).
+- [ ] **Optional / Only if `GPS_PROVIDER=itrack`:** Official iTrack vendor documentation and production credentials (`ITRACK_BASE_URL`, `ITRACK_AUTH_MODE`, `ITRACK_API_KEY` or `ITRACK_USERNAME`/`ITRACK_PASSWORD`, `ITRACK_WEBHOOK_SECRET`) are configured and live `ITrackGpsAdapter` implementation satisfies all 10 contract items in [`docs/ITRACK_INTEGRATION_CONTRACT.md`](./ITRACK_INTEGRATION_CONTRACT.md#5-missing-vendor-specifications-required-before-live-itrack-implementation).
 - [ ] **Pending Staging/VPS Execution:** `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` is HTTP-referrer restricted to the production domain(s) and `GOOGLE_MAPS_SERVER_API_KEY` is VPS-IP restricted (Routes API enabled, billing alert configured).
 - [ ] **Pending Staging/VPS Execution:** Payment gateway configured:
   - If Cash-only launch: `ONLINE_PAYMENT_PROVIDER=none` verified (`CASH` bookings/collection succeed; `ONLINE` cleanly returns `503 PAYMENT_PROVIDER_UNCONFIGURED`).

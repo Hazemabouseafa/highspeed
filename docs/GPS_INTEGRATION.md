@@ -58,7 +58,8 @@
 Canonical types live in `packages/shared/src/contracts/gps.ts`:
 - `GpsProviderAdapter` (`providerKey`, `getCapabilities()`, `authenticate()`, `fetchDevices()`, `fetchLatestPositions()`, optional `fetchPositionHistory()`, optional `parseWebhook()`, `healthCheck()`).
 - `RawVendorPosition` -> validated and converted via `normalizeAndClassifyGpsFix()` into `NormalizedGpsPosition`.
-- `GpsProviderRegistry` (`apps/api/src/modules/gps/gps-provider.registry.ts`) resolves `GPS_PROVIDER` (`'mock'` or `'itrack'`).
+- `GpsProviderRegistry` (`apps/api/src/modules/gps/gps-provider.registry.ts`) resolves `GPS_PROVIDER` (`'manual'`, `'mock'`, or `'itrack'`, defaulting cleanly to `'manual'` in production).
+- In **Manual Operations Mode** (`GPS_PROVIDER=manual`), `ManualGpsProvider` (`apps/api/src/modules/gps/providers/manual-gps.provider.ts`) returns `{ provider: 'manual', configured: true, healthy: true, circuitState: 'CLOSED', reasonCode: 'MANUAL_OPERATIONS_MODE' }`, external `poll-now`/webhooks return `409 GPS_PROVIDER_MANUAL_MODE`, Admin (`PATCH /api/v1/admin/vehicles/:id/manual-location`) & Driver (`PATCH /api/v1/driver/me/vehicle/location`) set `MANUAL_ADMIN`/`MANUAL_DRIVER` coordinates (`deviceId: null`) with indefinite TTL (exempt from staleness decay and retention pruning), and active `isManualDispatchEnabled` vehicles + unassigned `SCHEDULED` fixed trips remain bookable cleanly.
 
 ### 2.2 `ITrackGpsAdapter` Contract Status (Zero Fabricated Endpoints)
 - Implemented in `apps/api/src/modules/gps/providers/itrack-gps.adapter.ts` and `apps/worker/src/providers/itrack-gps.adapter.ts`.
@@ -181,7 +182,7 @@ Canonical types live in `packages/shared/src/contracts/gps.ts`:
 
 | Variable | Component | Optional? | Purpose / Fallback Behavior |
 |---|---|---|---|
-| `GPS_PROVIDER` | API & Worker | Prod required (`itrack`) | `'mock'` in dev/test; `'itrack'` in production (`mock` blocked unless `ALLOW_MOCK_GPS_IN_PRODUCTION=true`) |
+| `GPS_PROVIDER` | API & Worker | Prod default `'manual'` (`'itrack'` optional) | `'mock'` in dev/test; `'manual'` default or `'itrack'` in production (`mock` blocked unless `ALLOW_MOCK_GPS_IN_PRODUCTION=true`) |
 | `ITRACK_BASE_URL`, `ITRACK_AUTH_MODE`, `ITRACK_API_KEY`, `ITRACK_USERNAME`, `ITRACK_PASSWORD`, `ITRACK_WEBHOOK_SECRET` | API & Worker | Pending vendor docs | Metadata validated; live HTTP/webhook calls remain gated (`ITRACK_CONTRACT_NOT_FINALIZED`) until `docs/ITRACK_INTEGRATION_CONTRACT.md` §5 is signed off |
 | `GPS_HISTORY_RETENTION_DAYS` | Worker | Optional (default `90`) | Retention window (`1..3650` days) for `gps-retention-pruner` |
 | `FIXED_TRIP_HORIZON_DAYS` | Worker | Optional (default `14`) | Rolling trip generation window (`1..31` days) in `Africa/Cairo` |

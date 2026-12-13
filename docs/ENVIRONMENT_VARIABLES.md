@@ -78,7 +78,7 @@
 
 | Variable | Classification | Used By | Required in Prod | Dev Default | Production Rule / Notes |
 |---|---|---|---|---|---|
-| `GPS_PROVIDER` | Server-Config | API, Worker, `predeploy-check.sh` | Yes (`itrack`) | `mock` | Must be `itrack` in production (`mock` fails predeploy & runtime guards) |
+| `GPS_PROVIDER` | Server-Config | API, Worker, `predeploy-check.sh` | Yes (`manual` or `itrack`) | `mock` | Defaults to `manual` in production (`itrack` optional when vendor creds exist; `mock` fails predeploy & runtime guards) |
 | `ALLOW_MOCK_GPS_IN_PRODUCTION` | Server-Config | API (`env.ts`), Worker (`env.ts`) | **Keep unset/`false`** | `false` | Emergency code-level override only; `predeploy-check.sh` still rejects `GPS_PROVIDER=mock` |
 | `ITRACK_BASE_URL` | Server-Config | API & Worker `ITrackGpsAdapter`, `predeploy-check.sh` | Yes (when `itrack`) | *(empty)* | Required non-empty by `predeploy-check.sh` when `GPS_PROVIDER=itrack` |
 | `ITRACK_AUTH_MODE` | Server-Config | API & Worker `ITrackGpsAdapter`, `predeploy-check.sh` | Yes (when `itrack`) | *(empty)* | Required non-empty by `predeploy-check.sh` when `GPS_PROVIDER=itrack` |

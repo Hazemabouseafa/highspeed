@@ -41,6 +41,7 @@ Legend: `Yes` = granted by default in `DEFAULT_ROLE_PERMISSIONS`; `No` = denied 
 | `drivers:manage` | `drivers` | `manage` | No | No | Yes | Create, update, suspend, archive driver records |
 | `driver:self:read` | `driver` | `self:read` | No | Yes | Yes | Read own driver operational profile (`GET /api/v1/driver/me`) |
 | `driver:self:vehicle:read` | `driver` | `self:vehicle:read` | No | Yes | Yes | Read own currently assigned vehicle (`GET /api/v1/driver/me/vehicle`) |
+| `driver:self:vehicle:update` | `driver` | `self:vehicle:update` | No | Yes | Yes | Submit manual 1-tap hub or device GPS location check-in for own active vehicle (`PATCH /api/v1/driver/me/vehicle/location`) |
 | `vehicles:read` | `vehicles` | `read` | No | Yes | Yes | View fleet vehicles (`DRIVER` scoped to own active `VehicleAssignment` via ownership check) |
 | `vehicles:manage` | `vehicles` | `manage` | No | No | Yes | Manage vehicles & transactional driver-to-vehicle assignments |
 | `gps:read` | `gps` | `read` | No | No | Yes | View live/historical GPS telemetry and device freshness diagnostics |
@@ -107,6 +108,7 @@ Legend: `Yes` = granted by default in `DEFAULT_ROLE_PERMISSIONS`; `No` = denied 
 | `PATCH /api/v1/admin/drivers/:id` | JWT Required | `ADMIN` | `drivers:manage` | Soft archival (`ARCHIVED`) closes active `VehicleAssignment` and revokes `UserSession`s when user is archived/suspended |
 | `GET /api/v1/driver/me` | JWT Required | `DRIVER` | `driver:self:read` | Self-scoped via `@CurrentUser()` (`OwnershipService.assertDriverOwns`) |
 | `GET /api/v1/driver/me/vehicle` | JWT Required | `DRIVER` | `driver:self:vehicle:read` | Self-scoped via `@CurrentUser()`; ignores client ID params, returns `vehicle: null` when unassigned |
+| `PATCH /api/v1/driver/me/vehicle/location` | JWT Required | `DRIVER` | `driver:self:vehicle:update` | Self-scoped via active `Trip` then standing `VehicleAssignment`; ignores forged client `vehicleId`; sets `MANUAL_DRIVER` position (`deviceId: null`) |
 | `GET /api/v1/driver/trips` | JWT Required | `DRIVER` | `trips:read` | Self-scoped to `@CurrentUser().driverId` (`OwnershipService.assertDriverOwns(..., { allowAdmin: false })`); paginated & filterable |
 | `GET /api/v1/driver/trips/:id` | JWT Required | `DRIVER` | `trips:read` | Enforced via `OwnershipService.assertDriverOwns(user, trip.driverId, { allowAdmin: false })`; denies unowned trips (`403`) |
 | `POST /api/v1/driver/trips/:id/status` | JWT Required | `DRIVER` | `trips:execute` | Enforced via `assertDriverOwns(..., { allowAdmin: false })` + row lock; restricted strictly to `DRIVER_ASSIGNED -> READY`, `READY -> IN_PROGRESS`, `IN_PROGRESS -> COMPLETED`; strict schema blocks extra fields (`400`) |
@@ -114,6 +116,7 @@ Legend: `Yes` = granted by default in `DEFAULT_ROLE_PERMISSIONS`; `No` = denied 
 | `POST /api/v1/admin/vehicles` | JWT Required | `ADMIN` | `vehicles:manage` | Strict separation from `User` (zero user accounts); validates `1 <= seatCapacity <= 100` |
 | `GET /api/v1/admin/vehicles/:id` | JWT Required | `ADMIN` | `vehicles:read` | UUID param validation; includes current assignment summary |
 | `PATCH /api/v1/admin/vehicles/:id` | JWT Required | `ADMIN` | `vehicles:manage` | Soft archival (`ARCHIVED`) sets `archivedAt` and closes active `VehicleAssignment` |
+| `PATCH /api/v1/admin/vehicles/:id/manual-location` | JWT Required | `ADMIN` | `vehicles:manage` | Row-locked manual coordinate pinning (`MANUAL_ADMIN`), hub zone tag, `isManualDispatchEnabled` toggle, or `{ clearLocation: true }` reset with `AuditLog` + post-commit realtime emit |
 | `POST /api/v1/admin/vehicles/:id/assign-driver` | JWT Required | `ADMIN` | `vehicles:manage` | Transactional driver swap; rejects `ARCHIVED` vehicle or `SUSPENDED`/`ARCHIVED`/inactive driver; idempotent on identical active pair; logs `VEHICLE_DRIVER_ASSIGNED` |
 | `POST /api/v1/admin/vehicles/:id/unassign-driver` | JWT Required | `ADMIN` | `vehicles:manage` | Closes active `VehicleAssignment` (`isCurrent = false`, `unassignedAt`) and logs `VEHICLE_DRIVER_UNASSIGNED` |
 | `GET /api/v1/admin/vehicles/:id/assignments` | JWT Required | `ADMIN` | `vehicles:read` | Paginated immutable `VehicleAssignment` history (current + historical swaps) |

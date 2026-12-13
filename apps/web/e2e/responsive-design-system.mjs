@@ -133,6 +133,10 @@ const MOCK_ADMIN_VEHICLE = {
   lastGpsRecordedAt: new Date(Date.now() - 15_000).toISOString(),
   lastGpsReceivedAt: new Date(Date.now() - 12_000).toISOString(),
   locationFreshness: 'LIVE',
+  positionSource: 'MANUAL_ADMIN',
+  manualZoneNameAr: 'المعادي',
+  isManualDispatchEnabled: true,
+  telemetryMode: 'MANUAL',
   archivedAt: null,
   createdAt: '2026-12-01T10:00:00.000Z',
   updatedAt: '2026-12-09T09:00:00.000Z',
@@ -397,16 +401,14 @@ const MOCK_LIVE_POSITION = {
   speedKmh: MOCK_ADMIN_VEHICLE.lastSpeedKmh,
   headingDeg: MOCK_ADMIN_VEHICLE.lastHeadingDeg,
   locationFreshness: 'LIVE',
+  positionSource: 'MANUAL_ADMIN',
+  manualZoneNameAr: 'المعادي',
+  isManualDispatchEnabled: true,
+  telemetryMode: 'MANUAL',
   lastGpsRecordedAt: MOCK_ADMIN_VEHICLE.lastGpsRecordedAt,
   lastGpsReceivedAt: MOCK_ADMIN_VEHICLE.lastGpsReceivedAt,
   ageSeconds: 12,
-  device: {
-    id: '01950000-0000-7000-8000-000000001101',
-    providerKey: 'ITRACK',
-    externalDeviceId: 'ITRACK-011',
-    isActive: true,
-    lastSeenAt: MOCK_ADMIN_VEHICLE.lastGpsReceivedAt,
-  },
+  device: null,
   currentDriver: {
     driverId: MOCK_ADMIN_DRIVER.id,
     fullName: MOCK_ADMIN_DRIVER.user.fullName,
@@ -535,6 +537,24 @@ async function installAdminApiMocks(context, baseUrl) {
         isCurrent: true,
         notes: 'تعيين E2E',
         createdAt: new Date().toISOString(),
+      });
+      return;
+    }
+    if (/^\/admin\/vehicles\/[^/]+\/manual-location$/.test(pathname) && method === 'PATCH') {
+      const body = route.request().postDataJSON() ?? {};
+      const cleared = body?.clearLocation === true;
+      await json({
+        ...MOCK_ADMIN_VEHICLE,
+        lastLatitude: cleared ? null : (body?.latitude ?? MOCK_ADMIN_VEHICLE.lastLatitude),
+        lastLongitude: cleared ? null : (body?.longitude ?? MOCK_ADMIN_VEHICLE.lastLongitude),
+        locationFreshness: cleared ? 'UNKNOWN' : 'LIVE',
+        positionSource: cleared ? null : 'MANUAL_ADMIN',
+        manualZoneNameAr: cleared ? null : (body?.zoneNameAr ?? 'رمسيس'),
+        isManualDispatchEnabled:
+          typeof body?.isManualDispatchEnabled === 'boolean'
+            ? body.isManualDispatchEnabled
+            : MOCK_ADMIN_VEHICLE.isManualDispatchEnabled,
+        telemetryMode: cleared ? 'UNPINNED' : 'MANUAL',
       });
       return;
     }
@@ -675,26 +695,27 @@ async function installAdminApiMocks(context, baseUrl) {
     }
     if (pathname === '/admin/gps/health') {
       await json({
-        provider: 'ITRACK',
+        provider: 'manual',
         configured: true,
         healthy: true,
         circuitState: 'CLOSED',
-        lastSuccessfulSyncAt: new Date().toISOString(),
+        lastSuccessfulSyncAt: null,
         consecutiveFailures: 0,
         lastErrorAt: null,
+        reasonCode: 'MANUAL_OPERATIONS_MODE',
         capabilities: {
-          supportsWebhooks: true,
-          supportsBulkPositions: true,
-          supportsHistory: true,
-          recommendedPollIntervalSeconds: 15,
+          supportsWebhooks: false,
+          supportsBulkPositions: false,
+          supportsHistory: false,
+          recommendedPollIntervalSeconds: 60,
           maxRequestsPerMinute: 60,
         },
         activeOutage: null,
         recentOutages: [],
         devicesSummary: {
-          totalDevices: 1,
-          activeDevices: 1,
-          linkedDevices: 1,
+          totalDevices: 0,
+          activeDevices: 0,
+          linkedDevices: 0,
           countsByFreshness: {
             LIVE: 1,
             STALE: 0,
@@ -963,6 +984,7 @@ const MOCK_DRIVER_USER = {
     'profile:read',
     'driver:self:read',
     'driver:self:vehicle:read',
+    'driver:self:vehicle:update',
     'trips:read',
     'trips:execute',
     'bookings:read_assigned',
@@ -991,6 +1013,10 @@ const MOCK_DRIVER_VEHICLE = {
   lastGpsRecordedAt: new Date(Date.now() - 20_000).toISOString(),
   lastGpsReceivedAt: new Date(Date.now() - 18_000).toISOString(),
   locationFreshness: 'LIVE',
+  positionSource: 'MANUAL_ADMIN',
+  manualZoneNameAr: 'المعادي',
+  isManualDispatchEnabled: true,
+  telemetryMode: 'MANUAL',
   archivedAt: null,
   createdAt: '2026-12-01T10:00:00.000Z',
   updatedAt: '2026-12-08T10:00:00.000Z',
@@ -1107,6 +1133,21 @@ async function installDriverApiMocks(context, baseUrl) {
           notes: null,
           vehicle: MOCK_DRIVER_VEHICLE,
         },
+      });
+      return;
+    }
+    if (url.endsWith('/driver/me/vehicle/location') && method === 'PATCH') {
+      const body = route.request().postDataJSON() ?? {};
+      await json({
+        ...MOCK_DRIVER_VEHICLE,
+        lastLatitude: body?.latitude ?? 30.0626,
+        lastLongitude: body?.longitude ?? 31.2497,
+        lastGpsRecordedAt: new Date().toISOString(),
+        lastGpsReceivedAt: new Date().toISOString(),
+        locationFreshness: 'LIVE',
+        positionSource: 'MANUAL_DRIVER',
+        manualZoneNameAr: body?.hubCode ? 'رمسيس' : 'تحديث موقع السائق',
+        telemetryMode: 'MANUAL',
       });
       return;
     }
@@ -1651,8 +1692,8 @@ async function run() {
             if (!box) return null;
             return getComputedStyle(box).getPropertyValue('--bg-canvas').trim();
           });
-          if (driverBg !== '#141415') {
-            throw new Error(`Expected [data-surface="driver"][data-theme="dark"] --bg-canvas=#141415, got "${driverBg}"`);
+          if (driverBg !== '#0E1110') {
+            throw new Error(`Expected [data-surface="driver"][data-theme="dark"] --bg-canvas=#0E1110, got "${driverBg}"`);
           }
           // Restore light theme for subsequent checks
           await page.getByRole('button', { name: 'الوضع النهاري' }).click();
@@ -1809,6 +1850,12 @@ async function run() {
           if (!box || box.height < 48) {
             throw new Error(`/driver primary CTA height ${box?.height}px < 48px at ${viewport.width}px`);
           }
+          if (viewport.width === 390) {
+            const hubBtn = page.getByRole('button', { name: 'رمسيس' });
+            await hubBtn.waitFor({ state: 'visible', timeout: 5000 });
+            await hubBtn.click();
+            await page.getByText('تم تحديث موقعك الحالي: رمسيس').waitFor({ state: 'visible', timeout: 5000 });
+          }
         } else if (route === '/driver/requests') {
           const acceptBtn = page.getByRole('button', { name: 'قبول الطلب' });
           await acceptBtn.waitFor({ state: 'visible', timeout: 5000 });
@@ -1961,6 +2008,14 @@ async function run() {
         throw new Error(
           `${route} @ ${viewport.width}x${viewport.height}: console/page errors: ${[...consoleErrors, ...pageErrors].join('; ')}`,
         );
+      }
+
+      if (route === '/admin' && viewport.width === 1280) {
+        await page.getByText('وضع التشغيل: يدوي (بدون GPS خارجي)').first().waitFor({ state: 'visible', timeout: 5000 });
+        const svgDir = await page.locator('svg[role="img"][dir="ltr"]').first().getAttribute('dir');
+        if (svgDir !== 'ltr') {
+          throw new Error(`/admin @ 1280x800: expected 7-day revenue SVG dir="ltr", got "${svgDir}"`);
+        }
       }
 
       if (route === '/admin' && (viewport.width === 320 || viewport.width === 768)) {
@@ -2194,6 +2249,22 @@ async function run() {
       }
       await assignDialog.getByRole('button', { name: 'إلغاء' }).click();
       await assignDialog.waitFor({ state: 'hidden', timeout: 3000 });
+
+      await page.getByRole('button', { name: 'تحديد الموقع اليدوي' }).click();
+      const manualPinDialog = page.locator('dialog[open]');
+      await manualPinDialog.waitFor({ state: 'visible', timeout: 3000 });
+      const pinDialogMetrics = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        clientWidth: document.documentElement.clientWidth,
+      }));
+      if (pinDialogMetrics.scrollWidth > pinDialogMetrics.clientWidth) {
+        throw new Error(
+          `/admin/vehicles @ ${viewport.width}x${viewport.height}: overflow with manual pin <dialog> (${pinDialogMetrics.scrollWidth} > ${pinDialogMetrics.clientWidth})`,
+        );
+      }
+      await manualPinDialog.getByRole('button', { name: 'إلغاء' }).click();
+      await manualPinDialog.waitFor({ state: 'hidden', timeout: 3000 });
+
       const postCloseMetrics = await page.evaluate(() => ({
         lang: document.documentElement.getAttribute('lang'),
         dir: document.documentElement.getAttribute('dir'),

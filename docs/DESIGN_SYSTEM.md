@@ -1,6 +1,9 @@
 # Design System — Smart Transportation & Fleet Booking Platform
 
-**Date:** 2026-12-08  
+> [!NOTE]
+> **Updated Identity (2026-12-12):** The original Navy/Steel palette (`#0B1E3B` / `#F4F7FC`) documented below was intentionally superseded by the **Honed Concrete & Transit Emerald** visual system (`#F4F5F3` / `#111413` / `#0D6B4F` light, `#0E1110` / `#22A87E` dark, `Noto Kufi Arabic` display on `/` + `IBM Plex Sans Arabic` + `IBM Plex Mono`) defined in [`docs/superpowers/specs/2026-12-12-manual-ops-redesign-design.md`](./superpowers/specs/2026-12-12-manual-ops-redesign-design.md).
+
+**Date:** 2026-12-08 (Superseded 2026-12-12)  
 **Phase:** Phase 1 (Authoritative Design Tokens, RTL Typography & UI Primitives Spec)  
 **Downstream Consumers:** `packages/config` & `packages/shared` (Task 1.2), `apps/web` (Task 1.3 & Phase 5), Playwright RTL QA (Phase 6).
 
