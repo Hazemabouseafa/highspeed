@@ -119,8 +119,6 @@ const REQUIRED_FILES = [
   'infra/docker/web.Dockerfile',
   'infra/docker/api.Dockerfile',
   'infra/docker/api-entrypoint.sh',
-  'infra/docker/postgres-entrypoint.sh',
-  'infra/docker/redis-entrypoint.sh',
   'infra/docker/worker.Dockerfile',
   'infra/docker/worker-entrypoint.sh',
   'infra/nginx/default.conf',
@@ -132,10 +130,6 @@ const REQUIRED_FILES = [
 
 const SHELL_SCRIPTS = [
   'infra/docker/api-entrypoint.sh',
-  'infra/docker/postgres-entrypoint.sh',
-  'infra/docker/postgres-health.sh',
-  'infra/docker/redis-entrypoint.sh',
-  'infra/docker/redis-health.sh',
   'infra/docker/worker-entrypoint.sh',
   'infra/scripts/lib.sh',
   'infra/scripts/backup.sh',
