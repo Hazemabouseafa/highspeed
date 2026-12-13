@@ -1,7 +1,13 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { GpsSource, LocationFreshness, TelemetryMode } from '@smart-fleet/shared';
+import {
+  deriveTelemetryMode,
+  GPS_SOURCES,
+  LocationFreshness,
+  TelemetryMode,
+  type GpsSource,
+} from '@smart-fleet/shared';
 import { io, type Socket } from 'socket.io-client';
 import type { ConnectionBannerState } from '@/components/primitives';
 import { apiClient, getAccessToken, refreshAccessSession } from './api-client';
@@ -82,6 +88,245 @@ export function resolveSocketBaseUrl(): string {
   }
   const base = configured && configured.length > 0 ? configured : 'http://localhost:4000';
   return base.replace(/\/+$/, '');
+}
+
+const VALID_GPS_SOURCES = new Set<string>(GPS_SOURCES);
+
+/**
+ * Validates an incoming GPS source value against canonical `GpsSource` values.
+ */
+export function resolveValidGpsSource(source: unknown): GpsSource | null {
+  if (typeof source === 'string' && VALID_GPS_SOURCES.has(source)) {
+    return source as GpsSource;
+  }
+  return null;
+}
+
+export interface RealtimeVehicleTelemetryState {
+  positionSource?: GpsSource | null;
+  manualZoneNameAr?: string | null;
+  telemetryMode?: TelemetryMode;
+}
+
+export interface RealtimeGpsPositionUpdateInput {
+  latitude: number | null;
+  longitude: number | null;
+  speedKmh: number | null;
+  headingDeg: number | null;
+  locationFreshness: LocationFreshness;
+  source?: GpsSource | string | null;
+  positionSource?: GpsSource | null;
+  manualZoneNameAr?: string | null;
+  telemetryMode?: TelemetryMode | null;
+  recordedAt: string;
+  receivedAt?: string | null;
+}
+
+export interface RealtimeGpsFreshnessUpdateInput {
+  nextFreshness: LocationFreshness;
+  lastGpsRecordedAt: string | null;
+}
+
+function resolveRealtimePositionTelemetry(
+  current: RealtimeVehicleTelemetryState,
+  payload: RealtimeGpsPositionUpdateInput,
+): {
+  positionSource: GpsSource | null;
+  manualZoneNameAr: string | null;
+  telemetryMode: TelemetryMode;
+} {
+  const positionSource =
+    resolveValidGpsSource(payload.positionSource) ??
+    resolveValidGpsSource(payload.source) ??
+    current.positionSource ??
+    null;
+  const manualZoneNameAr =
+    payload.manualZoneNameAr !== undefined
+      ? payload.manualZoneNameAr
+      : (current.manualZoneNameAr ?? null);
+  const hasCoordinates = payload.latitude !== null && payload.longitude !== null;
+  const telemetryMode =
+    payload.telemetryMode ??
+    deriveTelemetryMode(payload.locationFreshness, positionSource, hasCoordinates);
+
+  return {
+    positionSource,
+    manualZoneNameAr,
+    telemetryMode,
+  };
+}
+
+function resolveRealtimeFreshnessTelemetry(
+  currentPositionSource: GpsSource | null | undefined,
+  nextFreshness: LocationFreshness,
+  hasCoordinates: boolean,
+): {
+  isReset: boolean;
+  locationFreshness: LocationFreshness;
+  telemetryMode: TelemetryMode;
+} {
+  if (nextFreshness === LocationFreshness.UNKNOWN) {
+    return {
+      isReset: true,
+      locationFreshness: LocationFreshness.UNKNOWN,
+      telemetryMode: TelemetryMode.UNPINNED,
+    };
+  }
+  return {
+    isReset: false,
+    locationFreshness: nextFreshness,
+    telemetryMode: deriveTelemetryMode(nextFreshness, currentPositionSource, hasCoordinates),
+  };
+}
+
+/**
+ * Applies a Socket.IO `gps.position.updated` payload to a vehicle DTO (`lastLatitude`/`lastLongitude`),
+ * deriving `positionSource` and `telemetryMode` whenever omitted by the event payload.
+ */
+export function applyRealtimePositionToVehicle<
+  T extends RealtimeVehicleTelemetryState & {
+    lastLatitude: number | null;
+    lastLongitude: number | null;
+    lastSpeedKmh: number | null;
+    lastHeadingDeg: number | null;
+    locationFreshness: LocationFreshness;
+    lastGpsRecordedAt: string | null;
+    lastGpsReceivedAt: string | null;
+  },
+>(vehicle: T, payload: RealtimeGpsPositionUpdateInput): T {
+  const telemetry = resolveRealtimePositionTelemetry(vehicle, payload);
+  return {
+    ...vehicle,
+    lastLatitude: payload.latitude,
+    lastLongitude: payload.longitude,
+    lastSpeedKmh: payload.speedKmh,
+    lastHeadingDeg: payload.headingDeg,
+    locationFreshness: payload.locationFreshness,
+    positionSource: telemetry.positionSource,
+    manualZoneNameAr: telemetry.manualZoneNameAr,
+    telemetryMode: telemetry.telemetryMode,
+    lastGpsRecordedAt: payload.recordedAt,
+    lastGpsReceivedAt: payload.receivedAt ?? vehicle.lastGpsReceivedAt,
+  };
+}
+
+/**
+ * Applies a Socket.IO `gps.freshness.changed` payload to a vehicle DTO, resetting coordinates,
+ * source, zone, and `telemetryMode` back to `UNPINNED` when `nextFreshness` is `UNKNOWN`.
+ */
+export function applyRealtimeFreshnessToVehicle<
+  T extends RealtimeVehicleTelemetryState & {
+    lastLatitude: number | null;
+    lastLongitude: number | null;
+    lastSpeedKmh: number | null;
+    lastHeadingDeg: number | null;
+    locationFreshness: LocationFreshness;
+    lastGpsRecordedAt: string | null;
+  },
+>(vehicle: T, payload: RealtimeGpsFreshnessUpdateInput): T {
+  const hasCoordinates = vehicle.lastLatitude !== null && vehicle.lastLongitude !== null;
+  const freshnessState = resolveRealtimeFreshnessTelemetry(
+    vehicle.positionSource,
+    payload.nextFreshness,
+    hasCoordinates,
+  );
+  if (freshnessState.isReset) {
+    return {
+      ...vehicle,
+      locationFreshness: freshnessState.locationFreshness,
+      telemetryMode: freshnessState.telemetryMode,
+      positionSource: null,
+      manualZoneNameAr: null,
+      lastLatitude: null,
+      lastLongitude: null,
+      lastSpeedKmh: null,
+      lastHeadingDeg: null,
+      lastGpsRecordedAt: null,
+    };
+  }
+  return {
+    ...vehicle,
+    locationFreshness: freshnessState.locationFreshness,
+    telemetryMode: freshnessState.telemetryMode,
+    lastGpsRecordedAt: payload.lastGpsRecordedAt ?? vehicle.lastGpsRecordedAt,
+  };
+}
+
+/**
+ * Applies a Socket.IO `gps.position.updated` payload to an Admin live-position item (`latitude`/`longitude`),
+ * deriving `positionSource` and `telemetryMode` whenever omitted by the event payload.
+ */
+export function applyRealtimePositionToLiveItem<
+  T extends RealtimeVehicleTelemetryState & {
+    latitude: number | null;
+    longitude: number | null;
+    speedKmh: number | null;
+    headingDeg: number | null;
+    locationFreshness: LocationFreshness;
+    lastGpsRecordedAt: string | null;
+    lastGpsReceivedAt: string | null;
+    ageSeconds: number | null;
+  },
+>(item: T, payload: RealtimeGpsPositionUpdateInput): T {
+  const telemetry = resolveRealtimePositionTelemetry(item, payload);
+  return {
+    ...item,
+    latitude: payload.latitude,
+    longitude: payload.longitude,
+    speedKmh: payload.speedKmh,
+    headingDeg: payload.headingDeg,
+    locationFreshness: payload.locationFreshness,
+    positionSource: telemetry.positionSource,
+    manualZoneNameAr: telemetry.manualZoneNameAr,
+    telemetryMode: telemetry.telemetryMode,
+    lastGpsRecordedAt: payload.recordedAt,
+    lastGpsReceivedAt: payload.receivedAt ?? item.lastGpsReceivedAt,
+    ageSeconds: 0,
+  };
+}
+
+/**
+ * Applies a Socket.IO `gps.freshness.changed` payload to an Admin live-position item, resetting
+ * coordinates, source, zone, and `telemetryMode` back to `UNPINNED` when `nextFreshness` is `UNKNOWN`.
+ */
+export function applyRealtimeFreshnessToLiveItem<
+  T extends RealtimeVehicleTelemetryState & {
+    latitude: number | null;
+    longitude: number | null;
+    speedKmh: number | null;
+    headingDeg: number | null;
+    locationFreshness: LocationFreshness;
+    lastGpsRecordedAt: string | null;
+    ageSeconds: number | null;
+  },
+>(item: T, payload: RealtimeGpsFreshnessUpdateInput): T {
+  const hasCoordinates = item.latitude !== null && item.longitude !== null;
+  const freshnessState = resolveRealtimeFreshnessTelemetry(
+    item.positionSource,
+    payload.nextFreshness,
+    hasCoordinates,
+  );
+  if (freshnessState.isReset) {
+    return {
+      ...item,
+      locationFreshness: freshnessState.locationFreshness,
+      telemetryMode: freshnessState.telemetryMode,
+      positionSource: null,
+      manualZoneNameAr: null,
+      latitude: null,
+      longitude: null,
+      speedKmh: null,
+      headingDeg: null,
+      lastGpsRecordedAt: null,
+      ageSeconds: null,
+    };
+  }
+  return {
+    ...item,
+    locationFreshness: freshnessState.locationFreshness,
+    telemetryMode: freshnessState.telemetryMode,
+    lastGpsRecordedAt: payload.lastGpsRecordedAt,
+  };
 }
 
 function emitWithAck<T = unknown>(

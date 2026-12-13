@@ -35,6 +35,10 @@ import {
   type DriverTripDto,
   type NotificationDto,
 } from '@/lib/driver-api';
+import {
+  applyRealtimeFreshnessToVehicle,
+  applyRealtimePositionToVehicle,
+} from '@/lib/realtime-client';
 import { DriverShellBoundary, useDriverPortal } from './DriverShell';
 
 type ProfileTab = 'ALL' | 'PROFILE' | 'HISTORY' | 'NOTIFICATIONS';
@@ -181,41 +185,40 @@ function DriverProfileContent() {
         setUnreadCount((c) => c + 1);
       },
       onGpsPositionUpdated: (payload) => {
-        setVehicleData((prev) => {
-          if (!prev?.vehicle || prev.vehicle.id !== payload.vehicleId) return prev;
-          return {
-            ...prev,
-            vehicle: {
-              ...prev.vehicle,
-              lastLatitude: payload.latitude,
-              lastLongitude: payload.longitude,
-              lastSpeedKmh: payload.speedKmh,
-              lastHeadingDeg: payload.headingDeg,
-              locationFreshness: payload.locationFreshness,
-              positionSource: payload.positionSource ?? prev.vehicle.positionSource,
-              manualZoneNameAr:
-                payload.manualZoneNameAr !== undefined
-                  ? payload.manualZoneNameAr
-                  : prev.vehicle.manualZoneNameAr,
-              telemetryMode: payload.telemetryMode ?? prev.vehicle.telemetryMode,
-              lastGpsRecordedAt: payload.recordedAt,
-              lastGpsReceivedAt: payload.receivedAt,
-            },
-          };
-        });
+        setVehicleData((prev) =>
+          prev?.vehicle && prev.vehicle.id === payload.vehicleId
+            ? { ...prev, vehicle: applyRealtimePositionToVehicle(prev.vehicle, payload) }
+            : prev,
+        );
+        setProfile((prev) =>
+          prev?.currentAssignment?.vehicle && prev.currentAssignment.vehicle.id === payload.vehicleId
+            ? {
+                ...prev,
+                currentAssignment: {
+                  ...prev.currentAssignment,
+                  vehicle: applyRealtimePositionToVehicle(prev.currentAssignment.vehicle, payload),
+                },
+              }
+            : prev,
+        );
       },
       onGpsFreshnessChanged: (payload) => {
-        setVehicleData((prev) => {
-          if (!prev?.vehicle || prev.vehicle.id !== payload.vehicleId) return prev;
-          return {
-            ...prev,
-            vehicle: {
-              ...prev.vehicle,
-              locationFreshness: payload.nextFreshness,
-              lastGpsRecordedAt: payload.lastGpsRecordedAt ?? prev.vehicle.lastGpsRecordedAt,
-            },
-          };
-        });
+        setVehicleData((prev) =>
+          prev?.vehicle && prev.vehicle.id === payload.vehicleId
+            ? { ...prev, vehicle: applyRealtimeFreshnessToVehicle(prev.vehicle, payload) }
+            : prev,
+        );
+        setProfile((prev) =>
+          prev?.currentAssignment?.vehicle && prev.currentAssignment.vehicle.id === payload.vehicleId
+            ? {
+                ...prev,
+                currentAssignment: {
+                  ...prev.currentAssignment,
+                  vehicle: applyRealtimeFreshnessToVehicle(prev.currentAssignment.vehicle, payload),
+                },
+              }
+            : prev,
+        );
       },
     });
   }, [subscribeRealtime]);

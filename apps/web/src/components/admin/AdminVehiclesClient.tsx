@@ -1,10 +1,8 @@
 'use client';
 
 import {
-  CAIRO_HUB_PRESETS,
   formatCairoDateTime,
   VehicleStatus,
-  type CairoHubPreset,
 } from '@smart-fleet/shared';
 import { MapPin, Plus } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -34,7 +32,6 @@ import {
   type AdminVehicleAssignmentDto,
   type AdminVehicleDto,
 } from '@/lib/admin-api';
-import { cn } from '@/lib/cn';
 import { VEHICLE_STATUS_META, type DriverDto } from '@/lib/driver-api';
 import { AdminShellBoundary } from './AdminShell';
 import {
@@ -44,6 +41,14 @@ import {
   AdminFormDialog,
   AdminPagination,
 } from './AdminUI';
+import {
+  buildManualLocationClearPayload,
+  buildManualLocationSavePayload,
+  createManualPinDraft,
+  ManualLocationFields,
+  validateManualCoordinates,
+  type ManualPinDraft,
+} from './ManualLocationFields';
 
 function AdminVehiclesContent() {
   const [vehicles, setVehicles] = useState<AdminVehicleDto[]>([]);
@@ -104,12 +109,7 @@ function AdminVehiclesContent() {
 
   // Manual location pin modal
   const [pinTarget, setPinTarget] = useState<AdminVehicleDto | null>(null);
-  const [pinLatitude, setPinLatitude] = useState('');
-  const [pinLongitude, setPinLongitude] = useState('');
-  const [pinZoneNameAr, setPinZoneNameAr] = useState('');
-  const [pinNotes, setPinNotes] = useState('');
-  const [pinDispatchEnabled, setPinDispatchEnabled] = useState(true);
-  const [pinMarkActive, setPinMarkActive] = useState(false);
+  const [pinDraft, setPinDraft] = useState<ManualPinDraft>(() => createManualPinDraft());
   const [pinError, setPinError] = useState<string | null>(null);
   const [pinBusy, setPinBusy] = useState(false);
 
@@ -117,38 +117,22 @@ function AdminVehiclesContent() {
 
   const openManualPinModal = (v: AdminVehicleDto) => {
     setPinTarget(v);
-    setPinLatitude(v.lastLatitude !== null ? v.lastLatitude.toFixed(5) : '');
-    setPinLongitude(v.lastLongitude !== null ? v.lastLongitude.toFixed(5) : '');
-    setPinZoneNameAr(v.manualZoneNameAr ?? '');
-    setPinNotes('');
-    setPinDispatchEnabled(v.isManualDispatchEnabled ?? true);
-    setPinMarkActive(false);
-    setPinError(null);
-  };
-
-  const applyPinPreset = (hub: CairoHubPreset) => {
-    setPinLatitude(String(hub.latitude));
-    setPinLongitude(String(hub.longitude));
-    setPinZoneNameAr(hub.nameAr);
+    setPinDraft(
+      createManualPinDraft({
+        latitude: v.lastLatitude,
+        longitude: v.lastLongitude,
+        zoneNameAr: v.manualZoneNameAr,
+        isManualDispatchEnabled: v.isManualDispatchEnabled,
+      }),
+    );
     setPinError(null);
   };
 
   const handleSaveManualPin = async () => {
     if (!pinTarget) return;
-    const lat = Number(pinLatitude);
-    const lng = Number(pinLongitude);
-    if (
-      pinLatitude.trim() === '' ||
-      pinLongitude.trim() === '' ||
-      !Number.isFinite(lat) ||
-      !Number.isFinite(lng) ||
-      lat < -90 ||
-      lat > 90 ||
-      lng < -180 ||
-      lng > 180 ||
-      (lat === 0 && lng === 0)
-    ) {
-      setPinError('يرجى إدخال إحداثيات صالحة (خط عرض بين 90- و 90، وخط طول غير صفري)');
+    const parsed = validateManualCoordinates(pinDraft.latitude, pinDraft.longitude);
+    if (!parsed.ok) {
+      setPinError(parsed.error);
       return;
     }
 
@@ -156,15 +140,10 @@ function AdminVehiclesContent() {
     setPinError(null);
     setFeedback(null);
     try {
-      await adminApi.updateVehicleManualLocation(pinTarget.id, {
-        clearLocation: false,
-        latitude: lat,
-        longitude: lng,
-        zoneNameAr: pinZoneNameAr.trim() || null,
-        isManualDispatchEnabled: pinDispatchEnabled,
-        notes: pinNotes.trim() || null,
-        ...(pinMarkActive ? { markActive: true } : {}),
-      });
+      await adminApi.updateVehicleManualLocation(
+        pinTarget.id,
+        buildManualLocationSavePayload(pinDraft, parsed),
+      );
       setPinTarget(null);
       setFeedback({ type: 'success', message: 'تم تثبيت الموقع اليدوي للمركبة بنجاح' });
       reload();
@@ -181,11 +160,10 @@ function AdminVehiclesContent() {
     setPinError(null);
     setFeedback(null);
     try {
-      await adminApi.updateVehicleManualLocation(pinTarget.id, {
-        clearLocation: true,
-        isManualDispatchEnabled: pinDispatchEnabled,
-        notes: pinNotes.trim() || null,
-      });
+      await adminApi.updateVehicleManualLocation(
+        pinTarget.id,
+        buildManualLocationClearPayload(pinDraft),
+      );
       setPinTarget(null);
       setFeedback({ type: 'success', message: 'تم مسح الموقع اليدوي للمركبة بنجاح' });
       reload();
@@ -961,108 +939,11 @@ function AdminVehiclesContent() {
           </div>
         ) : null}
 
-        <div className="flex flex-col gap-2">
-          <span className="text-[13px] font-medium text-secondary">محطات القاهرة السريعة</span>
-          <div className="flex flex-wrap gap-1.5">
-            {CAIRO_HUB_PRESETS.map((hub) => (
-              <button
-                key={hub.code}
-                type="button"
-                onClick={() => applyPinPreset(hub)}
-                className={cn(
-                  'inline-flex min-h-[44px] items-center rounded-control border px-2.5 text-[13px] font-medium transition-colors duration-fast ease-standard',
-                  pinZoneNameAr === hub.nameAr
-                    ? 'border-accent-primary bg-accent-primary text-accent-primary-fg'
-                    : 'border-hairline bg-raised text-primary hover:bg-card',
-                )}
-              >
-                {hub.nameAr}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div>
-            <label htmlFor="v-pin-lat" className="mb-1 block text-sm font-medium text-primary">
-              خط العرض
-            </label>
-            <input
-              id="v-pin-lat"
-              type="number"
-              step="any"
-              dir="ltr"
-              value={pinLatitude}
-              onChange={(e) => setPinLatitude(e.target.value)}
-              placeholder="30.0561"
-              className="sf-input w-full px-3 text-base font-mono tabular-nums"
-            />
-          </div>
-          <div>
-            <label htmlFor="v-pin-lng" className="mb-1 block text-sm font-medium text-primary">
-              خط الطول
-            </label>
-            <input
-              id="v-pin-lng"
-              type="number"
-              step="any"
-              dir="ltr"
-              value={pinLongitude}
-              onChange={(e) => setPinLongitude(e.target.value)}
-              placeholder="31.3301"
-              className="sf-input w-full px-3 text-base font-mono tabular-nums"
-            />
-          </div>
-        </div>
-
-        <div>
-          <label htmlFor="v-pin-zone" className="mb-1 block text-sm font-medium text-primary">
-            اسم المنطقة / المحطة
-          </label>
-          <input
-            id="v-pin-zone"
-            type="text"
-            value={pinZoneNameAr}
-            onChange={(e) => setPinZoneNameAr(e.target.value)}
-            placeholder="مثال: مدينة نصر / المعادي"
-            className="sf-input w-full px-3 text-base"
-          />
-        </div>
-
-        <div>
-          <label htmlFor="v-pin-notes" className="mb-1 block text-sm font-medium text-primary">
-            ملاحظات (اختياري)
-          </label>
-          <input
-            id="v-pin-notes"
-            type="text"
-            value={pinNotes}
-            onChange={(e) => setPinNotes(e.target.value)}
-            placeholder="سبب التحديث اليدوي"
-            className="sf-input w-full px-3 text-base"
-          />
-        </div>
-
-        <div className="flex flex-col gap-1">
-          <label className="flex min-h-[44px] cursor-pointer items-center gap-2 text-sm text-primary">
-            <input
-              type="checkbox"
-              checked={pinDispatchEnabled}
-              onChange={(e) => setPinDispatchEnabled(e.target.checked)}
-              className="h-4 w-4 accent-[#0D6B4F]"
-            />
-            <span>السماح بالتوجيه اليدوي لهذه المركبة</span>
-          </label>
-          <label className="flex min-h-[44px] cursor-pointer items-center gap-2 text-sm text-primary">
-            <input
-              type="checkbox"
-              checked={pinMarkActive}
-              onChange={(e) => setPinMarkActive(e.target.checked)}
-              className="h-4 w-4 accent-[#0D6B4F]"
-            />
-            <span>تفعيل المركبة كمتاحة للتشغيل الآن</span>
-          </label>
-        </div>
+        <ManualLocationFields
+          draft={pinDraft}
+          onChange={setPinDraft}
+          onPresetApplied={() => setPinError(null)}
+        />
 
         <div className="flex items-center justify-between gap-2 rounded-control border border-hairline bg-canvas px-3 py-2">
           <span className="text-[13px] text-secondary">إزالة الإحداثيات اليدوية الحالية</span>

@@ -2,7 +2,6 @@
 
 import {
   BookingStatus,
-  DriverStatus,
   formatCairoDateTime,
   formatEgpCurrency,
   formatPiastersToDecimal,
@@ -31,7 +30,6 @@ import {
   type DataColumn,
 } from '@/components/primitives';
 import {
-  assignAdminTripRequest,
   computeNetPaymentPiasters,
   isAdminAbortError,
   listAdminBookings,
@@ -41,7 +39,6 @@ import {
   listAdminTripRequests,
   listAdminTrips,
   listAdminVehicles,
-  rejectAdminTripRequest,
   resolveAdminErrorMessage,
   sumDecimalAmounts,
   sumNetCollectedAmounts,
@@ -53,7 +50,11 @@ import {
 } from '@/lib/admin-api';
 import type { DriverDto } from '@/lib/driver-api';
 import { AdminShellBoundary, useAdminPortal } from './AdminShell';
-import { AdminFeedbackBanner, AdminFormDialog } from './AdminUI';
+import { AdminFeedbackBanner } from './AdminUI';
+import {
+  TripRequestDispatchDialogs,
+  useTripRequestDispatch,
+} from './TripRequestDispatchDialogs';
 
 const ACTIVE_TRIP_STATUSES = new Set<TripStatus>([
   TripStatus.SCHEDULED,
@@ -145,19 +146,6 @@ function AdminOverviewContent() {
   );
   const [reloadNonce, setReloadNonce] = useState(0);
   const [activeChartDayKey, setActiveChartDayKey] = useState<string | null>(null);
-
-  // Inline OPEN TripRequest assign modal
-  const [assignTarget, setAssignTarget] = useState<AdminTripRequestDto | null>(null);
-  const [selectedDriverId, setSelectedDriverId] = useState('');
-  const [selectedVehicleId, setSelectedVehicleId] = useState('');
-  const [assignError, setAssignError] = useState<string | null>(null);
-  const [assignBusy, setAssignBusy] = useState(false);
-
-  // Inline OPEN TripRequest reject modal
-  const [rejectTarget, setRejectTarget] = useState<AdminTripRequestDto | null>(null);
-  const [rejectReason, setRejectReason] = useState('');
-  const [rejectError, setRejectError] = useState<string | null>(null);
-  const [rejectBusy, setRejectBusy] = useState(false);
 
   const triggerReload = useCallback(() => {
     setReloadNonce((n) => n + 1);
@@ -389,79 +377,16 @@ function AdminOverviewContent() {
     };
   }, [metrics.settledPayments]);
 
-  const activeDrivers = useMemo(
-    () => drivers.filter((d) => d.status === DriverStatus.ACTIVE),
-    [drivers],
-  );
-  const activeVehiclesList = useMemo(
-    () => vehicles.filter((v) => v.status === VehicleStatus.ACTIVE),
-    [vehicles],
-  );
-
-  const openAssignDialog = useCallback(
-    (req: AdminTripRequestDto) => {
-      const firstDriver = activeDrivers[0] ?? drivers[0];
-      const defaultDriverId = firstDriver?.id ?? '';
-      const assignedVehicleId = firstDriver?.currentAssignment?.vehicleId ?? '';
-      const fallbackVehicleId = activeVehiclesList[0]?.id ?? vehicles[0]?.id ?? '';
-
-      setAssignTarget(req);
-      setSelectedDriverId(defaultDriverId);
-      setSelectedVehicleId(assignedVehicleId || fallbackVehicleId);
-      setAssignError(null);
+  const { openAssignDialog, openRejectDialog, dispatchDialogProps } = useTripRequestDispatch({
+    drivers,
+    vehicles,
+    onStartSubmit: () => setFeedback(null),
+    onSuccess: (message) => {
+      setFeedback({ type: 'success', message });
+      void refreshShellPulse();
+      triggerReload();
     },
-    [activeDrivers, activeVehiclesList, drivers, vehicles],
-  );
-
-  const handleAssignSubmit = async () => {
-    if (!assignTarget) return;
-    if (!selectedDriverId || !selectedVehicleId) {
-      setAssignError('يرجى اختيار السائق والمركبة');
-      return;
-    }
-
-    setAssignBusy(true);
-    setAssignError(null);
-    setFeedback(null);
-    try {
-      await assignAdminTripRequest(assignTarget.id, {
-        driverId: selectedDriverId,
-        vehicleId: selectedVehicleId,
-      });
-      setAssignTarget(null);
-      setFeedback({ type: 'success', message: 'تم توجيه الطلب وتوليد الرحلة والحجز بنجاح' });
-      void refreshShellPulse();
-      triggerReload();
-    } catch (err) {
-      setAssignError(resolveAdminErrorMessage(err, 'تعذر توجيه الطلب'));
-    } finally {
-      setAssignBusy(false);
-    }
-  };
-
-  const handleRejectSubmit = async () => {
-    if (!rejectTarget) return;
-    const cleanReason = rejectReason.trim();
-    if (!cleanReason) {
-      setRejectError('يرجى إدخال سبب الرفض');
-      return;
-    }
-
-    setRejectBusy(true);
-    setRejectError(null);
-    setFeedback(null);
-    try {
-      await rejectAdminTripRequest(rejectTarget.id, { reason: cleanReason });
-      setRejectTarget(null);
-      setFeedback({ type: 'success', message: 'تم رفض طلب الرحلة المرنة' });
-      void refreshShellPulse();
-      triggerReload();
-    } catch (err) {
-      setRejectError(resolveAdminErrorMessage(err, 'تعذر رفض الطلب'));
-    } finally {
-      setRejectBusy(false);
-    }
-  };
+  });
 
   const requestColumns = useMemo<readonly DataColumn<AdminTripRequestDto>[]>(
     () => [
@@ -768,6 +693,8 @@ function AdminOverviewContent() {
           <div className="w-full overflow-hidden">
             <svg
               role="img"
+              dir="ltr"
+              style={{ direction: 'ltr' }}
               aria-label="مخطط التحصيل النقدي والإلكتروني لآخر 7 أيام"
               viewBox="0 0 560 210"
               className="h-52 w-full"
@@ -994,11 +921,7 @@ function AdminOverviewContent() {
               <Button
                 size="sm"
                 variant="danger"
-                onClick={() => {
-                  setRejectTarget(row);
-                  setRejectReason('');
-                  setRejectError(null);
-                }}
+                onClick={() => openRejectDialog(row)}
               >
                 رفض
               </Button>
@@ -1077,111 +1000,10 @@ function AdminOverviewContent() {
         />
       </section>
 
-      {/* Inline Assign Modal */}
-      <AdminFormDialog
-        open={Boolean(assignTarget)}
-        title="إسناد مركبة وسائق للطلب المرن"
-        description={
-          assignTarget
-            ? `${assignTarget.pickupAddress} ← ${assignTarget.destinationAddress}`
-            : undefined
-        }
-        submitLabel="تأكيد التوجيه"
-        loading={assignBusy}
-        onSubmit={handleAssignSubmit}
-        onClose={() => setAssignTarget(null)}
-      >
-        {assignError ? (
-          <div
-            role="alert"
-            className="rounded-control border border-hairline px-3 py-2 text-sm font-medium"
-            style={{ backgroundColor: 'var(--status-danger-bg)', color: 'var(--status-danger)' }}
-          >
-            {assignError}
-          </div>
-        ) : null}
-
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="overview-assign-driver" className="text-sm font-medium text-primary">
-            السائق
-          </label>
-          <select
-            id="overview-assign-driver"
-            value={selectedDriverId}
-            onChange={(e) => {
-              const nextId = e.target.value;
-              setSelectedDriverId(nextId);
-              const matched = drivers.find((d) => d.id === nextId);
-              if (matched?.currentAssignment?.vehicleId) {
-                setSelectedVehicleId(matched.currentAssignment.vehicleId);
-              }
-            }}
-            className="sf-input px-3 text-base"
-          >
-            {(activeDrivers.length > 0 ? activeDrivers : drivers).map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.user.fullName} ({d.user.phone})
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="overview-assign-vehicle" className="text-sm font-medium text-primary">
-            المركبة
-          </label>
-          <select
-            id="overview-assign-vehicle"
-            value={selectedVehicleId}
-            onChange={(e) => setSelectedVehicleId(e.target.value)}
-            className="sf-input px-3 text-base"
-          >
-            {(activeVehiclesList.length > 0 ? activeVehiclesList : vehicles).map((v) => (
-              <option key={v.id} value={v.id}>
-                {v.plateNumber} — {v.fleetCode}
-                {v.manualZoneNameAr ? ` (${v.manualZoneNameAr})` : ''}
-              </option>
-            ))}
-          </select>
-        </div>
-      </AdminFormDialog>
-
-      {/* Inline Reject Modal */}
-      <AdminFormDialog
-        open={Boolean(rejectTarget)}
-        title="رفض طلب الرحلة المرنة"
-        submitLabel="تأكيد الرفض"
-        loading={rejectBusy}
-        onSubmit={handleRejectSubmit}
-        onClose={() => setRejectTarget(null)}
-      >
-        {rejectError ? (
-          <div
-            role="alert"
-            className="rounded-control border border-hairline px-3 py-2 text-sm font-medium"
-            style={{ backgroundColor: 'var(--status-danger-bg)', color: 'var(--status-danger)' }}
-          >
-            {rejectError}
-          </div>
-        ) : null}
-
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="overview-reject-reason" className="text-sm font-medium text-primary">
-            سبب الرفض (مطلوب)
-          </label>
-          <textarea
-            id="overview-reject-reason"
-            rows={3}
-            required
-            value={rejectReason}
-            onChange={(e) => {
-              setRejectReason(e.target.value);
-              if (rejectError) setRejectError(null);
-            }}
-            className="sf-input p-3 text-base"
-          />
-        </div>
-      </AdminFormDialog>
+      <TripRequestDispatchDialogs
+        {...dispatchDialogProps}
+        assignTitle="إسناد مركبة وسائق للطلب المرن"
+      />
     </div>
   );
 }

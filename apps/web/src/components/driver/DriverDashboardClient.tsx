@@ -3,6 +3,7 @@
 import {
   BookingType,
   CAIRO_HUB_PRESETS,
+  deriveTelemetryMode,
   formatCairoDateTime,
   formatEgpCurrency,
   TripKind,
@@ -46,6 +47,11 @@ import {
   type DriverTripDto,
   type DriverVehicleDto,
 } from '@/lib/driver-api';
+import {
+  applyRealtimeFreshnessToVehicle,
+  applyRealtimePositionToVehicle,
+  resolveValidGpsSource,
+} from '@/lib/realtime-client';
 import { DriverShellBoundary, useDriverPortal } from './DriverShell';
 
 function DriverDashboardContent() {
@@ -205,6 +211,12 @@ function DriverDashboardContent() {
           setVehicleData((prev) => {
             if (!prev || !prev.vehicle) return prev;
             if (prev.vehicle.id !== snapshot.vehicle?.vehicleId) return prev;
+            const nextPositionSource =
+              snapshot.vehicle.positionSource !== undefined
+                ? resolveValidGpsSource(snapshot.vehicle.positionSource)
+                : prev.vehicle.positionSource;
+            const hasCoordinates =
+              snapshot.vehicle.latitude !== null && snapshot.vehicle.longitude !== null;
             return {
               ...prev,
               vehicle: {
@@ -214,15 +226,18 @@ function DriverDashboardContent() {
                 lastSpeedKmh: snapshot.vehicle.speedKmh,
                 lastHeadingDeg: snapshot.vehicle.headingDeg,
                 locationFreshness: snapshot.vehicle.locationFreshness,
-                positionSource:
-                  snapshot.vehicle.positionSource !== undefined
-                    ? snapshot.vehicle.positionSource
-                    : prev.vehicle.positionSource,
+                positionSource: nextPositionSource,
                 manualZoneNameAr:
                   snapshot.vehicle.manualZoneNameAr !== undefined
                     ? snapshot.vehicle.manualZoneNameAr
                     : prev.vehicle.manualZoneNameAr,
-                telemetryMode: snapshot.vehicle.telemetryMode ?? prev.vehicle.telemetryMode,
+                telemetryMode:
+                  snapshot.vehicle.telemetryMode ??
+                  deriveTelemetryMode(
+                    snapshot.vehicle.locationFreshness,
+                    nextPositionSource,
+                    hasCoordinates,
+                  ),
                 lastGpsRecordedAt: snapshot.vehicle.lastGpsRecordedAt,
                 lastGpsReceivedAt: snapshot.vehicle.lastGpsReceivedAt,
               },
@@ -246,41 +261,36 @@ function DriverDashboardContent() {
         }
       },
       onGpsPositionUpdated: (payload) => {
-        setVehicleData((prev) => {
-          if (!prev?.vehicle || prev.vehicle.id !== payload.vehicleId) return prev;
-          return {
-            ...prev,
-            vehicle: {
-              ...prev.vehicle,
-              lastLatitude: payload.latitude,
-              lastLongitude: payload.longitude,
-              lastSpeedKmh: payload.speedKmh,
-              lastHeadingDeg: payload.headingDeg,
-              locationFreshness: payload.locationFreshness,
-              positionSource: payload.positionSource ?? prev.vehicle.positionSource,
-              manualZoneNameAr:
-                payload.manualZoneNameAr !== undefined
-                  ? payload.manualZoneNameAr
-                  : prev.vehicle.manualZoneNameAr,
-              telemetryMode: payload.telemetryMode ?? prev.vehicle.telemetryMode,
-              lastGpsRecordedAt: payload.recordedAt,
-              lastGpsReceivedAt: payload.receivedAt,
-            },
-          };
-        });
+        setVehicleData((prev) =>
+          prev?.vehicle && prev.vehicle.id === payload.vehicleId
+            ? { ...prev, vehicle: applyRealtimePositionToVehicle(prev.vehicle, payload) }
+            : prev,
+        );
+        setTrips((prev) =>
+          prev.some((trip) => trip.vehicle?.id === payload.vehicleId)
+            ? prev.map((trip) =>
+                trip.vehicle?.id === payload.vehicleId
+                  ? { ...trip, vehicle: applyRealtimePositionToVehicle(trip.vehicle, payload) }
+                  : trip,
+              )
+            : prev,
+        );
       },
       onGpsFreshnessChanged: (payload) => {
-        setVehicleData((prev) => {
-          if (!prev?.vehicle || prev.vehicle.id !== payload.vehicleId) return prev;
-          return {
-            ...prev,
-            vehicle: {
-              ...prev.vehicle,
-              locationFreshness: payload.nextFreshness,
-              lastGpsRecordedAt: payload.lastGpsRecordedAt ?? prev.vehicle.lastGpsRecordedAt,
-            },
-          };
-        });
+        setVehicleData((prev) =>
+          prev?.vehicle && prev.vehicle.id === payload.vehicleId
+            ? { ...prev, vehicle: applyRealtimeFreshnessToVehicle(prev.vehicle, payload) }
+            : prev,
+        );
+        setTrips((prev) =>
+          prev.some((trip) => trip.vehicle?.id === payload.vehicleId)
+            ? prev.map((trip) =>
+                trip.vehicle?.id === payload.vehicleId
+                  ? { ...trip, vehicle: applyRealtimeFreshnessToVehicle(trip.vehicle, payload) }
+                  : trip,
+              )
+            : prev,
+        );
       },
       onTripStatusUpdated: (payload) => {
         if (!tripsRef.current.some((t) => t.id === payload.tripId)) {

@@ -1978,4 +1978,216 @@ describe('Task 5.3 — Driver Mobile-First Portal (/driver/*)', () => {
       });
     });
   });
+
+  it('derives GPS/MANUAL telemetryMode from Socket.IO gps.position.updated on an UNPINNED vehicle and resets UNPINNED on gps.freshness.changed UNKNOWN', async () => {
+    mockPathname = '/driver';
+    setAccessToken('driver-token');
+
+    const unpinnedVehicle = {
+      ...SAMPLE_VEHICLE,
+      lastLatitude: null,
+      lastLongitude: null,
+      lastSpeedKmh: null,
+      lastHeadingDeg: null,
+      lastGpsRecordedAt: null,
+      lastGpsReceivedAt: null,
+      locationFreshness: LocationFreshness.UNKNOWN,
+      positionSource: null,
+      manualZoneNameAr: null,
+      telemetryMode: TelemetryMode.UNPINNED,
+    };
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/settings/public')) return jsonResponse(SAMPLE_BRANDING);
+      if (url.endsWith('/auth/me')) return jsonResponse({ user: SAMPLE_DRIVER_USER });
+      if (url.endsWith('/driver/me/vehicle')) {
+        return jsonResponse({
+          ...SAMPLE_DRIVER_SELF_VEHICLE,
+          vehicle: unpinnedVehicle,
+        });
+      }
+      if (url.includes('/driver/trip-requests/open')) {
+        return jsonResponse({ eligible: true, ineligibilityReason: null, items: [], total: 0, page: 1, limit: 50, totalPages: 1 });
+      }
+      if (url.includes('/notifications/me')) {
+        return jsonResponse({ items: [], total: 0, unreadCount: 0, page: 1, limit: 20, totalPages: 1 });
+      }
+      if (url.includes('/driver/trips')) {
+        return jsonResponse({ items: [], total: 0, page: 1, limit: 100, totalPages: 1 });
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { container } = render(
+      <AuthProvider>
+        <DriverHomePage />
+      </AuthProvider>,
+    );
+
+    expect(await screen.findByText('غير محدد الموقع')).toBeInTheDocument();
+    expect(container.querySelector('[data-telemetry-mode="UNPINNED"]')).not.toBeNull();
+
+    const socket = mockSocketRegistry.at(-1)!;
+    expect(socket).toBeDefined();
+
+    // Socket.IO emits coordinates + LIVE without telemetryMode -> must transition UNPINNED -> GPS
+    act(() => {
+      socket.__trigger('gps.position.updated', {
+        type: 'gps.position.updated',
+        vehicleId: VEHICLE_UUID,
+        latitude: 30.0626,
+        longitude: 31.2467,
+        speedKmh: 45,
+        headingDeg: 90,
+        locationFreshness: LocationFreshness.LIVE,
+        recordedAt: new Date().toISOString(),
+        receivedAt: new Date().toISOString(),
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByText('غير محدد الموقع')).toBeNull();
+      expect(screen.getByText('تتبع GPS مباشر')).toBeInTheDocument();
+      expect(container.querySelector('[data-telemetry-mode="GPS"]')).not.toBeNull();
+    });
+
+    // Socket.IO emits MANUAL_ADMIN pin without telemetryMode -> transitions to MANUAL
+    act(() => {
+      socket.__trigger('gps.position.updated', {
+        type: 'gps.position.updated',
+        vehicleId: VEHICLE_UUID,
+        latitude: 29.9602,
+        longitude: 31.2569,
+        speedKmh: null,
+        headingDeg: null,
+        locationFreshness: LocationFreshness.LIVE,
+        source: GpsSource.MANUAL_ADMIN,
+        manualZoneNameAr: 'المعادي',
+        recordedAt: new Date().toISOString(),
+        receivedAt: new Date().toISOString(),
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('تحديث يدوي - الإدارة')).toBeInTheDocument();
+      expect(container.querySelector('[data-telemetry-mode="MANUAL"]')).not.toBeNull();
+    });
+
+    // Socket.IO emits gps.freshness.changed UNKNOWN -> resets back to UNPINNED & clears coordinates/source/zone
+    act(() => {
+      socket.__trigger('gps.freshness.changed', {
+        type: 'gps.freshness.changed',
+        vehicleId: VEHICLE_UUID,
+        previousFreshness: LocationFreshness.LIVE,
+        nextFreshness: LocationFreshness.UNKNOWN,
+        lastGpsRecordedAt: null,
+        evaluatedAt: new Date().toISOString(),
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('غير محدد الموقع')).toBeInTheDocument();
+      expect(container.querySelector('[data-telemetry-mode="UNPINNED"]')).not.toBeNull();
+      expect(screen.queryByText('تحديث يدوي - الإدارة')).toBeNull();
+    });
+  });
+
+  it('derives telemetryMode on DriverProfileClient when Socket.IO emits gps.position.updated and resets UNPINNED on gps.freshness.changed UNKNOWN', async () => {
+    mockPathname = '/driver/profile';
+    setAccessToken('driver-token');
+
+    const unpinnedVehicle = {
+      ...SAMPLE_VEHICLE,
+      lastLatitude: null,
+      lastLongitude: null,
+      lastSpeedKmh: null,
+      lastHeadingDeg: null,
+      lastGpsRecordedAt: null,
+      lastGpsReceivedAt: null,
+      locationFreshness: LocationFreshness.UNKNOWN,
+      positionSource: null,
+      manualZoneNameAr: null,
+      telemetryMode: TelemetryMode.UNPINNED,
+    };
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/settings/public')) return jsonResponse(SAMPLE_BRANDING);
+      if (url.endsWith('/auth/me')) return jsonResponse({ user: SAMPLE_DRIVER_USER });
+      if (url.endsWith('/driver/me/profile')) {
+        return jsonResponse({
+          ...SAMPLE_DRIVER_PROFILE,
+          currentAssignment: {
+            ...SAMPLE_DRIVER_PROFILE.currentAssignment,
+            vehicle: unpinnedVehicle,
+          },
+        });
+      }
+      if (url.endsWith('/driver/me/vehicle')) {
+        return jsonResponse({
+          ...SAMPLE_DRIVER_SELF_VEHICLE,
+          vehicle: unpinnedVehicle,
+        });
+      }
+      if (url.includes('/driver/trip-requests/open')) {
+        return jsonResponse({ eligible: true, ineligibilityReason: null, items: [], total: 0, page: 1, limit: 50, totalPages: 1 });
+      }
+      if (url.includes('/notifications/me')) {
+        return jsonResponse({ items: [], total: 0, unreadCount: 0, page: 1, limit: 20, totalPages: 1 });
+      }
+      if (url.includes('/driver/trips')) {
+        return jsonResponse({ items: [], total: 0, page: 1, limit: 100, totalPages: 1 });
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { container } = render(
+      <AuthProvider>
+        <DriverProfilePage />
+      </AuthProvider>,
+    );
+
+    expect(await screen.findByText('غير محدد الموقع')).toBeInTheDocument();
+    const socket = mockSocketRegistry.at(-1)!;
+
+    act(() => {
+      socket.__trigger('gps.position.updated', {
+        type: 'gps.position.updated',
+        vehicleId: VEHICLE_UUID,
+        latitude: 30.0626,
+        longitude: 31.2467,
+        speedKmh: 40,
+        headingDeg: 90,
+        locationFreshness: LocationFreshness.LIVE,
+        source: GpsSource.MANUAL_DRIVER,
+        manualZoneNameAr: 'محطة رمسيس',
+        recordedAt: new Date().toISOString(),
+        receivedAt: new Date().toISOString(),
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('تحديث يدوي - السائق')).toBeInTheDocument();
+      expect(container.querySelector('[data-telemetry-mode="MANUAL"]')).not.toBeNull();
+    });
+
+    act(() => {
+      socket.__trigger('gps.freshness.changed', {
+        type: 'gps.freshness.changed',
+        vehicleId: VEHICLE_UUID,
+        previousFreshness: LocationFreshness.LIVE,
+        nextFreshness: LocationFreshness.UNKNOWN,
+        lastGpsRecordedAt: null,
+        evaluatedAt: new Date().toISOString(),
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('غير محدد الموقع')).toBeInTheDocument();
+      expect(container.querySelector('[data-telemetry-mode="UNPINNED"]')).not.toBeNull();
+    });
+  });
 });

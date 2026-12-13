@@ -1,14 +1,12 @@
 'use client';
 
 import {
-  CAIRO_HUB_PRESETS,
   deriveTelemetryMode,
   formatCairoDateTime,
   LOCATION_FRESHNESS_META,
   LocationFreshness,
   TelemetryMode,
   TripStatus,
-  type CairoHubPreset,
 } from '@smart-fleet/shared';
 import { AlertTriangle, MapPin, Radio, RefreshCw, X } from 'lucide-react';
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -35,8 +33,20 @@ import {
   type LiveVehiclePositionDto,
 } from '@/lib/admin-api';
 import { cn } from '@/lib/cn';
+import {
+  applyRealtimeFreshnessToLiveItem,
+  applyRealtimePositionToLiveItem,
+} from '@/lib/realtime-client';
 import { AdminShellBoundary, useAdminPortal } from './AdminShell';
 import { AdminFeedbackBanner } from './AdminUI';
+import {
+  buildManualLocationClearPayload,
+  buildManualLocationSavePayload,
+  createManualPinDraft,
+  ManualLocationFields,
+  validateManualCoordinates,
+  type ManualPinDraft,
+} from './ManualLocationFields';
 
 type FreshnessFilter = 'ALL' | LocationFreshness;
 type TelemetryModeFilter = 'ALL' | TelemetryMode;
@@ -65,11 +75,7 @@ function AdminMapContent() {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedVehicleId, setSelectedVehicleId] = useState<string | null>(null);
   const [pinModeEnabled, setPinModeEnabled] = useState(false);
-  const [pinLatitude, setPinLatitude] = useState('');
-  const [pinLongitude, setPinLongitude] = useState('');
-  const [pinZoneNameAr, setPinZoneNameAr] = useState('');
-  const [pinDispatchEnabled, setPinDispatchEnabled] = useState(true);
-  const [pinMarkActive, setPinMarkActive] = useState(false);
+  const [pinDraft, setPinDraft] = useState<ManualPinDraft>(() => createManualPinDraft());
   const [savingPin, setSavingPin] = useState(false);
   const [loading, setLoading] = useState(true);
   const [polling, setPolling] = useState(false);
@@ -149,23 +155,7 @@ function AdminMapContent() {
           if (!exists) return prev;
           return prev.map((item) =>
             item.vehicleId === payload.vehicleId
-              ? {
-                  ...item,
-                  latitude: payload.latitude,
-                  longitude: payload.longitude,
-                  speedKmh: payload.speedKmh,
-                  headingDeg: payload.headingDeg,
-                  locationFreshness: payload.locationFreshness,
-                  positionSource: payload.positionSource ?? item.positionSource,
-                  manualZoneNameAr:
-                    payload.manualZoneNameAr !== undefined
-                      ? payload.manualZoneNameAr
-                      : item.manualZoneNameAr,
-                  telemetryMode: payload.telemetryMode ?? item.telemetryMode,
-                  lastGpsRecordedAt: payload.recordedAt,
-                  lastGpsReceivedAt: payload.receivedAt,
-                  ageSeconds: 0,
-                }
+              ? applyRealtimePositionToLiveItem(item, payload)
               : item,
           );
         });
@@ -174,11 +164,7 @@ function AdminMapContent() {
         setPositions((prev) =>
           prev.map((item) =>
             item.vehicleId === payload.vehicleId
-              ? {
-                  ...item,
-                  locationFreshness: payload.nextFreshness,
-                  lastGpsRecordedAt: payload.lastGpsRecordedAt,
-                }
+              ? applyRealtimeFreshnessToLiveItem(item, payload)
               : item,
           ),
         );
@@ -296,32 +282,26 @@ function AdminMapContent() {
     if (!vehicleId) return;
     const target = positionsRef.current.find((p) => p.vehicleId === vehicleId);
     if (!target) return;
-    setPinLatitude(target.latitude !== null ? target.latitude.toFixed(5) : '');
-    setPinLongitude(target.longitude !== null ? target.longitude.toFixed(5) : '');
-    setPinZoneNameAr(target.manualZoneNameAr ?? '');
-    setPinDispatchEnabled(target.isManualDispatchEnabled ?? true);
-    setPinMarkActive(false);
+    setPinDraft(
+      createManualPinDraft({
+        latitude: target.latitude,
+        longitude: target.longitude,
+        zoneNameAr: target.manualZoneNameAr,
+        isManualDispatchEnabled: target.isManualDispatchEnabled,
+      }),
+    );
   }, []);
 
-  const parsedPinLat = Number(pinLatitude);
-  const parsedPinLng = Number(pinLongitude);
   const draftPin = useMemo(() => {
-    if (
-      !selectedVehicle ||
-      pinLatitude.trim() === '' ||
-      pinLongitude.trim() === '' ||
-      !Number.isFinite(parsedPinLat) ||
-      !Number.isFinite(parsedPinLng) ||
-      (parsedPinLat === 0 && parsedPinLng === 0)
-    ) {
-      return null;
-    }
+    if (!selectedVehicle) return null;
+    const parsed = validateManualCoordinates(pinDraft.latitude, pinDraft.longitude);
+    if (!parsed.ok) return null;
     return {
-      latitude: parsedPinLat,
-      longitude: parsedPinLng,
-      label: pinZoneNameAr.trim() || selectedVehicle.plateNumber,
+      latitude: parsed.latitude,
+      longitude: parsed.longitude,
+      label: pinDraft.zoneNameAr.trim() || selectedVehicle.plateNumber,
     };
-  }, [parsedPinLat, parsedPinLng, pinLatitude, pinLongitude, pinZoneNameAr, selectedVehicle]);
+  }, [pinDraft.latitude, pinDraft.longitude, pinDraft.zoneNameAr, selectedVehicle]);
 
   const handleMapCoordinatePick = useCallback(
     (lat: number, lng: number) => {
@@ -333,17 +313,14 @@ function AdminMapContent() {
         });
         return;
       }
-      setPinLatitude(lat.toFixed(5));
-      setPinLongitude(lng.toFixed(5));
+      setPinDraft((prev) => ({
+        ...prev,
+        latitude: lat.toFixed(5),
+        longitude: lng.toFixed(5),
+      }));
     },
     [pinModeEnabled, selectedVehicle],
   );
-
-  const handlePresetPin = useCallback((hub: CairoHubPreset) => {
-    setPinLatitude(String(hub.latitude));
-    setPinLongitude(String(hub.longitude));
-    setPinZoneNameAr(hub.nameAr);
-  }, []);
 
   const applyUpdatedVehicleToPositions = useCallback(
     (vehicleId: string, updated: Awaited<ReturnType<typeof adminApi.updateVehicleManualLocation>>) => {
@@ -382,22 +359,11 @@ function AdminMapContent() {
     async (e: FormEvent) => {
       e.preventDefault();
       if (!selectedVehicle) return;
-      const lat = Number(pinLatitude);
-      const lng = Number(pinLongitude);
-      if (
-        pinLatitude.trim() === '' ||
-        pinLongitude.trim() === '' ||
-        !Number.isFinite(lat) ||
-        !Number.isFinite(lng) ||
-        lat < -90 ||
-        lat > 90 ||
-        lng < -180 ||
-        lng > 180 ||
-        (lat === 0 && lng === 0)
-      ) {
+      const parsed = validateManualCoordinates(pinDraft.latitude, pinDraft.longitude);
+      if (!parsed.ok) {
         setFeedback({
           type: 'error',
-          message: 'يرجى إدخال إحداثيات صالحة (خط عرض بين 90- و 90، وخط طول غير صفري)',
+          message: parsed.error,
         });
         return;
       }
@@ -405,14 +371,10 @@ function AdminMapContent() {
       setSavingPin(true);
       setFeedback(null);
       try {
-        const updated = await adminApi.updateVehicleManualLocation(selectedVehicle.vehicleId, {
-          clearLocation: false,
-          latitude: lat,
-          longitude: lng,
-          zoneNameAr: pinZoneNameAr.trim() || null,
-          isManualDispatchEnabled: pinDispatchEnabled,
-          ...(pinMarkActive ? { markActive: true } : {}),
-        });
+        const updated = await adminApi.updateVehicleManualLocation(
+          selectedVehicle.vehicleId,
+          buildManualLocationSavePayload(pinDraft, parsed),
+        );
         applyUpdatedVehicleToPositions(selectedVehicle.vehicleId, updated);
         setPinModeEnabled(false);
         setFeedback({
@@ -428,15 +390,7 @@ function AdminMapContent() {
         setSavingPin(false);
       }
     },
-    [
-      applyUpdatedVehicleToPositions,
-      pinDispatchEnabled,
-      pinLatitude,
-      pinLongitude,
-      pinMarkActive,
-      pinZoneNameAr,
-      selectedVehicle,
-    ],
+    [applyUpdatedVehicleToPositions, pinDraft, selectedVehicle],
   );
 
   const handleClearManualPin = useCallback(async () => {
@@ -444,14 +398,14 @@ function AdminMapContent() {
     setSavingPin(true);
     setFeedback(null);
     try {
-      const updated = await adminApi.updateVehicleManualLocation(selectedVehicle.vehicleId, {
-        clearLocation: true,
-        isManualDispatchEnabled: pinDispatchEnabled,
-      });
+      const updated = await adminApi.updateVehicleManualLocation(
+        selectedVehicle.vehicleId,
+        buildManualLocationClearPayload(pinDraft),
+      );
       applyUpdatedVehicleToPositions(selectedVehicle.vehicleId, updated);
-      setPinLatitude('');
-      setPinLongitude('');
-      setPinZoneNameAr('');
+      setPinDraft(
+        createManualPinDraft({ isManualDispatchEnabled: pinDraft.isManualDispatchEnabled }),
+      );
       setPinModeEnabled(false);
       setFeedback({
         type: 'success',
@@ -465,7 +419,7 @@ function AdminMapContent() {
     } finally {
       setSavingPin(false);
     }
-  }, [applyUpdatedVehicleToPositions, pinDispatchEnabled, selectedVehicle]);
+  }, [applyUpdatedVehicleToPositions, pinDraft, selectedVehicle]);
 
   const selectedVehicleTrip = useMemo(() => {
     if (!selectedVehicle) return null;
@@ -740,97 +694,7 @@ function AdminMapContent() {
                 onSubmit={(e) => void handleSaveManualPin(e)}
                 className="flex flex-col gap-3 rounded-card border border-hairline bg-canvas p-3"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[13px] font-semibold text-primary">
-                    تثبيت الموقع اليدوي للمركبة
-                  </span>
-                  <span className="text-xs text-muted">أو اختر محطة سريعة</span>
-                </div>
-
-                <div className="flex flex-wrap gap-1.5">
-                  {CAIRO_HUB_PRESETS.map((hub) => (
-                    <button
-                      key={hub.code}
-                      type="button"
-                      onClick={() => handlePresetPin(hub)}
-                      className={cn(
-                        'inline-flex min-h-[44px] items-center rounded-control border px-2.5 text-[13px] font-medium transition-colors duration-fast ease-standard',
-                        pinZoneNameAr === hub.nameAr
-                          ? 'border-accent-primary bg-accent-primary text-accent-primary-fg'
-                          : 'border-hairline bg-card text-primary hover:bg-raised',
-                      )}
-                    >
-                      {hub.nameAr}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label htmlFor="map-pin-lat" className="mb-1 block text-xs font-medium text-secondary">
-                      خط العرض
-                    </label>
-                    <input
-                      id="map-pin-lat"
-                      type="number"
-                      step="any"
-                      dir="ltr"
-                      value={pinLatitude}
-                      onChange={(e) => setPinLatitude(e.target.value)}
-                      placeholder="30.0626"
-                      className="sf-input w-full px-2.5 text-sm font-mono tabular-nums"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="map-pin-lng" className="mb-1 block text-xs font-medium text-secondary">
-                      خط الطول
-                    </label>
-                    <input
-                      id="map-pin-lng"
-                      type="number"
-                      step="any"
-                      dir="ltr"
-                      value={pinLongitude}
-                      onChange={(e) => setPinLongitude(e.target.value)}
-                      placeholder="31.2467"
-                      className="sf-input w-full px-2.5 text-sm font-mono tabular-nums"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label htmlFor="map-pin-zone" className="mb-1 block text-xs font-medium text-secondary">
-                    اسم المنطقة أو المحطة
-                  </label>
-                  <input
-                    id="map-pin-zone"
-                    type="text"
-                    value={pinZoneNameAr}
-                    onChange={(e) => setPinZoneNameAr(e.target.value)}
-                    placeholder="مثال: المعادي / محطة رمسيس"
-                    className="sf-input w-full px-3 text-sm"
-                  />
-                </div>
-
-                <label className="flex min-h-[44px] cursor-pointer items-center gap-2 text-[13px] text-primary">
-                  <input
-                    type="checkbox"
-                    checked={pinDispatchEnabled}
-                    onChange={(e) => setPinDispatchEnabled(e.target.checked)}
-                    className="h-4 w-4 accent-[#0D6B4F]"
-                  />
-                  <span>تفعيل التوجيه اليدوي للمركبة</span>
-                </label>
-
-                <label className="flex min-h-[44px] cursor-pointer items-center gap-2 text-[13px] text-primary">
-                  <input
-                    type="checkbox"
-                    checked={pinMarkActive}
-                    onChange={(e) => setPinMarkActive(e.target.checked)}
-                    className="h-4 w-4 accent-[#0D6B4F]"
-                  />
-                  <span>تعيين حالة المركبة نشطة الآن</span>
-                </label>
+                <ManualLocationFields draft={pinDraft} onChange={setPinDraft} compact />
 
                 <div className="flex flex-wrap items-center gap-2">
                   <Button type="submit" variant="primary" size="md" disabled={savingPin}>

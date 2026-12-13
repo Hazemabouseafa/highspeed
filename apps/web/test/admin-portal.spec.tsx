@@ -2235,6 +2235,7 @@ describe('Task 6 — Manual Ops Admin Command Center, Interactive Pin Map & Setu
       name: 'مخطط التحصيل النقدي والإلكتروني لآخر 7 أيام',
     });
     expect(revenueChart).toBeInTheDocument();
+    expect(revenueChart).toHaveAttribute('dir', 'ltr');
     expect(revenueChart.querySelectorAll('rect').length).toBeGreaterThanOrEqual(2);
     expect(screen.getByTestId('fleet-readiness-breakdown')).toBeInTheDocument();
     expect(screen.getByText('توزيع جاهزية الأسطول')).toBeInTheDocument();
@@ -2479,5 +2480,97 @@ describe('Task 6 — Manual Ops Admin Command Center, Interactive Pin Map & Setu
     });
     renderWithAuth(<AdminTripsPage />);
     expect(await screen.findByText('رحلة مجدولة — بانتظار إسناد مركبة')).toBeInTheDocument();
+  });
+
+  it('derives MANUAL telemetryMode from Socket.IO gps.position.updated (source: MANUAL_DRIVER) and resets UNPINNED on gps.freshness.changed UNKNOWN in AdminMapClient', async () => {
+    mockPathname = '/admin/map';
+    setupAdminFetchMock({
+      custom: (url) => {
+        const path = url.pathname.replace(/^\/api\/v1/, '');
+        if (path === '/admin/gps/positions/live') {
+          return jsonResponse({
+            ...SAMPLE_LIVE_POSITIONS,
+            items: [
+              SAMPLE_LIVE_POSITIONS.items[0],
+              {
+                ...SAMPLE_LIVE_POSITIONS.items[1],
+                latitude: null,
+                longitude: null,
+                locationFreshness: LocationFreshness.UNKNOWN,
+                positionSource: null,
+                manualZoneNameAr: null,
+                isManualDispatchEnabled: true,
+                telemetryMode: TelemetryMode.UNPINNED,
+                lastGpsRecordedAt: null,
+                lastGpsReceivedAt: null,
+                ageSeconds: null,
+              },
+            ],
+            total: 2,
+          });
+        }
+        return undefined as unknown as Response;
+      },
+    });
+
+    const { container } = renderWithAuth(<AdminMapPage />);
+    expect(await screen.findAllByText('ق ط ن 1029')).not.toHaveLength(0);
+    expect(container.querySelector('[data-telemetry-mode="UNPINNED"]')).not.toBeNull();
+    expect(screen.queryByText('تحديث يدوي - السائق')).toBeNull();
+
+    const socket = mockSocketRegistry.at(-1)!;
+    expect(socket).toBeDefined();
+
+    // Emit gps.position.updated with source: MANUAL_DRIVER and NO telemetryMode/positionSource
+    act(() => {
+      socket.__trigger('gps.position.updated', {
+        type: 'gps.position.updated',
+        vehicleId: VEHICLE_2_UUID,
+        deviceId: null,
+        externalDeviceId: null,
+        latitude: 30.0626,
+        longitude: 31.2467,
+        speedKmh: null,
+        headingDeg: null,
+        locationFreshness: LocationFreshness.LIVE,
+        source: GpsSource.MANUAL_DRIVER,
+        manualZoneNameAr: 'محطة رمسيس',
+        isSpikeFlagged: false,
+        recordedAt: new Date().toISOString(),
+        receivedAt: new Date().toISOString(),
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getAllByText('تحديث يدوي - السائق').length).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByText('محطة رمسيس').length).toBeGreaterThanOrEqual(1);
+    });
+
+    // Filtering by MANUAL includes the newly-pinned vehicle
+    fireEvent.click(screen.getByRole('button', { name: 'يدوي' }));
+    expect(screen.getAllByText('ق ط ن 1029').length).toBeGreaterThanOrEqual(1);
+
+    // Emit gps.freshness.changed UNKNOWN (e.g. after clearLocation: true)
+    act(() => {
+      socket.__trigger('gps.freshness.changed', {
+        type: 'gps.freshness.changed',
+        vehicleId: VEHICLE_2_UUID,
+        deviceId: null,
+        previousFreshness: LocationFreshness.LIVE,
+        nextFreshness: LocationFreshness.UNKNOWN,
+        lastGpsRecordedAt: null,
+        evaluatedAt: new Date().toISOString(),
+      });
+    });
+
+    // Vehicle leaves MANUAL filter and appears under UNPINNED filter with cleared source/zone
+    await waitFor(() => {
+      expect(screen.queryByText('ق ط ن 1029')).toBeNull();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'غير محدد الموقع' }));
+    expect(screen.getAllByText('ق ط ن 1029').length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText('تحديث يدوي - السائق')).toBeNull();
+    expect(screen.queryByText('محطة رمسيس')).toBeNull();
+    expect(container.querySelector('[data-telemetry-mode="UNPINNED"]')).not.toBeNull();
   });
 });
