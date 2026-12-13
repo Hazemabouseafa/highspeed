@@ -3,7 +3,7 @@ import { CustomerBookingsListClient } from '@/components/customer/CustomerBookin
 
 export const metadata: Metadata = {
   title: 'حجوزاتي | هاي سبيد للنقل',
-  description: 'متابعة حالة الحجوزات والمدفوعات وتفاصيل الرحلات',
+  description: 'متابعة حالة الحجوزات والمدفوعات وتفاصيل المواعيد',
 };
 
 export default function BookingsPage() {

@@ -7,8 +7,10 @@ import {
   TripStatus,
 } from '@smart-fleet/shared';
 import { ArrowRight, Bus, CalendarClock, Clock, Ticket, Users } from 'lucide-react';
+import { motion } from 'motion/react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
+import { toast } from 'sonner';
 import {
   Bdi,
   DirectionalIcon,
@@ -51,7 +53,7 @@ export function TripsCatalogClient() {
         setTrips(tripsRes.items);
       } catch (err) {
         if (!active || controller.signal.aborted) return;
-        setError(resolveCustomerErrorMessage(err, 'تعذر تحميل الخطوط والرحلات المتاحة'));
+        setError(resolveCustomerErrorMessage(err, 'تعذر تحميل الخطوط والمواعيد المتاحة'));
       } finally {
         if (active) setLoading(false);
       }
@@ -68,12 +70,13 @@ export function TripsCatalogClient() {
     setLoading(true);
     setError(null);
     setReloadNonce((n) => n + 1);
+    toast.info('جارٍ إعادة تحميل جدول الخطوط والمواعيد');
   };
 
   return (
     <div className="min-h-screen bg-canvas text-primary">
       <PortalHeader
-        subtitle="الخطوط والرحلات"
+        subtitle="الخطوط والمواعيد"
         rightSlot={
           <div className="flex flex-wrap items-center gap-1.5">
             <Link
@@ -96,7 +99,7 @@ export function TripsCatalogClient() {
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <h1 className="font-display text-2xl font-extrabold leading-[1.3] text-primary sm:text-3xl">
-              الخطوط والرحلات المتاحة
+              الخطوط والمواعيد المتاحة
             </h1>
             <p className="mt-1.5 text-sm font-medium text-secondary">
               اختر الموعد المناسب وأكمل الحجز مباشرة من الصفحة الرئيسية دون أي خطوات معقدة.
@@ -138,7 +141,7 @@ export function TripsCatalogClient() {
 
               {trips.length === 0 ? (
                 <EmptyState
-                  title="لا توجد رحلات مجدولة حاليًا"
+                  title="لا توجد مواعيد مجدولة حاليًا"
                   description="سيتم إتاحة المواعيد الجديدة فور جدولتها من الإدارة."
                   actionLabel="العودة للرئيسية"
                   onAction={() => {
@@ -147,7 +150,7 @@ export function TripsCatalogClient() {
                 />
               ) : (
                 <div className="grid gap-3 md:grid-cols-2">
-                  {trips.map((trip) => {
+                  {trips.map((trip, index) => {
                     const isOpenForBooking =
                       trip.availableSeats > 0 &&
                       (trip.status === TripStatus.SCHEDULED ||
@@ -156,8 +159,11 @@ export function TripsCatalogClient() {
                         trip.status === TripStatus.READY);
 
                     return (
-                      <article
+                      <motion.article
                         key={trip.id}
+                        initial={{ opacity: 0, y: 10 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.24, delay: Math.min(index * 0.04, 0.2) }}
                         className="flex flex-col justify-between gap-4 rounded-card-lg border border-hairline bg-card p-5 shadow-card"
                       >
                         <div>
@@ -209,7 +215,7 @@ export function TripsCatalogClient() {
                             </span>
                           )}
                         </div>
-                      </article>
+                      </motion.article>
                     );
                   })}
                 </div>
@@ -226,9 +232,12 @@ export function TripsCatalogClient() {
                   الخطوط العاملة
                 </h2>
                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                  {routes.map((route) => (
-                    <article
+                  {routes.map((route, index) => (
+                    <motion.article
                       key={route.id}
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.24, delay: Math.min(index * 0.04, 0.2) }}
                       className="flex flex-col justify-between gap-3 rounded-card border border-hairline bg-card p-4 shadow-control"
                     >
                       <div className="space-y-1.5">
@@ -252,7 +261,7 @@ export function TripsCatalogClient() {
                           {formatEgpCurrency(route.seatPrice)}
                         </Bdi>
                       </div>
-                    </article>
+                    </motion.article>
                   ))}
                 </div>
               </section>

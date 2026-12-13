@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import type { ReactNode } from 'react';
+import { AppUiProviders } from '@/components/ui/AppUiProviders';
 import { AuthProvider } from '@/lib/auth-context';
 import {
   ibmPlexMono,
@@ -11,9 +12,9 @@ import '@/styles/tokens.css';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'هاي سبيد للنقل — حجز وإدارة رحلات الركاب والأسطول',
+  title: 'هاي سبيد للنقل — حجز المقاعد والمركبات وخطوط السير',
   description:
-    'منصة هاي سبيد للنقل (High Speed Transportation) لحجز الرحلات وخطوط الركاب ومتابعة المواعيد في مصر',
+    'منصة هاي سبيد للنقل (High Speed Transportation) لحجز المقاعد والمركبات وخطوط الركاب ومتابعة المواعيد في مصر',
 };
 
 export const viewport: Viewport = {
@@ -37,7 +38,9 @@ export default function RootLayout({ children }: Readonly<{ children: ReactNode 
         >
           تخطي إلى المحتوى الرئيسي
         </a>
-        <AuthProvider>{children}</AuthProvider>
+        <AuthProvider>
+          <AppUiProviders>{children}</AppUiProviders>
+        </AuthProvider>
       </body>
     </html>
   );

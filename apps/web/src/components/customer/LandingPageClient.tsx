@@ -1,5 +1,9 @@
 'use client';
 
+import * as Dialog from '@radix-ui/react-dialog';
+import * as RadioGroup from '@radix-ui/react-radio-group';
+import * as Select from '@radix-ui/react-select';
+import * as Tabs from '@radix-ui/react-tabs';
 import {
   BookingType,
   formatCairoDateTime,
@@ -15,6 +19,7 @@ import {
   Bus,
   CalendarClock,
   Check,
+  ChevronDown,
   Clock,
   CreditCard,
   Headphones,
@@ -28,7 +33,9 @@ import {
   ShieldCheck,
   Ticket,
   Users,
+  X,
 } from 'lucide-react';
+import { motion } from 'motion/react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -39,8 +46,8 @@ import {
   useRef,
   useState,
   type FormEvent,
-  type KeyboardEvent,
 } from 'react';
+import { toast } from 'sonner';
 import { CAIRO_PRESETS } from '@/components/map/map-geometry';
 import {
   Bdi,
@@ -114,15 +121,15 @@ const HERO_PILLARS = [
   { label: 'حجز سريع في دقائق', icon: Clock },
   { label: 'تغطية واسعة لجميع المحافظات', icon: MapPin },
   { label: 'دعم متواصل', icon: Headphones },
-  { label: 'رحلات آمنة', icon: ShieldCheck },
+  { label: 'تنقل آمن وموثوق', icon: ShieldCheck },
 ] as const;
 
 const SYSTEM_CAPABILITIES = [
   { label: 'حجز موثوق ومنع التعارض', icon: ShieldCheck },
-  { label: 'تتبع الأسطول يدويًا أو GPS', icon: Bus },
+  { label: 'تتبع الأسطول لحظيًا', icon: Bus },
   { label: 'دفع نقدي وإلكتروني', icon: CreditCard },
   { label: 'أمان وصلاحيات', icon: Lock },
-  { label: 'رحلات يومية منتظمة', icon: CalendarClock },
+  { label: 'مواعيد يومية منتظمة', icon: CalendarClock },
 ] as const;
 
 const DEFAULT_PICKUP_NODE =
@@ -168,8 +175,6 @@ export function LandingPageClient() {
   const router = useRouter();
   const { user, isAuthenticated, branding, logout, getDefaultRedirectPath } = useAuth();
   const rootRef = useRef<HTMLDivElement | null>(null);
-  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
-  const hamburgerRef = useRef<HTMLButtonElement | null>(null);
 
   useLandingMotion(rootRef);
 
@@ -201,6 +206,7 @@ export function LandingPageClient() {
   const [activeTierId, setActiveTierId] = useState<FleetTierSpec['id']>('microbus');
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
   const [searchApplied, setSearchApplied] = useState<boolean>(false);
+  const [swapCount, setSwapCount] = useState<number>(0);
 
   const [routes, setRoutes] = useState<PublicRouteDto[]>([]);
   const [trips, setTrips] = useState<PublicTripDto[]>([]);
@@ -242,20 +248,6 @@ export function LandingPageClient() {
       updateDraft(patch);
     }
   }, [updateDraft]);
-
-  useEffect(() => {
-    if (!mobileMenuOpen) return;
-    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setMobileMenuOpen(false);
-        hamburgerRef.current?.focus();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [mobileMenuOpen]);
 
   useEffect(() => {
     let active = true;
@@ -302,7 +294,6 @@ export function LandingPageClient() {
       : null;
   const isQuoteLoading = Boolean(currentQuoteKey && settledQuoteKey !== currentQuoteKey);
 
-  // Sync verified backend quote asynchronously without synchronous setState in effect body
   useEffect(() => {
     if (!selectedTrip || !isAuthenticated || !currentQuoteKey) {
       return;
@@ -337,7 +328,6 @@ export function LandingPageClient() {
     };
   }, [currentQuoteKey, draft.bookingType, draft.seatCount, isAuthenticated, selectedTrip]);
 
-  // Prioritize trips matching the customer's chosen origin/destination while preserving visibility
   const orderedTrips = useMemo(() => {
     const pickupKeyword = selectedPickupNode.nameAr.split(' - ')[0] ?? selectedPickupNode.nameAr;
     const destKeyword = selectedDestNode.nameAr.split(' - ')[0] ?? selectedDestNode.nameAr;
@@ -356,16 +346,13 @@ export function LandingPageClient() {
     return scored.map((entry) => entry.trip);
   }, [selectedDestNode.nameAr, selectedPickupNode.nameAr, trips]);
 
-  const activeTier = useMemo(
-    () => FLEET_TIERS.find((tier) => tier.id === activeTierId) ?? FLEET_TIERS[1]!,
-    [activeTierId],
-  );
-
   const handleSwapEndpoints = () => {
+    setSwapCount((c) => c + 1);
     updateDraft({
       pickupId: draft.destinationId,
       destinationId: draft.pickupId,
     });
+    toast.info('تم تبديل محطة الانطلاق والوجهة');
   };
 
   const scrollToSection = useCallback((id: string) => {
@@ -378,14 +365,18 @@ export function LandingPageClient() {
   const handleQuickSearch = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setSearchApplied(true);
-    // If exactly one open bookable trip matches cleanly and none selected yet, open checkout immediately
     const bookableMatches = orderedTrips.filter((t) =>
       isBookableFixedTrip(t, draft.bookingType, draft.seatCount),
     );
     if (bookableMatches.length === 1) {
       updateDraft({ selectedTripId: bookableMatches[0]!.id });
+      toast.success('تم اختيار الموعد المتاح للمسار المحدد');
+    } else if (bookableMatches.length > 1) {
+      updateDraft({ selectedTripId: null });
+      toast.success(`تتوفر ${bookableMatches.length} مواعيد متاحة لهذا البحث`);
     } else {
       updateDraft({ selectedTripId: null });
+      toast.info('لا توجد مواعيد متاحة حاليًا، يمكنك متابعة الخطوط العاملة');
     }
     scrollToSection('fixed-routes-runway');
   };
@@ -393,6 +384,7 @@ export function LandingPageClient() {
   const handleSelectTripForDirectBooking = (trip: PublicTripDto) => {
     setBookingError(null);
     updateDraft({ selectedTripId: trip.id });
+    toast.info('تم اختيار الموعد، حدد وسيلة الدفع وأكد الحجز');
     scrollToSection('fixed-routes-runway');
   };
 
@@ -403,12 +395,15 @@ export function LandingPageClient() {
     setBookingError(null);
 
     if (!isAuthenticated) {
+      toast.info('سجّل دخولك أولًا لإتمام الحجز مباشرة');
       router.push('/login?redirect=%2F');
       return;
     }
 
     if (!isBookableFixedTrip(selectedTrip, draft.bookingType, draft.seatCount)) {
-      setBookingError('هذه الرحلة لم تعد متاحة بالسعة المطلوبة، يرجى اختيار رحلة أخرى.');
+      const msg = 'هذا الموعد لم يعد متاحًا بالسعة المطلوبة، يرجى اختيار موعد آخر.';
+      setBookingError(msg);
+      toast.error(msg);
       return;
     }
 
@@ -426,37 +421,18 @@ export function LandingPageClient() {
       );
       idempotencyKeyRef.current = createIdempotencyKey();
       clearDraft();
+      toast.success('تم تأكيد الحجز بنجاح');
       router.push(
         draft.paymentMethod === PaymentMethod.ONLINE
           ? `/bookings/${created.id}?pay=1`
           : `/bookings/${created.id}`,
       );
     } catch (err) {
-      setBookingError(resolveCustomerErrorMessage(err, 'تعذر تأكيد الحجز، يرجى المحاولة مرة أخرى'));
+      const msg = resolveCustomerErrorMessage(err, 'تعذر تأكيد الحجز، يرجى المحاولة مرة أخرى');
+      setBookingError(msg);
+      toast.error(msg);
     } finally {
       setBookingSubmitting(false);
-    }
-  };
-
-  const handleTierKeyDown = (event: KeyboardEvent<HTMLButtonElement>, currentIndex: number) => {
-    let nextIndex: number | null = null;
-    if (event.key === 'ArrowLeft') {
-      nextIndex = (currentIndex + 1) % FLEET_TIERS.length;
-    } else if (event.key === 'ArrowRight') {
-      nextIndex = (currentIndex - 1 + FLEET_TIERS.length) % FLEET_TIERS.length;
-    } else if (event.key === 'Home') {
-      nextIndex = 0;
-    } else if (event.key === 'End') {
-      nextIndex = FLEET_TIERS.length - 1;
-    }
-
-    if (nextIndex !== null) {
-      event.preventDefault();
-      const targetTier = FLEET_TIERS[nextIndex];
-      if (targetTier) {
-        setActiveTierId(targetTier.id);
-        tabRefs.current[nextIndex]?.focus();
-      }
     }
   };
 
@@ -508,25 +484,25 @@ export function LandingPageClient() {
             </Link>
             <Link
               href="/trips"
-              className="inline-flex min-h-[44px] items-center rounded-control px-3 text-sm font-semibold text-[#CBD5E1] hover:bg-white/10 hover:text-white"
+              className="inline-flex min-h-[44px] items-center rounded-control px-3 text-sm font-semibold text-[#CBD5E1] transition-colors hover:bg-white/10 hover:text-white"
             >
-              الرحلات
+              المواعيد
             </Link>
             <Link
               href="/bookings"
-              className="inline-flex min-h-[44px] items-center rounded-control px-3 text-sm font-semibold text-[#CBD5E1] hover:bg-white/10 hover:text-white"
+              className="inline-flex min-h-[44px] items-center rounded-control px-3 text-sm font-semibold text-[#CBD5E1] transition-colors hover:bg-white/10 hover:text-white"
             >
               حجوزاتي
             </Link>
             <a
               href="#about-company"
-              className="inline-flex min-h-[44px] items-center rounded-control px-3 text-sm font-semibold text-[#CBD5E1] hover:bg-white/10 hover:text-white"
+              className="inline-flex min-h-[44px] items-center rounded-control px-3 text-sm font-semibold text-[#CBD5E1] transition-colors hover:bg-white/10 hover:text-white"
             >
-              عن الشركة
+              الأسطول
             </a>
             <a
               href="#contact-footer"
-              className="inline-flex min-h-[44px] items-center rounded-control px-3 text-sm font-semibold text-[#CBD5E1] hover:bg-white/10 hover:text-white"
+              className="inline-flex min-h-[44px] items-center rounded-control px-3 text-sm font-semibold text-[#CBD5E1] transition-colors hover:bg-white/10 hover:text-white"
             >
               تواصل معنا
             </a>
@@ -536,7 +512,7 @@ export function LandingPageClient() {
             <div className="hidden items-center gap-2 md:flex">
               <a
                 href="#quick-book"
-                className="inline-flex min-h-[44px] items-center whitespace-nowrap rounded-control bg-[#EA580C] px-4 text-sm font-bold text-white hover:bg-[#C2410C]"
+                className="inline-flex min-h-[44px] items-center whitespace-nowrap rounded-control bg-[#EA580C] px-4 text-sm font-bold text-white transition-colors hover:bg-[#C2410C]"
               >
                 احجز الآن
               </a>
@@ -544,7 +520,7 @@ export function LandingPageClient() {
                 <>
                   <Link
                     href={getDefaultRedirectPath(user.primaryRole)}
-                    className="inline-flex min-h-[44px] items-center rounded-control border border-white/25 bg-white/10 px-3 text-sm font-semibold text-white hover:bg-white/20"
+                    className="inline-flex min-h-[44px] items-center rounded-control border border-white/25 bg-white/10 px-3 text-sm font-semibold text-white transition-colors hover:bg-white/20"
                   >
                     <Bdi>{user.fullName}</Bdi>
                   </Link>
@@ -553,7 +529,9 @@ export function LandingPageClient() {
                     size="sm"
                     className="text-white hover:bg-white/10"
                     onClick={() => {
-                      void logout();
+                      void logout().then(() => {
+                        toast.info('تم تسجيل الخروج بنجاح');
+                      });
                     }}
                   >
                     <DirectionalIcon icon={LogOut} directional size={18} />
@@ -563,44 +541,124 @@ export function LandingPageClient() {
               ) : (
                 <Link
                   href="/login"
-                  className="inline-flex min-h-[44px] items-center whitespace-nowrap rounded-control border border-white/25 bg-white/5 px-4 text-sm font-semibold text-white hover:bg-white/15"
+                  className="inline-flex min-h-[44px] items-center whitespace-nowrap rounded-control border border-white/25 bg-white/5 px-4 text-sm font-semibold text-white transition-colors hover:bg-white/15"
                 >
                   تسجيل الدخول
                 </Link>
               )}
             </div>
 
-            <button
-              ref={hamburgerRef}
-              type="button"
-              aria-expanded={mobileMenuOpen}
-              aria-controls="landing-mobile-overlay"
-              aria-label={mobileMenuOpen ? 'إغلاق القائمة' : 'فتح القائمة'}
-              onClick={() => setMobileMenuOpen((prev) => !prev)}
-              className="inline-flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-[5px] rounded-control p-2 text-white md:hidden"
-            >
-              <span
-                aria-hidden="true"
-                className={cn(
-                  'block h-[2px] w-6 rounded-full bg-white motion-safe:transition-transform duration-300 ease-standard',
-                  mobileMenuOpen ? 'translate-y-[7px] rotate-45' : '',
-                )}
-              />
-              <span
-                aria-hidden="true"
-                className={cn(
-                  'block h-[2px] w-6 rounded-full bg-white transition-opacity duration-300 ease-standard',
-                  mobileMenuOpen ? 'opacity-0' : 'opacity-100',
-                )}
-              />
-              <span
-                aria-hidden="true"
-                className={cn(
-                  'block h-[2px] w-6 rounded-full bg-white motion-safe:transition-transform duration-300 ease-standard',
-                  mobileMenuOpen ? '-translate-y-[7px] -rotate-45' : '',
-                )}
-              />
-            </button>
+            {/* Mobile Radix Dialog Navigation Trigger */}
+            <Dialog.Root open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
+              <Dialog.Trigger asChild>
+                <button
+                  type="button"
+                  aria-label={mobileMenuOpen ? 'إغلاق القائمة' : 'فتح القائمة'}
+                  className="inline-flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-[5px] rounded-control p-2 text-white md:hidden"
+                >
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      'block h-[2px] w-6 rounded-full bg-white motion-safe:transition-transform duration-300 ease-standard',
+                      mobileMenuOpen ? 'translate-y-[7px] rotate-45' : '',
+                    )}
+                  />
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      'block h-[2px] w-6 rounded-full bg-white transition-opacity duration-300 ease-standard',
+                      mobileMenuOpen ? 'opacity-0' : 'opacity-100',
+                    )}
+                  />
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      'block h-[2px] w-6 rounded-full bg-white motion-safe:transition-transform duration-300 ease-standard',
+                      mobileMenuOpen ? '-translate-y-[7px] -rotate-45' : '',
+                    )}
+                  />
+                </button>
+              </Dialog.Trigger>
+
+              <Dialog.Portal>
+                <Dialog.Overlay className="fixed inset-0 z-40 bg-[#060E1B]/75 backdrop-blur-sm md:hidden" />
+                <Dialog.Content
+                  dir="rtl"
+                  className="fixed inset-y-0 start-0 z-50 flex w-[85vw] max-w-sm flex-col justify-between bg-[#0B1F3A] p-6 text-white shadow-floating focus:outline-none md:hidden"
+                >
+                  <div>
+                    <div className="flex items-center justify-between border-b border-white/10 pb-4">
+                      <Dialog.Title className="font-display text-lg font-extrabold text-white">
+                        {branding.companyName}
+                      </Dialog.Title>
+                      <Dialog.Close asChild>
+                        <button
+                          type="button"
+                          aria-label="إغلاق القائمة"
+                          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-control border border-white/15 bg-white/5 text-white hover:bg-white/15"
+                        >
+                          <X size={20} aria-hidden="true" />
+                        </button>
+                      </Dialog.Close>
+                    </div>
+                    <Dialog.Description className="sr-only">
+                      القائمة الرئيسية للتنقل السريع وحجز المواعيد
+                    </Dialog.Description>
+
+                    <nav aria-label="قائمة الهاتف" className="mt-6 flex flex-col gap-2">
+                      <Link
+                        href="/trips"
+                        onClick={() => setMobileMenuOpen(false)}
+                        className="inline-flex min-h-[48px] items-center rounded-control px-3 font-display text-xl font-bold text-white hover:bg-white/10 hover:text-[#38BDF8]"
+                      >
+                        المواعيد
+                      </Link>
+                      <a
+                        href="#quick-book"
+                        onClick={() => setMobileMenuOpen(false)}
+                        className="inline-flex min-h-[48px] items-center rounded-control px-3 font-display text-xl font-bold text-white hover:bg-white/10 hover:text-[#38BDF8]"
+                      >
+                        احجز الآن
+                      </a>
+                      <Link
+                        href="/bookings"
+                        onClick={() => setMobileMenuOpen(false)}
+                        className="inline-flex min-h-[48px] items-center rounded-control px-3 font-display text-xl font-bold text-white hover:bg-white/10 hover:text-[#38BDF8]"
+                      >
+                        حجوزاتي
+                      </Link>
+                      <a
+                        href="#about-company"
+                        onClick={() => setMobileMenuOpen(false)}
+                        className="inline-flex min-h-[48px] items-center rounded-control px-3 font-display text-xl font-bold text-white hover:bg-white/10 hover:text-[#38BDF8]"
+                      >
+                        الأسطول
+                      </a>
+                    </nav>
+                  </div>
+
+                  <div className="border-t border-white/10 pt-4">
+                    {isAuthenticated && user ? (
+                      <Link
+                        href={getDefaultRedirectPath(user.primaryRole)}
+                        onClick={() => setMobileMenuOpen(false)}
+                        className="inline-flex min-h-[48px] w-full items-center justify-center rounded-control bg-[#1653A8] px-4 text-base font-bold text-white"
+                      >
+                        <Bdi>{user.fullName}</Bdi>
+                      </Link>
+                    ) : (
+                      <Link
+                        href="/login"
+                        onClick={() => setMobileMenuOpen(false)}
+                        className="inline-flex min-h-[48px] w-full items-center justify-center rounded-control bg-[#EA580C] px-4 text-base font-bold text-white"
+                      >
+                        تسجيل الدخول
+                      </Link>
+                    )}
+                  </div>
+                </Dialog.Content>
+              </Dialog.Portal>
+            </Dialog.Root>
           </div>
         </div>
         <div
@@ -610,63 +668,11 @@ export function LandingPageClient() {
         />
       </header>
 
-      {/* Mobile Full-Screen Drawer */}
-      <div
-        id="landing-mobile-overlay"
-        data-open={mobileMenuOpen ? 'true' : 'false'}
-        aria-hidden={!mobileMenuOpen}
-        className={cn(
-          'fixed inset-0 z-20 flex flex-col items-start justify-center gap-5 bg-[#0B1F3A] px-8 transition-opacity duration-200 md:hidden',
-          mobileMenuOpen ? 'pointer-events-auto opacity-100' : 'pointer-events-none invisible opacity-0',
-        )}
-      >
-        <nav aria-label="قائمة الهاتف" className="flex w-full flex-col items-start gap-4">
-          <Link
-            href="/trips"
-            onClick={() => setMobileMenuOpen(false)}
-            className="inline-flex min-h-[48px] items-center font-display text-2xl font-bold text-white hover:text-[#38BDF8]"
-          >
-            الرحلات
-          </Link>
-          <a
-            href="#quick-book"
-            onClick={() => setMobileMenuOpen(false)}
-            className="inline-flex min-h-[48px] items-center font-display text-2xl font-bold text-white hover:text-[#38BDF8]"
-          >
-            احجز الآن
-          </a>
-          <Link
-            href="/bookings"
-            onClick={() => setMobileMenuOpen(false)}
-            className="inline-flex min-h-[48px] items-center font-display text-2xl font-bold text-white hover:text-[#38BDF8]"
-          >
-            حجوزاتي
-          </Link>
-          {isAuthenticated && user ? (
-            <Link
-              href={getDefaultRedirectPath(user.primaryRole)}
-              onClick={() => setMobileMenuOpen(false)}
-              className="inline-flex min-h-[48px] items-center text-xl font-bold text-[#38BDF8] underline"
-            >
-              <Bdi>{user.fullName}</Bdi>
-            </Link>
-          ) : (
-            <Link
-              href="/login"
-              onClick={() => setMobileMenuOpen(false)}
-              className="inline-flex min-h-[48px] items-center font-display text-2xl font-bold text-[#FB923C] underline"
-            >
-              تسجيل الدخول
-            </Link>
-          )}
-        </nav>
-      </div>
-
       <main id="main-content">
         {/* SECTION 1 — Authoritative Hero Banner & 4 Feature Pillars */}
         <section
           aria-labelledby="landing-hero-title"
-          className="relative flex min-h-[440px] flex-col justify-between bg-[#0B1F3A] text-white md:min-h-[500px]"
+          className="relative flex min-h-[460px] flex-col justify-between bg-[#0B1F3A] text-white md:min-h-[520px]"
         >
           {/* Dusk Highway Fleet Visual */}
           <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
@@ -694,8 +700,14 @@ export function LandingPageClient() {
             />
           </div>
 
-          <div className="relative z-10 mx-auto flex w-full max-w-6xl flex-1 flex-col justify-between px-4 pb-16 pt-10 sm:px-6 md:pb-24 md:pt-14">
-            <div data-hero-reveal className="max-w-xl space-y-4">
+          <div className="relative z-10 mx-auto flex w-full max-w-6xl flex-1 flex-col justify-between px-4 pb-20 pt-10 sm:px-6 md:pb-24 md:pt-14">
+            <motion.div
+              data-hero-reveal
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.35 }}
+              className="max-w-xl space-y-4"
+            >
               <p className="font-display text-sm font-bold text-[#38BDF8] sm:text-base">
                 {branding.companyName}
               </p>
@@ -706,33 +718,36 @@ export function LandingPageClient() {
                 توصّل إلى وجهتك
               </h1>
               <p className="max-w-md text-base font-medium leading-[1.65] text-[#E2E8F0] sm:text-lg">
-                احجز رحلتك بسهولة بين محافظات مصر بمقاعد مريحة وأسعار مناسبة.
+                احجز مقعدك أو مركبتك بسهولة بين محافظات مصر بمواعيد منتظمة وأسعار واضحة.
               </p>
               <div className="pt-2">
                 <a
                   href="#quick-book"
-                  className="inline-flex min-h-[50px] items-center gap-2 rounded-control bg-[#EA580C] px-7 text-base font-bold text-white shadow-floating hover:bg-[#C2410C]"
+                  className="inline-flex min-h-[50px] items-center gap-2 rounded-control bg-[#EA580C] px-7 text-base font-bold text-white shadow-floating transition-colors hover:bg-[#C2410C]"
                 >
-                  <span>احجز رحلتك الآن</span>
+                  <span>احجز الآن</span>
                   <DirectionalIcon icon={ArrowRight} directional size={18} />
                 </a>
               </div>
-            </div>
+            </motion.div>
 
-            {/* 4 Hero Value Pillars above Floating Search Bar */}
+            {/* 4 Hero Value Pillars */}
             <div className="mt-10 grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3">
-              {HERO_PILLARS.map((pillar) => {
+              {HERO_PILLARS.map((pillar, idx) => {
                 const Icon = pillar.icon;
                 return (
-                  <div
+                  <motion.div
                     key={pillar.label}
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.28, delay: idx * 0.05 }}
                     className="flex items-center gap-2.5 rounded-card border border-white/15 bg-[#071426]/85 px-3.5 py-3 text-xs font-bold text-white sm:text-sm"
                   >
                     <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-control bg-[#1653A8] text-white">
                       <Icon size={16} strokeWidth={2} aria-hidden="true" />
                     </span>
                     <span className="leading-snug">{pillar.label}</span>
-                  </div>
+                  </motion.div>
                 );
               })}
             </div>
@@ -744,76 +759,119 @@ export function LandingPageClient() {
           id="quick-book"
           data-corridor-pickup={draft.pickupId}
           data-corridor-destination={draft.destinationId}
-          className="relative z-20 mx-auto -mt-10 max-w-6xl scroll-mt-20 px-4 sm:-mt-12 sm:px-6"
+          className="relative z-20 mx-auto -mt-12 max-w-6xl scroll-mt-20 px-4 sm:-mt-14 sm:px-6"
         >
           <section
-            aria-label="البحث المباشر عن رحلة"
-            className="rounded-panel border border-[#0B1F3A]/12 bg-white shadow-floating"
+            aria-label="البحث المباشر عن المواعيد"
+            className="overflow-hidden rounded-panel border border-[#0B1F3A]/12 bg-white shadow-floating"
           >
             <search className="block">
               <form onSubmit={handleQuickSearch}>
-                {/* Mode Selector Tabs Strip */}
-                <fieldset className="flex flex-wrap items-center justify-center gap-2 border-b border-[#0B1F3A]/10 bg-[#EFF4FA]/70 px-4 py-3 sm:justify-start sm:px-5">
-                  <legend className="sr-only">نوع الحجز</legend>
-                  <label
-                    className={cn(
-                      'inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-control border px-5 text-sm font-bold transition-colors duration-fast ease-standard',
-                      draft.bookingType === BookingType.SEAT
-                        ? 'border-[#1653A8] bg-[#1653A8] text-white'
-                        : 'border-[#0B1F3A]/15 bg-white text-[#0B1F3A] hover:border-[#1653A8]',
-                    )}
+                {/* Radix UI RadioGroup Booking Mode Switch with animated Motion pill */}
+                <div className="overflow-hidden border-b border-[#0B1F3A]/10 bg-[#EFF4FA]/70 px-4 py-3 sm:px-5">
+                  <RadioGroup.Root
+                    dir="rtl"
+                    aria-label="نوع الحجز"
+                    value={draft.bookingType}
+                    onValueChange={(value) => {
+                      updateDraft({
+                        bookingType:
+                          value === BookingType.FULL_VEHICLE
+                            ? BookingType.FULL_VEHICLE
+                            : BookingType.SEAT,
+                      });
+                    }}
+                    className="relative flex flex-wrap items-center justify-center gap-2 overflow-hidden sm:justify-start"
                   >
-                    <input
-                      type="radio"
-                      name="landing-booking-type"
-                      value={BookingType.SEAT}
-                      checked={draft.bookingType === BookingType.SEAT}
-                      onChange={() => updateDraft({ bookingType: BookingType.SEAT })}
-                      className="sr-only"
-                    />
-                    <Ticket size={16} strokeWidth={2} aria-hidden="true" />
-                    <span>حجز مقعد</span>
-                  </label>
+                    {[
+                      {
+                        value: BookingType.SEAT,
+                        label: 'حجز مقعد',
+                        icon: Ticket,
+                        activeClass: 'text-white',
+                        pillColor: 'bg-[#1653A8]',
+                      },
+                      {
+                        value: BookingType.FULL_VEHICLE,
+                        label: 'العربية بالكامل',
+                        icon: Users,
+                        activeClass: 'text-white',
+                        pillColor: 'bg-[#0B1F3A]',
+                      },
+                    ].map((opt) => {
+                      const active = draft.bookingType === opt.value;
+                      const Icon = opt.icon;
+                      return (
+                        <RadioGroup.Item
+                          key={opt.value}
+                          value={opt.value}
+                          className={cn(
+                            'relative inline-flex min-h-[44px] cursor-pointer items-center gap-2 overflow-hidden rounded-control border px-5 text-sm font-bold transition-colors duration-fast ease-standard focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1653A8]',
+                            active
+                              ? `border-transparent ${opt.activeClass}`
+                              : 'border-[#0B1F3A]/15 bg-white text-[#0B1F3A] hover:border-[#1653A8]',
+                          )}
+                        >
+                          {active ? (
+                            <motion.span
+                              layoutId="booking-mode-pill"
+                              transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                              aria-hidden="true"
+                              className={cn('absolute inset-0 z-0', opt.pillColor)}
+                            />
+                          ) : null}
+                          <Icon size={16} strokeWidth={2} className="relative z-10" aria-hidden="true" />
+                          <span className="relative z-10">{opt.label}</span>
+                        </RadioGroup.Item>
+                      );
+                    })}
+                  </RadioGroup.Root>
+                </div>
 
-                  <label
-                    className={cn(
-                      'inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-control border px-5 text-sm font-bold transition-colors duration-fast ease-standard',
-                      draft.bookingType === BookingType.FULL_VEHICLE
-                        ? 'border-[#0B1F3A] bg-[#0B1F3A] text-white'
-                        : 'border-[#0B1F3A]/15 bg-white text-[#0B1F3A] hover:border-[#0B1F3A]',
-                    )}
-                  >
-                    <input
-                      type="radio"
-                      name="landing-booking-type"
-                      value={BookingType.FULL_VEHICLE}
-                      checked={draft.bookingType === BookingType.FULL_VEHICLE}
-                      onChange={() => updateDraft({ bookingType: BookingType.FULL_VEHICLE })}
-                      className="sr-only"
-                    />
-                    <Users size={16} strokeWidth={2} aria-hidden="true" />
-                    <span>العربية بالكامل</span>
-                  </label>
-                </fieldset>
-
-                {/* Horizontal Search Bar Fields */}
+                {/* Horizontal Search Bar Fields using Radix UI Select */}
                 <div className="grid grid-cols-1 gap-3 p-4 sm:p-5 lg:grid-cols-12 lg:items-end">
                   <div className="flex min-w-0 flex-col gap-1.5 lg:col-span-3">
-                    <label htmlFor="landing-pickup" className="text-sm font-bold text-[#0B1F3A]">
+                    <span id="landing-pickup-label" className="text-sm font-bold text-[#0B1F3A]">
                       من
-                    </label>
-                    <select
-                      id="landing-pickup"
+                    </span>
+                    <Select.Root
+                      dir="rtl"
                       value={draft.pickupId}
-                      onChange={(event) => updateDraft({ pickupId: event.target.value })}
-                      className="min-h-[44px] w-full rounded-input border border-[#0B1F3A]/20 bg-[#F8FAFC] px-3 text-sm font-semibold text-[#0B1F3A] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1653A8]"
+                      onValueChange={(value) => updateDraft({ pickupId: value })}
                     >
-                      {CAIRO_PRESETS.map((preset) => (
-                        <option key={preset.id} value={preset.id}>
-                          {preset.nameAr}
-                        </option>
-                      ))}
-                    </select>
+                      <Select.Trigger
+                        id="landing-pickup"
+                        aria-labelledby="landing-pickup-label"
+                        className="inline-flex min-h-[44px] w-full items-center justify-between gap-2 rounded-input border border-[#0B1F3A]/20 bg-[#F8FAFC] px-3 text-sm font-semibold text-[#0B1F3A] transition-colors hover:border-[#1653A8] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1653A8]"
+                      >
+                        <Select.Value placeholder="اختر نقطة الانطلاق" />
+                        <Select.Icon className="text-[#475569]">
+                          <ChevronDown size={16} aria-hidden="true" />
+                        </Select.Icon>
+                      </Select.Trigger>
+                      <Select.Portal>
+                        <Select.Content
+                          position="popper"
+                          sideOffset={6}
+                          className="z-50 max-h-72 min-w-[var(--radix-select-trigger-width)] overflow-hidden rounded-card border border-[#0B1F3A]/15 bg-white p-1.5 shadow-floating"
+                        >
+                          <Select.Viewport>
+                            {CAIRO_PRESETS.map((preset) => (
+                              <Select.Item
+                                key={preset.id}
+                                value={preset.id}
+                                className="relative flex min-h-[44px] cursor-pointer select-none items-center justify-between gap-2 rounded-control px-3 text-sm font-semibold text-[#0B1F3A] outline-none data-[highlighted]:bg-[#EFF4FA] data-[highlighted]:text-[#1653A8]"
+                              >
+                                <Select.ItemText>{preset.nameAr}</Select.ItemText>
+                                <Select.ItemIndicator>
+                                  <Check size={15} className="text-[#1653A8]" aria-hidden="true" />
+                                </Select.ItemIndicator>
+                              </Select.Item>
+                            ))}
+                          </Select.Viewport>
+                        </Select.Content>
+                      </Select.Portal>
+                    </Select.Root>
                   </div>
 
                   <div className="flex items-end justify-center lg:col-span-1">
@@ -821,28 +879,60 @@ export function LandingPageClient() {
                       type="button"
                       onClick={handleSwapEndpoints}
                       aria-label="تبديل محطة الانطلاق والوجهة"
-                      className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-input border border-[#0B1F3A]/15 bg-[#EFF4FA] text-[#1653A8] hover:bg-[#DBEAFE]"
+                      className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-input border border-[#0B1F3A]/15 bg-[#EFF4FA] text-[#1653A8] transition-colors hover:bg-[#DBEAFE]"
                     >
-                      <ArrowLeftRight size={17} strokeWidth={2} aria-hidden="true" />
+                      <motion.span
+                        animate={{ rotate: swapCount * 180 }}
+                        transition={{ duration: 0.25 }}
+                        className="inline-flex"
+                      >
+                        <ArrowLeftRight size={17} strokeWidth={2} aria-hidden="true" />
+                      </motion.span>
                     </button>
                   </div>
 
                   <div className="flex min-w-0 flex-col gap-1.5 lg:col-span-3">
-                    <label htmlFor="landing-destination" className="text-sm font-bold text-[#0B1F3A]">
+                    <span id="landing-destination-label" className="text-sm font-bold text-[#0B1F3A]">
                       إلى
-                    </label>
-                    <select
-                      id="landing-destination"
+                    </span>
+                    <Select.Root
+                      dir="rtl"
                       value={draft.destinationId}
-                      onChange={(event) => updateDraft({ destinationId: event.target.value })}
-                      className="min-h-[44px] w-full rounded-input border border-[#0B1F3A]/20 bg-[#F8FAFC] px-3 text-sm font-semibold text-[#0B1F3A] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1653A8]"
+                      onValueChange={(value) => updateDraft({ destinationId: value })}
                     >
-                      {CAIRO_PRESETS.map((preset) => (
-                        <option key={preset.id} value={preset.id}>
-                          {preset.nameAr}
-                        </option>
-                      ))}
-                    </select>
+                      <Select.Trigger
+                        id="landing-destination"
+                        aria-labelledby="landing-destination-label"
+                        className="inline-flex min-h-[44px] w-full items-center justify-between gap-2 rounded-input border border-[#0B1F3A]/20 bg-[#F8FAFC] px-3 text-sm font-semibold text-[#0B1F3A] transition-colors hover:border-[#1653A8] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1653A8]"
+                      >
+                        <Select.Value placeholder="اختر الوجهة" />
+                        <Select.Icon className="text-[#475569]">
+                          <ChevronDown size={16} aria-hidden="true" />
+                        </Select.Icon>
+                      </Select.Trigger>
+                      <Select.Portal>
+                        <Select.Content
+                          position="popper"
+                          sideOffset={6}
+                          className="z-50 max-h-72 min-w-[var(--radix-select-trigger-width)] overflow-hidden rounded-card border border-[#0B1F3A]/15 bg-white p-1.5 shadow-floating"
+                        >
+                          <Select.Viewport>
+                            {CAIRO_PRESETS.map((preset) => (
+                              <Select.Item
+                                key={preset.id}
+                                value={preset.id}
+                                className="relative flex min-h-[44px] cursor-pointer select-none items-center justify-between gap-2 rounded-control px-3 text-sm font-semibold text-[#0B1F3A] outline-none data-[highlighted]:bg-[#EFF4FA] data-[highlighted]:text-[#1653A8]"
+                              >
+                                <Select.ItemText>{preset.nameAr}</Select.ItemText>
+                                <Select.ItemIndicator>
+                                  <Check size={15} className="text-[#1653A8]" aria-hidden="true" />
+                                </Select.ItemIndicator>
+                              </Select.Item>
+                            ))}
+                          </Select.Viewport>
+                        </Select.Content>
+                      </Select.Portal>
+                    </Select.Root>
                   </div>
 
                   <div className="flex min-w-0 flex-col gap-1.5 lg:col-span-2">
@@ -887,7 +977,7 @@ export function LandingPageClient() {
                       className="w-full whitespace-nowrap bg-[#EA580C] font-bold text-white hover:bg-[#C2410C]"
                     >
                       <Search size={17} strokeWidth={2} aria-hidden="true" />
-                      <span>بحث عن الرحلات</span>
+                      <span>عرض المواعيد</span>
                     </Button>
                   </div>
                 </div>
@@ -896,67 +986,68 @@ export function LandingPageClient() {
           </section>
         </div>
 
-        {/* SECTION 2 — Direct Inline Booking & Today's Trips + Brand Spotlight */}
-        <section className="mx-auto grid max-w-6xl items-start gap-6 px-4 py-10 sm:px-6 sm:py-12 lg:grid-cols-12">
-          {/* Direct Booking & Available Departures */}
-          <section
-            id="fixed-routes-runway"
-            aria-labelledby="fixed-routes-heading"
-            className="scroll-mt-20 rounded-panel border border-[#0B1F3A]/12 bg-white p-5 shadow-card sm:p-6 lg:col-span-7"
-          >
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-              <div className="space-y-0.5">
-                <h2
-                  id="fixed-routes-heading"
-                  className="font-display text-xl font-extrabold text-[#0B1F3A]"
-                >
-                  {selectedTrip ? 'تأكيد الحجز المباشر' : 'المواعيد المتاحة اليوم'}
-                </h2>
-                {searchApplied && !selectedTrip ? (
-                  <p className="text-xs font-semibold text-[#1653A8]">
-                    نتائج البحث لمسار {selectedPickupNode.nameAr} ← {selectedDestNode.nameAr}
-                  </p>
-                ) : null}
-              </div>
-
-              {selectedTrip ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setBookingError(null);
-                    updateDraft({ selectedTripId: null });
-                  }}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-control border border-[#0B1F3A]/15 bg-[#EFF4FA] px-3.5 text-sm font-bold text-[#0B1F3A] hover:bg-[#DBEAFE]"
-                >
-                  <DirectionalIcon icon={ArrowLeft} directional size={15} />
-                  <span>تغيير الرحلة</span>
-                </button>
-              ) : (
-                <Link
-                  href="/trips"
-                  className="inline-flex min-h-[44px] items-center gap-1 text-sm font-bold text-[#1653A8] hover:underline"
-                >
-                  <span>عرض الكل</span>
-                  <DirectionalIcon icon={ArrowRight} directional size={15} />
-                </Link>
-              )}
+        {/* SECTION 2 — Full-Width Clean Departures & Direct Inline Checkout */}
+        <section
+          id="fixed-routes-runway"
+          aria-labelledby="fixed-routes-heading"
+          className="mx-auto max-w-6xl scroll-mt-20 px-4 py-10 sm:px-6 sm:py-12"
+        >
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-[#0B1F3A]/10 pb-4">
+            <div className="space-y-1">
+              <h2
+                id="fixed-routes-heading"
+                className="font-display text-xl font-extrabold text-[#0B1F3A] sm:text-2xl"
+              >
+                {selectedTrip ? 'تأكيد الحجز المباشر' : 'المواعيد المتاحة اليوم'}
+              </h2>
+              <p className="text-sm font-medium text-[#475569]">
+                {searchApplied && !selectedTrip
+                  ? `عرض النتائج لمسار ${selectedPickupNode.nameAr} ← ${selectedDestNode.nameAr}`
+                  : 'اختر الموعد المناسب وأكمل الحجز مباشرة من هنا في خطوة واحدة.'}
+              </p>
             </div>
 
             {selectedTrip ? (
-              <form
-                data-testid="direct-booking-checkout"
-                onSubmit={handleConfirmDirectBooking}
-                className="flex flex-col gap-4"
+              <button
+                type="button"
+                onClick={() => {
+                  setBookingError(null);
+                  updateDraft({ selectedTripId: null });
+                }}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-control border border-[#0B1F3A]/15 bg-white px-4 text-sm font-bold text-[#0B1F3A] shadow-control transition-colors hover:bg-[#EFF4FA]"
               >
-                {restoredFromDraft ? (
-                  <p className="rounded-control border border-[#1653A8]/20 bg-[#EFF4FA] px-3 py-2 text-xs font-semibold text-[#1653A8]">
-                    تم استعادة اختيارك لإتمام الحجز مباشرة.
-                  </p>
-                ) : null}
+                <DirectionalIcon icon={ArrowLeft} directional size={15} />
+                <span>تغيير الموعد</span>
+              </button>
+            ) : (
+              <Link
+                href="/trips"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-control border border-[#0B1F3A]/12 bg-white px-4 text-sm font-bold text-[#1653A8] transition-colors hover:border-[#1653A8] hover:bg-[#EFF4FA]"
+              >
+                <span>عرض كل الخطوط</span>
+                <DirectionalIcon icon={ArrowRight} directional size={15} />
+              </Link>
+            )}
+          </div>
 
-                {/* Selected Trip Summary Banner */}
-                <div className="rounded-card border border-[#0B1F3A]/12 bg-[#F8FAFC] p-4">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
+          {selectedTrip ? (
+            <motion.form
+              key={`checkout-${selectedTrip.id}`}
+              data-testid="direct-booking-checkout"
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.2 }}
+              onSubmit={handleConfirmDirectBooking}
+              className="grid gap-6 lg:grid-cols-12"
+            >
+                <div className="space-y-4 rounded-panel border border-[#0B1F3A]/12 bg-white p-5 shadow-card sm:p-6 lg:col-span-7">
+                  {restoredFromDraft ? (
+                    <p className="rounded-control border border-[#1653A8]/20 bg-[#EFF4FA] px-3.5 py-2.5 text-xs font-semibold text-[#1653A8]">
+                      تم استعادة اختيارك لإتمام الحجز مباشرة.
+                    </p>
+                  ) : null}
+
+                  <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#0B1F3A]/10 pb-4">
                     <div>
                       <h3 className="font-display text-lg font-extrabold text-[#0B1F3A]">
                         <Bdi>
@@ -967,122 +1058,188 @@ export function LandingPageClient() {
                       <div className="mt-1.5 flex flex-wrap items-center gap-3 text-sm font-medium text-[#334155]">
                         <span className="inline-flex items-center gap-1.5">
                           <CalendarClock size={15} aria-hidden="true" />
-                          <Bdi ltr mono className="tabular-nums font-semibold">
+                          <Bdi ltr mono className="font-semibold tabular-nums">
                             {formatCairoDateTime(selectedTrip.scheduledDepartureAt)}
                           </Bdi>
                         </span>
-                        <span className="rounded-tag bg-[#E8F0FC] px-2 py-0.5 text-xs font-bold text-[#1653A8]">
+                        <span className="rounded-tag bg-[#E8F0FC] px-2.5 py-0.5 text-xs font-bold text-[#1653A8]">
                           {draft.bookingType === BookingType.FULL_VEHICLE
                             ? 'العربية بالكامل'
                             : `${draft.seatCount} ${draft.seatCount > 2 ? 'مقاعد' : draft.seatCount === 2 ? 'مقعدان' : 'مقعد'}`}
                         </span>
                       </div>
                     </div>
-
-                    <div className="text-end">
-                      <span className="block text-xs font-semibold text-[#64748B]">الإجمالي</span>
-                      <Bdi mono ltr className="font-display text-xl font-black text-[#1653A8] tabular-nums">
-                        {formatEgpCurrency(computedDirectPrice)}
-                      </Bdi>
-                      {isQuoteLoading ? (
-                        <span className="block text-[11px] font-medium text-[#64748B]">
-                          جارٍ مراجعة السعر
-                        </span>
-                      ) : null}
-                    </div>
                   </div>
-                </div>
 
-                {/* Simple 2-Button Payment Method */}
-                <fieldset className="space-y-2">
-                  <legend className="text-sm font-bold text-[#0B1F3A]">طريقة الدفع</legend>
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                    <label
-                      className={cn(
-                        'flex min-h-[52px] cursor-pointer items-center gap-3 rounded-card border px-4 py-2.5 transition-colors duration-fast ease-standard',
-                        draft.paymentMethod === PaymentMethod.CASH
-                          ? 'border-[#1653A8] bg-[#EFF4FA] text-[#0B1F3A]'
-                          : 'border-[#0B1F3A]/15 bg-white text-[#334155] hover:border-[#1653A8]',
-                      )}
+                  {/* Radix UI Payment Method RadioGroup */}
+                  <div className="space-y-2">
+                    <span id="direct-payment-label" className="block text-sm font-bold text-[#0B1F3A]">
+                      طريقة الدفع
+                    </span>
+                    <RadioGroup.Root
+                      dir="rtl"
+                      aria-labelledby="direct-payment-label"
+                      value={draft.paymentMethod}
+                      onValueChange={(value) => {
+                        updateDraft({
+                          paymentMethod:
+                            value === PaymentMethod.ONLINE ? PaymentMethod.ONLINE : PaymentMethod.CASH,
+                        });
+                      }}
+                      className="relative grid grid-cols-1 gap-3 overflow-hidden sm:grid-cols-2"
                     >
-                      <input
-                        type="radio"
-                        name="direct-payment-method"
+                      <RadioGroup.Item
                         value={PaymentMethod.CASH}
-                        checked={draft.paymentMethod === PaymentMethod.CASH}
-                        onChange={() => updateDraft({ paymentMethod: PaymentMethod.CASH })}
-                      />
-                      <Banknote size={18} className="shrink-0 text-[#1653A8]" aria-hidden="true" />
-                      <span className="text-sm font-bold">نقدي (عند الركوب)</span>
-                    </label>
+                        className={cn(
+                          'flex min-h-[52px] cursor-pointer items-center gap-3 rounded-card border px-4 py-2.5 text-start transition-colors duration-fast ease-standard focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1653A8]',
+                          draft.paymentMethod === PaymentMethod.CASH
+                            ? 'border-[#1653A8] bg-[#EFF4FA] text-[#0B1F3A]'
+                            : 'border-[#0B1F3A]/15 bg-white text-[#334155] hover:border-[#1653A8]',
+                        )}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            'inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border',
+                            draft.paymentMethod === PaymentMethod.CASH
+                              ? 'border-[#1653A8] bg-[#1653A8]'
+                              : 'border-[#94A3B8] bg-white',
+                          )}
+                        >
+                          {draft.paymentMethod === PaymentMethod.CASH ? (
+                            <span className="h-1.5 w-1.5 rounded-full bg-white" />
+                          ) : null}
+                        </span>
+                        <Banknote size={18} className="shrink-0 text-[#1653A8]" aria-hidden="true" />
+                        <span className="text-sm font-bold">نقدي (عند الركوب)</span>
+                      </RadioGroup.Item>
 
-                    <label
-                      className={cn(
-                        'flex min-h-[52px] cursor-pointer items-center gap-3 rounded-card border px-4 py-2.5 transition-colors duration-fast ease-standard',
-                        draft.paymentMethod === PaymentMethod.ONLINE
-                          ? 'border-[#EA580C] bg-[#FFF7ED] text-[#0B1F3A]'
-                          : 'border-[#0B1F3A]/15 bg-white text-[#334155] hover:border-[#EA580C]',
-                      )}
-                    >
-                      <input
-                        type="radio"
-                        name="direct-payment-method"
+                      <RadioGroup.Item
                         value={PaymentMethod.ONLINE}
-                        checked={draft.paymentMethod === PaymentMethod.ONLINE}
-                        onChange={() => updateDraft({ paymentMethod: PaymentMethod.ONLINE })}
-                      />
-                      <CreditCard size={18} className="shrink-0 text-[#EA580C]" aria-hidden="true" />
-                      <span className="text-sm font-bold">دفع إلكتروني</span>
-                    </label>
+                        className={cn(
+                          'flex min-h-[52px] cursor-pointer items-center gap-3 rounded-card border px-4 py-2.5 text-start transition-colors duration-fast ease-standard focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#EA580C]',
+                          draft.paymentMethod === PaymentMethod.ONLINE
+                            ? 'border-[#EA580C] bg-[#FFF7ED] text-[#0B1F3A]'
+                            : 'border-[#0B1F3A]/15 bg-white text-[#334155] hover:border-[#EA580C]',
+                        )}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            'inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border',
+                            draft.paymentMethod === PaymentMethod.ONLINE
+                              ? 'border-[#EA580C] bg-[#EA580C]'
+                              : 'border-[#94A3B8] bg-white',
+                          )}
+                        >
+                          {draft.paymentMethod === PaymentMethod.ONLINE ? (
+                            <span className="h-1.5 w-1.5 rounded-full bg-white" />
+                          ) : null}
+                        </span>
+                        <CreditCard size={18} className="shrink-0 text-[#EA580C]" aria-hidden="true" />
+                        <span className="text-sm font-bold">دفع إلكتروني</span>
+                      </RadioGroup.Item>
+                    </RadioGroup.Root>
                   </div>
-                </fieldset>
 
-                <div className="flex flex-col gap-1.5">
-                  <label htmlFor="direct-booking-notes" className="text-sm font-bold text-[#0B1F3A]">
-                    ملاحظات (اختياري)
-                  </label>
-                  <input
-                    id="direct-booking-notes"
-                    type="text"
-                    maxLength={500}
-                    placeholder="أي نقطة تجمع أو ملاحظة للسائق"
-                    value={draft.notes}
-                    onChange={(event) => updateDraft({ notes: event.target.value })}
-                    className="min-h-[44px] w-full rounded-input border border-[#0B1F3A]/20 bg-[#F8FAFC] px-3 text-sm text-[#0B1F3A] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1653A8]"
-                  />
+                  <div className="flex flex-col gap-1.5">
+                    <label htmlFor="direct-booking-notes" className="text-sm font-bold text-[#0B1F3A]">
+                      ملاحظات (اختياري)
+                    </label>
+                    <input
+                      id="direct-booking-notes"
+                      type="text"
+                      maxLength={500}
+                      placeholder="أي نقطة تجمع أو ملاحظة للسائق"
+                      value={draft.notes}
+                      onChange={(event) => updateDraft({ notes: event.target.value })}
+                      className="min-h-[44px] w-full rounded-input border border-[#0B1F3A]/20 bg-[#F8FAFC] px-3 text-sm text-[#0B1F3A] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1653A8]"
+                    />
+                  </div>
                 </div>
 
-                {bookingError ? (
-                  <div
-                    role="alert"
-                    className="flex items-start gap-2 rounded-control border border-[#B91C1C]/20 bg-[#FEE2E2] px-3.5 py-2.5 text-sm font-semibold text-[#B91C1C]"
-                  >
-                    <AlertCircle size={17} className="mt-0.5 shrink-0" aria-hidden="true" />
-                    <span>{bookingError}</span>
-                  </div>
-                ) : null}
+                {/* Clean Summary & Confirm Column */}
+                <div className="flex flex-col justify-between gap-4 rounded-panel border border-[#0B1F3A]/15 bg-[#0B1F3A] p-6 text-white shadow-panel lg:col-span-5">
+                  <div className="space-y-4">
+                    <p className="text-xs font-bold text-[#38BDF8]">ملخص الحجز</p>
+                    <div className="flex items-baseline justify-between gap-2 border-b border-white/15 pb-4">
+                      <span className="text-sm font-medium text-[#CBD5E1]">الإجمالي المستحق</span>
+                      <div className="text-end">
+                        <Bdi mono ltr className="font-display text-2xl font-black text-white tabular-nums">
+                          {formatEgpCurrency(computedDirectPrice)}
+                        </Bdi>
+                        {isQuoteLoading ? (
+                          <span className="block text-[11px] font-medium text-[#94A3B8]">
+                            جارٍ مراجعة السعر
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
 
-                <Button
-                  type="submit"
-                  size="lg"
-                  disabled={bookingSubmitting}
-                  className="min-h-[50px] w-full bg-[#EA580C] text-base font-bold text-white hover:bg-[#C2410C]"
-                >
-                  {bookingSubmitting
-                    ? 'جارٍ تأكيد الحجز...'
-                    : isAuthenticated
-                      ? 'تأكيد الحجز الآن'
-                      : 'تسجيل الدخول وتأكيد الحجز'}
-                </Button>
-              </form>
+                    <ul className="space-y-2 text-sm text-[#CBD5E1]">
+                      <li className="flex items-center justify-between gap-2">
+                        <span>نوع الحجز</span>
+                        <span className="font-bold text-white">
+                          {draft.bookingType === BookingType.FULL_VEHICLE ? 'العربية بالكامل' : 'مقعد'}
+                        </span>
+                      </li>
+                      <li className="flex items-center justify-between gap-2">
+                        <span>طريقة الدفع</span>
+                        <span className="font-bold text-white">
+                          {draft.paymentMethod === PaymentMethod.ONLINE ? 'دفع إلكتروني' : 'نقدي'}
+                        </span>
+                      </li>
+                    </ul>
+                  </div>
+
+                  <div className="space-y-3">
+                    {bookingError ? (
+                      <div
+                        role="alert"
+                        className="flex items-start gap-2 rounded-control border border-[#FCA5A5]/40 bg-[#B91C1C]/20 px-3.5 py-2.5 text-sm font-semibold text-white"
+                      >
+                        <AlertCircle size={17} className="mt-0.5 shrink-0" aria-hidden="true" />
+                        <span>{bookingError}</span>
+                      </div>
+                    ) : null}
+
+                    <Button
+                      type="submit"
+                      size="lg"
+                      disabled={bookingSubmitting}
+                      className="min-h-[50px] w-full bg-[#EA580C] text-base font-bold text-white hover:bg-[#C2410C]"
+                    >
+                      {bookingSubmitting
+                        ? 'جارٍ تأكيد الحجز...'
+                        : isAuthenticated
+                          ? 'تأكيد الحجز الآن'
+                          : 'تسجيل الدخول وتأكيد الحجز'}
+                    </Button>
+                  </div>
+                </div>
+              </motion.form>
             ) : !scheduleLoaded ? (
-              <div className="space-y-2.5" aria-busy="true" aria-label="جارٍ التحميل">
-                <SkeletonBlock className="h-16 w-full" />
-                <SkeletonBlock className="h-16 w-full" />
-              </div>
+              <motion.div
+                key="loading-trips"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                className="grid gap-3 md:grid-cols-2"
+                aria-busy="true"
+                aria-label="جارٍ التحميل"
+              >
+                <SkeletonBlock className="h-24 w-full" />
+                <SkeletonBlock className="h-24 w-full" />
+              </motion.div>
             ) : orderedTrips.length > 0 ? (
-              <div className="flex flex-col gap-3">
-                {orderedTrips.slice(0, 5).map((trip) => {
+              <motion.div
+                key="trips-grid"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                className="grid gap-3 md:grid-cols-2"
+              >
+                {orderedTrips.slice(0, 6).map((trip, index) => {
                   const isOpenForBooking = isBookableFixedTrip(
                     trip,
                     draft.bookingType,
@@ -1095,15 +1252,34 @@ export function LandingPageClient() {
                   );
 
                   return (
-                    <article
+                    <motion.article
                       key={trip.id}
-                      className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-[#0B1F3A]/10 bg-[#F8FAFC] p-3.5"
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.22, delay: Math.min(index * 0.04, 0.2) }}
+                      className="flex flex-wrap items-center justify-between gap-4 rounded-card-lg border border-[#0B1F3A]/12 bg-white p-4 shadow-control transition-shadow hover:shadow-card"
                     >
-                      <div className="min-w-0">
-                        <h3 className="font-display text-base font-bold text-[#0B1F3A]">
-                          <Bdi>{trip.route?.nameAr ?? `${trip.originNameAr} — ${trip.destinationNameAr}`}</Bdi>
-                        </h3>
-                        <div className="mt-1.5 flex flex-wrap items-center gap-3 text-[13px] font-medium text-[#334155]">
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="font-display text-base font-extrabold text-[#0B1F3A]">
+                            <Bdi>
+                              {trip.route?.nameAr ?? `${trip.originNameAr} — ${trip.destinationNameAr}`}
+                            </Bdi>
+                          </h3>
+                          <span
+                            className={cn(
+                              'rounded-tag px-2 py-0.5 text-xs font-bold',
+                              trip.availableSeats > 0
+                                ? 'bg-[#E8F0FC] text-[#1653A8]'
+                                : 'bg-[#F1F5F9] text-[#64748B]',
+                            )}
+                          >
+                            {trip.availableSeats > 0
+                              ? `متبقي ${trip.availableSeats}`
+                              : 'مكتملة المقاعد'}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-3 text-[13px] font-medium text-[#334155]">
                           <span className="inline-flex items-center gap-1">
                             <CalendarClock size={14} strokeWidth={1.75} aria-hidden="true" />
                             <Bdi ltr mono className="font-semibold tabular-nums">
@@ -1113,11 +1289,6 @@ export function LandingPageClient() {
                           <Bdi mono ltr className="font-bold text-[#1653A8] tabular-nums">
                             {formatEgpCurrency(estimatedTripTotal)}
                           </Bdi>
-                          <span className="font-semibold text-[#0B1F3A]">
-                            {trip.availableSeats > 0
-                              ? `متبقي ${trip.availableSeats}`
-                              : 'مكتملة المقاعد'}
-                          </span>
                         </div>
                       </div>
 
@@ -1126,32 +1297,37 @@ export function LandingPageClient() {
                           type="button"
                           onClick={() => handleSelectTripForDirectBooking(trip)}
                           aria-label={`احجز ${trip.route?.nameAr ?? trip.originNameAr}`}
-                          className="inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-control bg-[#EA580C] px-4 text-sm font-bold text-white hover:bg-[#C2410C]"
+                          className="inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-control bg-[#EA580C] px-4 text-sm font-bold text-white transition-colors hover:bg-[#C2410C]"
                         >
                           <span>احجز الآن</span>
                           <DirectionalIcon icon={ArrowRight} directional size={15} />
                         </button>
                       ) : (
-                        <span className="inline-flex min-h-[44px] items-center rounded-control border border-[#0B1F3A]/15 px-3 text-xs font-semibold text-[#64748B]">
+                        <span className="inline-flex min-h-[44px] items-center rounded-control border border-[#0B1F3A]/15 px-3.5 text-xs font-semibold text-[#64748B]">
                           مكتملة
                         </span>
                       )}
-                    </article>
+                    </motion.article>
                   );
                 })}
-              </div>
+              </motion.div>
             ) : (
-              <div className="flex flex-col items-start justify-between gap-4 rounded-card border border-[#0B1F3A]/10 bg-[#F8FAFC] p-5 sm:flex-row sm:items-center">
-                <div className="space-y-1.5">
-                  <p className="font-display text-base font-bold text-[#0B1F3A]">
-                    لا توجد رحلات مجدولة حاليًا
+              <motion.div
+                key="empty-trips"
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                className="flex flex-col items-start justify-between gap-4 rounded-panel border border-[#0B1F3A]/12 bg-white p-6 shadow-control sm:flex-row sm:items-center"
+              >
+                <div className="space-y-2">
+                  <p className="font-display text-base font-extrabold text-[#0B1F3A]">
+                    لا توجد مواعيد مجدولة حاليًا
                   </p>
                   {routes.length > 0 ? (
-                    <div className="flex flex-wrap gap-1.5 pt-1">
-                      {routes.slice(0, 3).map((route) => (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      {routes.slice(0, 4).map((route) => (
                         <span
                           key={route.id}
-                          className="inline-flex items-center gap-1.5 rounded-tag border border-[#0B1F3A]/10 bg-white px-2.5 py-1 text-xs font-semibold text-[#0B1F3A]"
+                          className="inline-flex items-center gap-1.5 rounded-tag border border-[#0B1F3A]/10 bg-[#EFF4FA] px-3 py-1 text-xs font-bold text-[#0B1F3A]"
                         >
                           <span>{route.nameAr}</span>
                           <Bdi mono ltr className="font-bold text-[#1653A8]">
@@ -1164,150 +1340,115 @@ export function LandingPageClient() {
                 </div>
                 <Link
                   href="/trips"
-                  className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-control bg-[#1653A8] px-4 text-sm font-bold text-white hover:bg-[#0B1F3A]"
+                  className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-control bg-[#1653A8] px-5 text-sm font-bold text-white transition-colors hover:bg-[#0B1F3A]"
                 >
                   <span>عرض الخطوط</span>
                   <DirectionalIcon icon={ArrowRight} directional size={15} />
                 </Link>
-              </div>
+              </motion.div>
             )}
-          </section>
-
-          {/* Company Typography Spotlight Card */}
-          <aside className="rounded-panel border border-[#0B1F3A]/15 bg-[#0B1F3A] p-6 text-white shadow-panel lg:col-span-5">
-            <div className="flex items-center gap-3">
-              <BrandMark size="md" surface="graphite" />
-              <div>
-                <p className="font-display text-base font-extrabold text-white">
-                  {branding.companyName}
-                </p>
-                <Bdi ltr className="text-xs font-semibold text-[#38BDF8]">
-                  High Speed Transportation
-                </Bdi>
-              </div>
-            </div>
-
-            <h2 className="mt-5 font-display text-2xl font-black leading-[1.35] text-white">
-              منصة النقل الذكية لشركات المواصلات في مصر
-            </h2>
-
-            <ul className="mt-5 space-y-2.5 text-sm font-medium text-[#CBD5E1]">
-              <li className="flex items-center gap-2.5">
-                <Check size={16} strokeWidth={2.5} className="shrink-0 text-[#EA580C]" aria-hidden="true" />
-                <span>حجز فوري مباشر من الرئيسية بدون خطوات معقدة</span>
-              </li>
-              <li className="flex items-center gap-2.5">
-                <Check size={16} strokeWidth={2.5} className="shrink-0 text-[#38BDF8]" aria-hidden="true" />
-                <span>تأكيد مباشر للرحلات ومتابعة حالة الدفع</span>
-              </li>
-              <li className="flex items-center gap-2.5">
-                <Check size={16} strokeWidth={2.5} className="shrink-0 text-[#38BDF8]" aria-hidden="true" />
-                <span>إدارة منتظمة للأسطول والسائقين</span>
-              </li>
-            </ul>
-
-            <div className="mt-6 flex flex-wrap gap-2.5">
-              <a
-                href="#quick-book"
-                className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-control bg-[#EA580C] px-4 text-sm font-bold text-white hover:bg-[#C2410C]"
-              >
-                <span>ابدأ الحجز</span>
-                <DirectionalIcon icon={ArrowRight} directional size={16} />
-              </a>
-              <Link
-                href="/bookings"
-                className="inline-flex min-h-[44px] items-center justify-center whitespace-nowrap rounded-control border border-white/25 bg-white/10 px-4 text-sm font-semibold text-white hover:bg-white/20"
-              >
-                حجوزاتي
-              </Link>
-            </div>
-          </aside>
         </section>
 
-        {/* SECTION 3 — About Company & Interactive Fleet Tiers */}
+        {/* SECTION 3 — Fleet Tiers with Radix UI Tabs & Clean Capabilities */}
         <section
           id="about-company"
           aria-labelledby="fleet-tiers-heading"
           className="border-t border-[#0B1F3A]/10 bg-white py-10 sm:py-12"
         >
           <div className="mx-auto max-w-6xl px-4 sm:px-6">
-            <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-              <div>
-                <h2
-                  id="fleet-tiers-heading"
-                  className="font-display text-xl font-extrabold text-[#0B1F3A] sm:text-2xl"
-                >
-                  فئات الأسطول المتاحة
-                </h2>
-              </div>
-
-              <div
-                role="tablist"
-                aria-label="فئات الأسطول"
-                className="flex flex-nowrap gap-1 overflow-x-auto border-b border-[#0B1F3A]/10 pb-1"
-              >
-                {FLEET_TIERS.map((tier, index) => {
-                  const selected = tier.id === activeTier.id;
-                  return (
-                    <button
-                      key={tier.id}
-                      ref={(el) => {
-                        tabRefs.current[index] = el;
-                      }}
-                      type="button"
-                      role="tab"
-                      id={`tier-tab-${tier.id}`}
-                      aria-selected={selected}
-                      aria-controls={`tier-panel-${tier.id}`}
-                      tabIndex={selected ? 0 : -1}
-                      onClick={() => setActiveTierId(tier.id)}
-                      onKeyDown={(event) => handleTierKeyDown(event, index)}
-                      className={cn(
-                        'min-h-[44px] shrink-0 border-b-2 px-4 py-2 text-sm font-bold transition-colors duration-fast ease-standard',
-                        selected
-                          ? 'border-[#1653A8] text-[#1653A8]'
-                          : 'border-transparent text-[#475569] hover:text-[#0B1F3A]',
-                      )}
-                    >
-                      {tier.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div
-              role="tabpanel"
-              id={`tier-panel-${activeTier.id}`}
-              aria-labelledby={`tier-tab-${activeTier.id}`}
-              className="mt-5 flex flex-col justify-between gap-4 rounded-panel border border-[#0B1F3A]/12 bg-[#F8FAFC] p-5 sm:flex-row sm:items-center"
+            <Tabs.Root
+              dir="rtl"
+              value={activeTierId}
+              onValueChange={(value) => setActiveTierId(value as FleetTierSpec['id'])}
             >
-              <div className="space-y-1.5">
-                <div className="flex flex-wrap items-center gap-3">
-                  <Bus size={20} strokeWidth={2} className="text-[#1653A8]" aria-hidden="true" />
-                  <h3 className="font-display text-lg font-extrabold text-[#0B1F3A]">
-                    {activeTier.label}
-                  </h3>
-                  <span className="inline-flex items-center gap-1 rounded-tag border border-[#0B1F3A]/10 bg-white px-2.5 py-0.5 text-xs font-bold text-[#0B1F3A]">
-                    <Users size={13} strokeWidth={1.75} aria-hidden="true" />
-                    <Bdi mono ltr>{activeTier.capacitySeats} مقاعد</Bdi>
-                  </span>
+              <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+                <div>
+                  <h2
+                    id="fleet-tiers-heading"
+                    className="font-display text-xl font-extrabold text-[#0B1F3A] sm:text-2xl"
+                  >
+                    فئات الأسطول المتاحة
+                  </h2>
+                  <p className="mt-1 text-sm font-medium text-[#475569]">
+                    اختر الفئة المناسبة لعدد الركاب وطريقة الحجز
+                  </p>
                 </div>
-                <p className="text-sm font-medium text-[#475569]">{activeTier.summary}</p>
+
+                <Tabs.List
+                  aria-label="فئات الأسطول"
+                  className="flex flex-nowrap gap-1 overflow-x-auto border-b border-[#0B1F3A]/10 pb-1"
+                >
+                  {FLEET_TIERS.map((tier) => {
+                    const selected = tier.id === activeTierId;
+                    return (
+                      <Tabs.Trigger
+                        key={tier.id}
+                        value={tier.id}
+                        onClick={() => setActiveTierId(tier.id)}
+                        className={cn(
+                          'relative min-h-[44px] shrink-0 px-4 py-2 text-sm font-bold transition-colors duration-fast ease-standard focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1653A8]',
+                          selected
+                            ? 'text-[#1653A8]'
+                            : 'text-[#475569] hover:text-[#0B1F3A]',
+                        )}
+                      >
+                        <span>{tier.label}</span>
+                        {selected ? (
+                          <motion.span
+                            layoutId="fleet-tier-underline"
+                            transition={{ type: 'spring', stiffness: 450, damping: 35 }}
+                            aria-hidden="true"
+                            className="absolute inset-x-2 bottom-0 h-[2.5px] rounded-full bg-[#1653A8]"
+                          />
+                        ) : null}
+                      </Tabs.Trigger>
+                    );
+                  })}
+                </Tabs.List>
               </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  updateDraft({ bookingType: activeTier.bookingType });
-                  scrollToSection('quick-book');
-                }}
-                className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-control bg-[#EA580C] px-6 text-sm font-bold text-white hover:bg-[#C2410C]"
-              >
-                <span>اختر هذه الفئة</span>
-                <DirectionalIcon icon={ArrowRight} directional size={16} />
-              </button>
-            </div>
+              {FLEET_TIERS.map((tier) => (
+                <Tabs.Content
+                  key={tier.id}
+                  value={tier.id}
+                  className="mt-5 rounded-panel border border-[#0B1F3A]/12 bg-[#F8FAFC] p-5 focus:outline-none"
+                >
+                  <motion.div
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.2 }}
+                    className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center"
+                  >
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-3">
+                        <Bus size={20} strokeWidth={2} className="text-[#1653A8]" aria-hidden="true" />
+                        <h3 className="font-display text-lg font-extrabold text-[#0B1F3A]">
+                          {tier.label}
+                        </h3>
+                        <span className="inline-flex items-center gap-1 rounded-tag border border-[#0B1F3A]/10 bg-white px-2.5 py-0.5 text-xs font-bold text-[#0B1F3A]">
+                          <Users size={13} strokeWidth={1.75} aria-hidden="true" />
+                          <Bdi mono ltr>{tier.capacitySeats} مقاعد</Bdi>
+                        </span>
+                      </div>
+                      <p className="text-sm font-medium text-[#475569]">{tier.summary}</p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        updateDraft({ bookingType: tier.bookingType });
+                        toast.success(`تم تحديد ${tier.label} للحجز`);
+                        scrollToSection('quick-book');
+                      }}
+                      className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-control bg-[#EA580C] px-6 text-sm font-bold text-white transition-colors hover:bg-[#C2410C]"
+                    >
+                      <span>اختر هذه الفئة</span>
+                      <DirectionalIcon icon={ArrowRight} directional size={16} />
+                    </button>
+                  </motion.div>
+                </Tabs.Content>
+              ))}
+            </Tabs.Root>
 
             {/* Bottom 5 Capabilities Strip */}
             <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
@@ -1367,10 +1508,10 @@ export function LandingPageClient() {
 
           <nav aria-label="روابط الركاب" className="flex flex-wrap items-center gap-4 md:col-span-4">
             <a href="#quick-book" className="inline-flex min-h-[44px] items-center font-semibold text-[#CBD5E1] hover:text-white">
-              احجز رحلة
+              احجز الآن
             </a>
             <Link href="/trips" className="inline-flex min-h-[44px] items-center font-semibold text-[#CBD5E1] hover:text-white">
-              الخطوط
+              المواعيد
             </Link>
             <Link href="/bookings" className="inline-flex min-h-[44px] items-center font-semibold text-[#CBD5E1] hover:text-white">
               حجوزاتي
@@ -1412,7 +1553,7 @@ export function LandingPageClient() {
           className="flex min-h-[52px] flex-col items-center justify-center gap-0.5 text-xs font-semibold text-[#475569] hover:text-[#1653A8]"
         >
           <Bus size={18} strokeWidth={1.75} aria-hidden="true" />
-          <span>الرحلات</span>
+          <span>المواعيد</span>
         </Link>
         <a
           href="#quick-book"

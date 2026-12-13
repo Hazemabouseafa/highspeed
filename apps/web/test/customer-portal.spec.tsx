@@ -380,8 +380,9 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
     );
     expect(footer.textContent).toContain('care@deltafleet.eg');
 
-    // Zero exclamation marks, hype words, emojis, or AI purple slop; uses High Speed logo palette
+    // Zero exclamation marks, hype words, emojis, target forbidden word "الرحلات", or AI purple slop; uses High Speed logo palette
     expect(container.textContent).not.toContain('!');
+    expect(container.textContent).not.toContain('الرحلات');
     expect(container.textContent).not.toMatch(/ثوري|سحري|بلا حدود|بضغطة زر/);
     expect(container.innerHTML).not.toMatch(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u);
     expect(container.innerHTML).not.toMatch(/purple|animate-pulse/i);
@@ -391,8 +392,10 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
     // Selecting Cairo hub presets updates interactive corridor preview readout
     const ramsesCode = CAIRO_HUB_PRESETS[0]!.code.toLowerCase().replace(/_/g, '-');
     const sheikhZayedCode = CAIRO_HUB_PRESETS[4]!.code.toLowerCase().replace(/_/g, '-');
-    fireEvent.change(screen.getByLabelText('من'), { target: { value: ramsesCode } });
-    fireEvent.change(screen.getByLabelText('إلى'), { target: { value: sheikhZayedCode } });
+    fireEvent.click(screen.getByLabelText('من'));
+    fireEvent.click(await screen.findByRole('option', { name: CAIRO_HUB_PRESETS[0]!.nameAr }));
+    fireEvent.click(screen.getByLabelText('إلى'));
+    fireEvent.click(await screen.findByRole('option', { name: CAIRO_HUB_PRESETS[4]!.nameAr }));
     expect(container.querySelector('[data-corridor-pickup]')?.getAttribute('data-corridor-pickup')).toBe(
       ramsesCode,
     );
@@ -403,12 +406,13 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
     // Interactive vehicle tier tabs switch seating & payment specs
     const microbusTab = screen.getByRole('tab', { name: 'ميكروباص 14 راكب' });
     const minibusTab = screen.getByRole('tab', { name: 'ميني باص 28 راكب' });
+    fireEvent.mouseDown(minibusTab, { button: 0 });
     fireEvent.click(minibusTab);
     expect(minibusTab).toHaveAttribute('aria-selected', 'true');
     expect(microbusTab).toHaveAttribute('aria-selected', 'false');
     expect(screen.getByRole('tabpanel')).toHaveTextContent(/28/);
 
-    // Instant quick-search submits to /book with query params
+    // Instant quick-search switches straight to direct inline checkout on /
     const searchRegion = container.querySelector('search');
     expect(searchRegion).not.toBeNull();
 
@@ -416,7 +420,7 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
     const seatInput = screen.getByLabelText(/عدد المقاعد/);
     expect(seatInput).toBeDisabled();
 
-    fireEvent.click(screen.getByRole('button', { name: /بحث عن الرحلات/ }));
+    fireEvent.click(screen.getByRole('button', { name: /عرض المواعيد/ }));
     expect(pushMock).not.toHaveBeenCalled();
     expect(screen.getByTestId('direct-booking-checkout')).toBeInTheDocument();
   });
@@ -444,7 +448,7 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText(/لا توجد رحلات مجدولة حاليًا/)).toBeInTheDocument();
+      expect(screen.getByText(/لا توجد مواعيد مجدولة حاليًا/)).toBeInTheDocument();
     });
 
     const runway = container.querySelector('#fixed-routes-runway') as HTMLElement;
@@ -473,28 +477,29 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText(/لا توجد رحلات مجدولة حاليًا/)).toBeInTheDocument();
+      expect(screen.getByText(/لا توجد مواعيد مجدولة حاليًا/)).toBeInTheDocument();
     });
 
-    // Concise customer copy without flexible-trip clutter
+    // Concise customer copy without flexible-trip clutter or banned label
+    expect(container.textContent).not.toContain('الرحلات');
     expect(container.textContent).not.toMatch(/الرحلات المرنة|طلب رحلة مرنة|الطلبات المرنة/);
 
     // Footer contact link reflects company email
     const emailLink = screen.getByRole('link', { name: /care@deltafleet\.eg/ });
     expect(emailLink).toHaveAttribute('href', 'mailto:care@deltafleet.eg');
 
-    // Mobile hamburger toggles overlay and closes on Escape
+    // Mobile hamburger toggles Radix Dialog drawer and closes on Escape
     const hamburgerBtn = screen.getByRole('button', { name: /فتح القائمة/ });
     expect(hamburgerBtn).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(hamburgerBtn);
     expect(hamburgerBtn).toHaveAttribute('aria-expanded', 'true');
-    const overlay = container.querySelector('#landing-mobile-overlay') as HTMLElement;
-    expect(overlay).not.toBeNull();
-    expect(overlay.getAttribute('data-open')).toBe('true');
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toBeInTheDocument();
 
-    fireEvent.keyDown(window, { key: 'Escape' });
-    expect(overlay.getAttribute('data-open')).toBe('false');
-    expect(hamburgerBtn).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
   });
 
   it('evaluates isBookableMatchingCandidate accurately for manual pins, unpinned manual dispatch, unassigned fixed trips, and CAPACITY_FULL guards', () => {
@@ -721,7 +726,7 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
       </AuthProvider>,
     );
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'الخطوط والرحلات المتاحة' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'الخطوط والمواعيد المتاحة' })).toBeInTheDocument();
       expect(screen.getAllByText('المعادي — التجمع الخامس').length).toBeGreaterThanOrEqual(1);
     });
     expect(screen.queryByTestId('fleet-map-canvas')).not.toBeInTheDocument();

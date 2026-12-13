@@ -1614,7 +1614,7 @@ async function run() {
         await page.evaluate(() => document.fonts.ready);
         if (route === '/trips') {
           await page
-            .getByRole('heading', { name: /الخطوط والرحلات المتاحة/ })
+            .getByRole('heading', { name: /الخطوط والمواعيد المتاحة/ })
             .waitFor({ state: 'visible', timeout: 5000 });
         }
 
