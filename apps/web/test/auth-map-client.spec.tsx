@@ -1195,7 +1195,7 @@ describe('LoginPage & RegisterPage semantic forms, autofill, validation, and rol
     });
   });
 
-  it('renders /register with single fullName, Egypt phone, optional email, single password with rules ABOVE field, and redirects CUSTOMER to /book', async () => {
+  it('renders /register with single fullName, Egypt phone, optional email, single password with rules ABOVE field, and redirects CUSTOMER to /', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.endsWith('/settings/public')) {
@@ -1277,7 +1277,7 @@ describe('LoginPage & RegisterPage semantic forms, autofill, validation, and rol
     fireEvent.click(screen.getByRole('button', { name: 'إنشاء حساب' }));
 
     await waitFor(() => {
-      expect(replaceMock).toHaveBeenCalledWith('/book');
+      expect(replaceMock).toHaveBeenCalledWith('/');
     });
   });
 

@@ -24,6 +24,7 @@ import TripsPage from '../src/app/trips/page';
 import BookingsPage from '../src/app/bookings/page';
 import BookingDetailPage from '../src/app/bookings/[id]/page';
 import PaymentReturnPage from '../src/app/bookings/[id]/payment-return/page';
+import { CustomerBookingPortal } from '../src/components/customer/CustomerBookingPortal';
 import { TripResultsList } from '../src/components/customer/TripResultsList';
 import { FreshnessBadge } from '../src/components/primitives/FreshnessBadge';
 import { clearAccessToken, setAccessToken } from '../src/lib/api-client';
@@ -356,20 +357,17 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
       expect(
         within(runway as HTMLElement).getAllByText('المعادي — التجمع الخامس').length,
       ).toBeGreaterThanOrEqual(1);
-      const bookLinks = within(runway as HTMLElement).getAllByRole('link', { name: /احجز/ });
-      expect(bookLinks).toHaveLength(1);
-      expect(bookLinks[0]).toHaveAttribute(
-        'href',
-        expect.stringContaining('/book?mode=FIXED_ROUTE'),
-      );
+      const bookBtns = within(runway as HTMLElement).getAllByRole('button', { name: /احجز/ });
+      expect(bookBtns).toHaveLength(1);
       expect(within(runway as HTMLElement).getByText('مكتملة المقاعد')).toBeInTheDocument();
     });
 
-    // Header has clean customer links & login without direct /admin or /driver competing in hero/header
+    // Header has clean customer links & login without standalone /book or staff portals in hero/header
     const header = container.querySelector('header') as HTMLElement;
     expect(header).not.toBeNull();
     const headerHrefs = Array.from(header.querySelectorAll('a')).map((a) => a.getAttribute('href'));
-    expect(headerHrefs).toEqual(expect.arrayContaining(['/trips', '/book', '/bookings', '/login']));
+    expect(headerHrefs).toEqual(expect.arrayContaining(['#quick-book', '/trips', '/bookings', '/login']));
+    expect(headerHrefs).not.toContain('/book');
     expect(headerHrefs).not.toContain('/admin');
     expect(headerHrefs).not.toContain('/driver');
 
@@ -419,8 +417,8 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
     expect(seatInput).toBeDisabled();
 
     fireEvent.click(screen.getByRole('button', { name: /بحث عن الرحلات/ }));
-    expect(pushMock).toHaveBeenCalledWith(expect.stringMatching(/^\/book\?/));
-    expect(pushMock.mock.calls[0]?.[0]).toContain('bookingType=FULL_VEHICLE');
+    expect(pushMock).not.toHaveBeenCalled();
+    expect(screen.getByTestId('direct-booking-checkout')).toBeInTheDocument();
   });
 
   it('renders honest empty fixed-route timetable state on / when 0 scheduled trips exist and never fabricates placeholder departures', async () => {
@@ -688,30 +686,8 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
     expect(within(clearedBadge).queryByText(/تحديث يدوي/)).not.toBeInTheDocument();
   });
 
-  it('renders /book and /trips with manual & opt-in geolocation, disables seatCount on FULL_VEHICLE, and excludes unavailable/offline options', async () => {
-    const getCurrentPositionMock = vi.fn((success: PositionCallback) => {
-      success({
-        coords: {
-          latitude: 30.0444,
-          longitude: 31.2357,
-          accuracy: 10,
-          altitude: null,
-          altitudeAccuracy: null,
-          heading: null,
-          speed: null,
-          toJSON: () => ({}),
-        },
-        timestamp: Date.now(),
-        toJSON: () => ({}),
-      });
-    });
-    Object.defineProperty(navigator, 'geolocation', {
-      configurable: true,
-      value: { getCurrentPosition: getCurrentPositionMock },
-    });
-
-    const recentGpsIso = new Date(Date.now() - 25_000).toISOString();
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+  it('renders map-free /trips catalog linking directly to /, redirects legacy /book to /#quick-book, and saves guest draft on direct / checkout', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.endsWith('/settings/public')) {
         return jsonResponse(SAMPLE_BRANDING);
@@ -722,141 +698,63 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
       if (url.includes('/trips')) {
         return jsonResponse({ items: SAMPLE_TRIPS, total: 2, page: 1, limit: 20, totalPages: 1 });
       }
-      if (url.endsWith('/matching/search')) {
-        const body = JSON.parse(String(init?.body ?? '{}'));
-        expect(body.includeExcluded).toBe(false);
-        return jsonResponse({
-          etaSource: 'ESTIMATED_FALLBACK',
-          degradedMode: true,
-          degradedReason: 'MAPS_KEY_MISSING',
-          generatedAtUtc: new Date().toISOString(),
-          totalCandidates: 2,
-          eligibleCount: 1,
-          excludedCount: 1,
-          results: [
-            {
-              vehicleId: VEHICLE_LIVE_UUID,
-              tripId: TRIP_OPEN_UUID,
-              tripKind: TripKind.FIXED_ROUTE,
-              tripStatus: TripStatus.SCHEDULED,
-              scheduledDepartureAt: '2026-12-10T08:00:00.000Z',
-              route: SAMPLE_ROUTES[0],
-              vehicle: { make: 'Toyota', model: 'HiAce', vehicleType: 'MICROBUS', seatCapacity: 14 },
-              eligible: true,
-              exclusionReasons: [],
-              score: 0.91,
-              pickupDistanceMeters: 400,
-              detourMeters: 200,
-              etaMinutes: 11,
-              etaSource: 'ESTIMATED_FALLBACK',
-              corridorAlignmentScore: 0.95,
-              availableSeats: 14,
-              quotedPriceEgp: '85.00',
-              locationFreshness: LocationFreshness.LIVE,
-              lastGpsRecordedAt: recentGpsIso,
-            },
-            {
-              vehicleId: VEHICLE_OFFLINE_UUID,
-              tripId: null,
-              tripKind: TripKind.FLEXIBLE_TRIP,
-              tripStatus: null,
-              scheduledDepartureAt: null,
-              route: null,
-              vehicle: { make: 'KingLong', model: 'Van', vehicleType: 'VAN', seatCapacity: 10 },
-              eligible: false,
-              exclusionReasons: ['GPS_OFFLINE'],
-              score: 0.2,
-              pickupDistanceMeters: 900,
-              detourMeters: 150,
-              etaMinutes: 14,
-              etaSource: 'ESTIMATED_FALLBACK',
-              corridorAlignmentScore: 0.88,
-              availableSeats: 10,
-              quotedPriceEgp: '190.00',
-              locationFreshness: LocationFreshness.OFFLINE,
-              lastGpsRecordedAt: null,
-            },
-          ],
-        });
-      }
-      if (url.endsWith('/bookings/quote')) {
-        const body = JSON.parse(String(init?.body ?? '{}'));
-        return jsonResponse({
-          pricingSource: 'FIXED_TRIP',
-          pricingRuleId: null,
-          tripId: body.tripId ?? null,
-          tripKind: TripKind.FIXED_ROUTE,
-          bookingType: body.bookingType,
-          seatCount: body.bookingType === 'FULL_VEHICLE' ? 14 : (body.seatCount ?? 1),
-          unitPrice: body.bookingType === 'FULL_VEHICLE' ? '720.00' : '85.00',
-          totalAmount: body.bookingType === 'FULL_VEHICLE' ? '720.00' : '85.00',
-          currency: 'EGP',
-          availableSeats: 14,
-          distanceKm: null,
-        });
-      }
       return jsonResponse({}, 404);
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    mockPathname = '/book';
-    render(
+    // 1. Legacy /book redirects immediately to direct booking on /#quick-book
+    const bookRedirectRender = render(
       <AuthProvider>
         <BookPage />
       </AuthProvider>,
     );
-
-    // Crucial privacy guard: geolocation MUST NOT be prompted on mount
     await waitFor(() => {
-      const resultsList = screen.getByRole('list', { name: /الرحلات الثابتة المتاحة/ });
-      expect(within(resultsList).getByText('المعادي — التجمع الخامس')).toBeInTheDocument();
+      expect(replaceMock).toHaveBeenCalledWith('/#quick-book');
     });
-    expect(getCurrentPositionMock).not.toHaveBeenCalled();
+    bookRedirectRender.unmount();
 
-    // Unavailable/full trip (availableSeats = 0) and offline candidate MUST NOT be rendered as bookable
-    expect(screen.queryByText(/المعادي \(مكتملة\)/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/KingLong/)).not.toBeInTheDocument();
-
-    // Freshness badge + fallback ETA indicator are rendered for eligible candidate
-    expect(screen.getByText('مباشر')).toBeInTheDocument();
-    expect(screen.getByText(/تقديري/)).toBeInTheDocument();
-
-    // Explicit geolocation button triggers navigator.geolocation ONLY on user click
-    const geoButton = screen.getByRole('button', { name: /استخدام موقعي الحالي/ });
-    expect(geoButton.className).toContain('min-h-[44px]');
-    fireEvent.click(geoButton);
-    expect(getCurrentPositionMock).toHaveBeenCalledTimes(1);
-
-    // BottomSheet + Map/List toggle exist
-    expect(screen.getByTestId('bottom-sheet')).toBeInTheDocument();
-    const listToggleBtn = screen.getByRole('button', { name: /عرض القائمة|القائمة/ });
-    fireEvent.click(listToggleBtn);
-
-    // Toggling SEAT -> FULL_VEHICLE disables seatCount stepper/input
-    const fullVehicleRadio = screen.getByRole('radio', { name: /حجز المركبة بالكامل/ });
-    fireEvent.click(fullVehicleRadio);
-    expect(screen.getByTestId('seat-count-input')).toBeDisabled();
-    expect(screen.getByRole('button', { name: /زيادة عدد المقاعد/ })).toBeDisabled();
-
-    // Unauthenticated submit preserves draft in sessionStorage and redirects to /login
-    fireEvent.click(screen.getByRole('button', { name: /متابعة وتسجيل الدخول للحجز/ }));
-    expect(pushMock).toHaveBeenCalledWith('/login?redirect=%2Fbook');
-    expect(sessionStorage.getItem('sf_draft:customer-booking')).toContain('FULL_VEHICLE');
-
-    // /trips route also renders cleanly
+    // 2. /trips renders cleanly without any map canvas and links directly into /?tripId=...
     mockPathname = '/trips';
-    const { unmount } = render(
+    const tripsRender = render(
       <AuthProvider>
         <TripsPage />
       </AuthProvider>,
     );
     await waitFor(() => {
-      expect(screen.getAllByTestId('fleet-map-canvas').length).toBeGreaterThanOrEqual(1);
+      expect(screen.getByRole('heading', { name: 'الخطوط والرحلات المتاحة' })).toBeInTheDocument();
+      expect(screen.getAllByText('المعادي — التجمع الخامس').length).toBeGreaterThanOrEqual(1);
     });
-    unmount();
+    expect(screen.queryByTestId('fleet-map-canvas')).not.toBeInTheDocument();
+    const tripBookLink = within(screen.getByRole('main')).getByRole('link', { name: /احجز الآن/ });
+    expect(tripBookLink).toHaveAttribute(
+      'href',
+      `/?tripId=${TRIP_OPEN_UUID}&bookingType=SEAT#fixed-routes-runway`,
+    );
+    tripsRender.unmount();
+
+    // 3. Direct booking as guest on / saves draft and routes to /login?redirect=%2F
+    mockPathname = '/';
+    render(
+      <AuthProvider>
+        <HomePage />
+      </AuthProvider>,
+    );
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /احجز المعادي/ })).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: /احجز المعادي/ }));
+    expect(screen.getByTestId('direct-booking-checkout')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('radio', { name: /العربية بالكامل/ }));
+    expect(screen.getByLabelText(/عدد المقاعد/)).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('button', { name: /تسجيل الدخول وتأكيد الحجز/ }));
+    expect(pushMock).toHaveBeenCalledWith('/login?redirect=%2F');
+    expect(sessionStorage.getItem('sf_draft:customer-booking')).toContain('FULL_VEHICLE');
+    expect(sessionStorage.getItem('sf_draft:customer-booking')).toContain(TRIP_OPEN_UUID);
   });
 
-  it('submits fixed CASH (auto-confirm) vs ONLINE (PENDING hold) bookings with Idempotency-Key and omits client price/status', async () => {
+  it('submits direct CASH (auto-confirm) vs ONLINE (PENDING hold) bookings straight from / with Idempotency-Key and omits client price/status', async () => {
     setAccessToken('customer_jwt_token');
 
     const bookingPayloads: Array<{ headers: Headers; body: Record<string, unknown> }> = [];
@@ -873,18 +771,6 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
       }
       if (url.includes('/trips')) {
         return jsonResponse({ items: SAMPLE_TRIPS, total: 2, page: 1, limit: 20, totalPages: 1 });
-      }
-      if (url.endsWith('/matching/search')) {
-        return jsonResponse({
-          etaSource: 'GOOGLE_ROUTES',
-          degradedMode: false,
-          degradedReason: null,
-          generatedAtUtc: new Date().toISOString(),
-          totalCandidates: 0,
-          eligibleCount: 0,
-          excludedCount: 0,
-          results: [],
-        });
       }
       if (url.endsWith('/bookings/quote')) {
         const body = JSON.parse(String(init?.body ?? '{}'));
@@ -923,8 +809,8 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
             unitPrice: '85.00',
             totalAmount: '170.00',
             currency: 'EGP',
-            pickupStopId: body.pickupStopId ?? null,
-            dropoffStopId: body.dropoffStopId ?? null,
+            pickupStopId: null,
+            dropoffStopId: null,
             pickupAddress: 'محطة المعادي',
             dropoffAddress: 'محطة التسعين التجمع الخامس',
             notes: null,
@@ -949,24 +835,24 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    mockPathname = '/book';
     render(
       <AuthProvider>
-        <BookPage />
+        <HomePage />
       </AuthProvider>,
     );
 
     await waitFor(() => {
-      const resultsList = screen.getByRole('list', { name: /الرحلات الثابتة المتاحة/ });
-      expect(within(resultsList).getByText('المعادي — التجمع الخامس')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /احجز المعادي/ })).toBeInTheDocument();
     });
 
-    // Increase seats to 2
-    fireEvent.click(screen.getByRole('button', { name: /زيادة عدد المقاعد/ }));
+    // Pick trip and set 2 seats -> opens inline direct booking checkout
+    fireEvent.change(screen.getByLabelText(/عدد المقاعد/), { target: { value: '2' } });
+    fireEvent.click(screen.getByRole('button', { name: /احجز المعادي/ }));
+    expect(screen.getByTestId('direct-booking-checkout')).toBeInTheDocument();
 
-    // Select CASH and submit -> auto-confirmed CONFIRMED booking
-    fireEvent.click(screen.getByRole('radio', { name: /نقداً عند الصعود/ }));
-    fireEvent.click(screen.getByRole('button', { name: /تأكيد الحجز/ }));
+    // Select CASH and submit -> CONFIRMED booking
+    fireEvent.click(screen.getByRole('radio', { name: /نقدي/ }));
+    fireEvent.click(screen.getByRole('button', { name: /تأكيد الحجز الآن/ }));
 
     await waitFor(() => {
       expect(bookingPayloads).toHaveLength(1);
@@ -982,11 +868,12 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
     expect(bookingPayloads[0]!.body).not.toHaveProperty('status');
     expect(pushMock).toHaveBeenCalledWith(`/bookings/${BOOKING_UUID}`);
 
-    // Switch to ONLINE + FULL_VEHICLE and submit -> PENDING hold routing to payment tab, omitting seatCount
+    // Re-open trip with ONLINE + FULL_VEHICLE and submit -> PENDING hold routing to payment tab
     pushMock.mockReset();
-    fireEvent.click(screen.getByRole('radio', { name: /حجز المركبة بالكامل/ }));
-    fireEvent.click(screen.getByRole('radio', { name: /الدفع الإلكتروني/ }));
-    fireEvent.click(screen.getByRole('button', { name: /تأكيد الحجز/ }));
+    fireEvent.click(screen.getByRole('button', { name: /احجز المعادي/ }));
+    fireEvent.click(screen.getByRole('radio', { name: /العربية بالكامل/ }));
+    fireEvent.click(screen.getByRole('radio', { name: /دفع إلكتروني/ }));
+    fireEvent.click(screen.getByRole('button', { name: /تأكيد الحجز الآن/ }));
 
     await waitFor(() => {
       expect(bookingPayloads).toHaveLength(2);
@@ -1000,7 +887,7 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
     expect(pushMock).toHaveBeenCalledWith(`/bookings/${BOOKING_UUID}?pay=1`);
   });
 
-  it('forces FIXED_ROUTE booking mode even when ?mode=FLEXIBLE_TRIP is passed and hides flexible-trip controls', async () => {
+  it('forces FIXED_ROUTE booking mode even when ?mode=FLEXIBLE_TRIP is passed and hides flexible-trip controls in CustomerBookingPortal', async () => {
     setAccessToken('customer_jwt_token');
     mockSearchParamsString = 'mode=FLEXIBLE_TRIP';
     const matchingSearchBodies: Array<Record<string, unknown>> = [];
@@ -1039,7 +926,7 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
     mockPathname = '/book';
     const { container } = render(
       <AuthProvider>
-        <BookPage />
+        <CustomerBookingPortal defaultTripKind={TripKind.FIXED_ROUTE} pageSubtitle="حجز رحلة" />
       </AuthProvider>,
     );
 
@@ -1941,7 +1828,7 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
 
     const { container } = render(
       <AuthProvider>
-        <BookPage />
+        <CustomerBookingPortal defaultTripKind={TripKind.FIXED_ROUTE} pageSubtitle="حجز مباشر" />
       </AuthProvider>,
     );
 
@@ -2067,7 +1954,7 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
 
     render(
       <AuthProvider>
-        <BookPage />
+        <CustomerBookingPortal defaultTripKind={TripKind.FIXED_ROUTE} pageSubtitle="حجز مباشر" />
       </AuthProvider>,
     );
 
@@ -2680,7 +2567,7 @@ describe('Task 5.2 — Public Landing & Customer Mobile-First Portal', () => {
 
     render(
       <AuthProvider>
-        <BookPage />
+        <CustomerBookingPortal defaultTripKind={TripKind.FIXED_ROUTE} pageSubtitle="حجز مباشر" />
       </AuthProvider>,
     );
 

@@ -311,10 +311,13 @@ export function AdminShell({ children }: Readonly<{ children: ReactNode }>) {
   if (authLoading) {
     return (
       <div data-surface="admin" className="min-h-screen bg-canvas text-primary">
-        <header className="border-b border-hairline bg-card">
+        <header className="border-b border-white/10 bg-[#0B1F3A] text-white">
           <div className="mx-auto flex min-h-[60px] max-w-6xl items-center justify-between px-4 sm:px-6">
-            <span className="text-base font-semibold text-primary">{branding.companyName}</span>
-            <span className="rounded-tag bg-raised px-2.5 py-1 text-[13px] font-medium text-secondary">
+            <span className="inline-flex items-center gap-2 font-display text-base font-extrabold text-white">
+              <BrandMark size="sm" surface="graphite" />
+              <span>{branding.companyName}</span>
+            </span>
+            <span className="rounded-tag border border-white/15 bg-white/10 px-2.5 py-1 text-[13px] font-semibold text-[#38BDF8]">
               لوحة الإدارة
             </span>
           </div>
@@ -331,16 +334,16 @@ export function AdminShell({ children }: Readonly<{ children: ReactNode }>) {
     const loginHref = `/login?redirect=${encodeURIComponent(pathname)}`;
     return (
       <div data-surface="admin" className="min-h-screen bg-canvas text-primary">
-        <header className="border-b border-hairline bg-card">
+        <header className="border-b border-white/10 bg-[#0B1F3A] text-white">
           <div className="mx-auto flex min-h-[60px] max-w-6xl items-center justify-between px-4 sm:px-6">
             <Link
               href="/"
-              className="inline-flex min-h-[44px] items-center gap-2 text-base font-semibold text-primary"
+              className="inline-flex min-h-[44px] items-center gap-2 font-display text-base font-extrabold text-white"
             >
-              <BrandMark size="sm" />
+              <BrandMark size="sm" surface="graphite" />
               <span>{branding.companyName}</span>
             </Link>
-            <span className="rounded-tag bg-raised px-2.5 py-1 text-[13px] font-medium text-secondary">
+            <span className="rounded-tag border border-white/15 bg-white/10 px-2.5 py-1 text-[13px] font-semibold text-[#38BDF8]">
               لوحة الإدارة
             </span>
           </div>
@@ -369,15 +372,16 @@ export function AdminShell({ children }: Readonly<{ children: ReactNode }>) {
     const safeHref = getDefaultRedirectPath(user.primaryRole);
     return (
       <div data-surface="admin" className="min-h-screen bg-canvas text-primary">
-        <header className="border-b border-hairline bg-card">
+        <header className="border-b border-white/10 bg-[#0B1F3A] text-white">
           <div className="mx-auto flex min-h-[60px] max-w-6xl items-center justify-between px-4 sm:px-6">
             <Link
               href="/"
-              className="inline-flex min-h-[44px] items-center gap-2 text-base font-semibold text-primary"
+              className="inline-flex min-h-[44px] items-center gap-2 font-display text-base font-extrabold text-white"
             >
+              <BrandMark size="sm" surface="graphite" />
               <span>{branding.companyName}</span>
             </Link>
-            <span className="rounded-tag bg-raised px-2.5 py-1 text-[13px] font-medium text-secondary">
+            <span className="rounded-tag border border-white/15 bg-white/10 px-2.5 py-1 text-[13px] font-semibold text-[#38BDF8]">
               لوحة الإدارة
             </span>
           </div>

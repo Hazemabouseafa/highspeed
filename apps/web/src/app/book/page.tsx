@@ -1,24 +1,39 @@
-import { TripKind } from '@smart-fleet/shared';
-import type { Metadata } from 'next';
-import { Suspense } from 'react';
-import { CustomerBookingPortal } from '@/components/customer/CustomerBookingPortal';
-import { SkeletonBlock } from '@/components/primitives';
+'use client';
 
-export const metadata: Metadata = {
-  title: 'حجز رحلة | هاي سبيد للنقل',
-  description: 'احجز مقعدك أو العربية بالكامل في خطوات واضحة وسريعة',
-};
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useEffect } from 'react';
+import { PortalHeader } from '@/components/ui';
 
-export default function BookPage() {
+/**
+ * Direct booking now happens seamlessly on `/`.
+ * Any legacy bookmark to `/book` redirects automatically to `/` with zero extra step.
+ */
+export default function BookRedirectPage() {
+  const router = useRouter();
+
+  useEffect(() => {
+    const query = typeof window !== 'undefined' ? window.location.search : '';
+    router.replace(query ? `/${query}#fixed-routes-runway` : '/#quick-book');
+  }, [router]);
+
   return (
-    <Suspense
-      fallback={
-        <div className="mx-auto max-w-6xl p-6">
-          <SkeletonBlock variant="card" label="جارٍ تحميل بوابة الحجز" />
-        </div>
-      }
-    >
-      <CustomerBookingPortal defaultTripKind={TripKind.FIXED_ROUTE} pageSubtitle="بوابة الحجز" />
-    </Suspense>
+    <div className="min-h-screen bg-canvas text-primary">
+      <PortalHeader subtitle="الحجز المباشر" />
+      <main id="main-content" className="mx-auto max-w-xl px-4 py-12 text-center sm:px-6">
+        <h1 className="font-display text-2xl font-extrabold text-primary">
+          تم دمج الحجز في الصفحة الرئيسية
+        </h1>
+        <p className="mt-2 text-sm text-secondary">
+          يمكنك اختيار الرحلة وحجز مقعدك أو العربية بالكامل مباشرة من الصفحة الرئيسية في خطوة واحدة.
+        </p>
+        <Link
+          href="/#quick-book"
+          className="mt-6 inline-flex min-h-[48px] items-center rounded-control bg-[#EA580C] px-6 text-base font-bold text-white hover:bg-[#C2410C]"
+        >
+          الانتقال للحجز المباشر
+        </Link>
+      </main>
+    </div>
   );
 }

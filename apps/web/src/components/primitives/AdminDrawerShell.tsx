@@ -314,7 +314,7 @@ export function AdminDrawerShell({
       >
         <div className="flex min-h-[60px] items-center justify-between gap-2 border-b border-sidebar px-3">
           {!desktopCollapsed ? (
-            <span className="truncate text-base font-semibold text-sidebar-text">
+            <span className="truncate font-display text-base font-extrabold text-sidebar-text">
               مركز عمليات الأسطول
             </span>
           ) : null}
@@ -364,7 +364,7 @@ export function AdminDrawerShell({
             className="admin-drawer-sheet"
           >
             <div className="flex min-h-[60px] items-center justify-between gap-2 border-b border-sidebar px-4">
-              <span className="text-base font-semibold text-sidebar-text">مركز عمليات الأسطول</span>
+              <span className="font-display text-base font-extrabold text-sidebar-text">مركز عمليات الأسطول</span>
               <button
                 ref={closeBtnRef}
                 type="button"
@@ -405,7 +405,7 @@ export function AdminDrawerShell({
             >
               <DirectionalIcon icon={Menu} size={20} />
             </button>
-            <h1 className="truncate text-lg font-semibold leading-[1.35] text-primary">
+            <h1 className="truncate font-display text-lg font-extrabold leading-[1.35] text-primary">
               {pageTitle}
             </h1>
           </div>

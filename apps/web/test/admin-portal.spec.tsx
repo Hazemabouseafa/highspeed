@@ -1118,7 +1118,7 @@ describe('Admin Portal — Role Gate & All 19 Routes', () => {
     renderWithAuth(<AdminOverviewPage />);
 
     expect(await screen.findByRole('alert')).toHaveTextContent('غير مصرح بالوصول إلى لوحة الإدارة');
-    expect(screen.getByRole('link', { name: 'العودة لبوابة العميل' })).toHaveAttribute('href', '/book');
+    expect(screen.getByRole('link', { name: 'العودة لبوابة العميل' })).toHaveAttribute('href', '/');
     expect(calls.some((c) => c.path.startsWith('/admin'))).toBe(false);
 
     clearAccessToken();

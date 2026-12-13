@@ -25,7 +25,7 @@ const LANDSCAPE_VIEWPORT = { width: 844, height: 390 };
 
 const VIEWPORTS = [...PORTRAIT_VIEWPORTS, LANDSCAPE_VIEWPORT];
 
-const ROUTES = ['/', '/design-system', '/book', '/trips', '/bookings', '/login', '/register'];
+const ROUTES = ['/', '/design-system', '/trips', '/bookings', '/login', '/register'];
 
 const DRIVER_ROUTES = ['/driver', '/driver/requests', '/driver/payments', '/driver/profile'];
 const DRIVER_VIEWPORTS = VIEWPORTS;
@@ -1612,9 +1612,10 @@ async function run() {
 
         await page.goto(`${baseUrl}${route}`, { waitUntil: 'load' });
         await page.evaluate(() => document.fonts.ready);
-        if (route === '/book' || route === '/trips') {
-          await page.getByTestId('booking-sticky-cta').waitFor({ state: 'visible', timeout: 5000 });
-          await page.locator('[aria-label="الرحلات الثابتة المتاحة"]').waitFor({ state: 'visible', timeout: 5000 });
+        if (route === '/trips') {
+          await page
+            .getByRole('heading', { name: /الخطوط والرحلات المتاحة/ })
+            .waitFor({ state: 'visible', timeout: 5000 });
         }
 
         const metrics = await page.evaluate(() => {
@@ -1727,7 +1728,7 @@ async function run() {
       }
     }
 
-    // Authenticated Customer Interactive Booking & Detail Flow (mobile 390x844, landscape 844x390, desktop 1280x800)
+    // Authenticated Customer Direct Booking on / -> /bookings/[id] (mobile 390x844, landscape 844x390, desktop 1280x800)
     for (const viewport of [
       { width: 390, height: 844 },
       LANDSCAPE_VIEWPORT,
@@ -1746,38 +1747,28 @@ async function run() {
       });
       page.on('pageerror', (err) => pageErrors.push(err.message));
 
-      await page.goto(`${baseUrl}/book`, { waitUntil: 'load' });
+      await page.goto(`${baseUrl}/`, { waitUntil: 'load' });
       await page.evaluate(() => document.fonts.ready);
-      const ctaBtn = page.getByRole('button', { name: 'تأكيد الحجز' });
+
+      const selectTripBtn = page.locator('#fixed-routes-runway').getByRole('button', { name: /احجز/ }).first();
+      await selectTripBtn.waitFor({ state: 'visible', timeout: 7000 });
+      await selectTripBtn.click();
+
+      const ctaBtn = page.getByRole('button', { name: 'تأكيد الحجز الآن' });
       await ctaBtn.waitFor({ state: 'visible', timeout: 7000 });
       const ctaBox = await ctaBtn.boundingBox();
       if (!ctaBox || ctaBox.height < 48) {
-        throw new Error(`/book authenticated CTA height ${ctaBox?.height}px < 48px at ${viewport.width}x${viewport.height}`);
+        throw new Error(`Direct booking CTA height ${ctaBox?.height}px < 48px at ${viewport.width}x${viewport.height}`);
       }
 
-      let bookFlowMetrics;
-      if (viewport.width < 768) {
-        const handle = page.getByTestId('bottom-sheet-handle');
-        await handle.click();
-        bookFlowMetrics = await page.evaluate(() => ({
-          scrollWidth: document.documentElement.scrollWidth,
-          clientWidth: document.documentElement.clientWidth,
-        }));
-        if (bookFlowMetrics.scrollWidth > bookFlowMetrics.clientWidth) {
-          throw new Error(
-            `/book @ ${viewport.width}x${viewport.height}: horizontal overflow with expanded BottomSheet (${bookFlowMetrics.scrollWidth} > ${bookFlowMetrics.clientWidth})`,
-          );
-        }
-      } else {
-        bookFlowMetrics = await page.evaluate(() => ({
-          scrollWidth: document.documentElement.scrollWidth,
-          clientWidth: document.documentElement.clientWidth,
-        }));
-        if (bookFlowMetrics.scrollWidth > bookFlowMetrics.clientWidth) {
-          throw new Error(
-            `/book @ ${viewport.width}x${viewport.height}: horizontal overflow (${bookFlowMetrics.scrollWidth} > ${bookFlowMetrics.clientWidth})`,
-          );
-        }
+      const bookFlowMetrics = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        clientWidth: document.documentElement.clientWidth,
+      }));
+      if (bookFlowMetrics.scrollWidth > bookFlowMetrics.clientWidth) {
+        throw new Error(
+          `Direct booking @ ${viewport.width}x${viewport.height}: horizontal overflow (${bookFlowMetrics.scrollWidth} > ${bookFlowMetrics.clientWidth})`,
+        );
       }
 
       await ctaBtn.click();
@@ -1804,7 +1795,7 @@ async function run() {
       }
 
       results.push({
-        route: '/book -> /bookings/[id] (interactive)',
+        route: '/ (direct booking) -> /bookings/[id]',
         viewport: `${viewport.width}x${viewport.height}`,
         lang: detailMetrics.lang,
         dir: detailMetrics.dir,

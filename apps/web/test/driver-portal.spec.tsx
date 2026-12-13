@@ -565,7 +565,7 @@ describe('Task 5.3 — Driver Mobile-First Portal (/driver/*)', () => {
       expect(screen.getByRole('alert')).toHaveTextContent(/غير مصرح/);
     });
     expect(screen.queryByTestId('driver-bottom-nav')).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /العودة لبوابة العميل/ })).toHaveAttribute('href', '/book');
+    expect(screen.getByRole('link', { name: /العودة لبوابة العميل/ })).toHaveAttribute('href', '/');
     expect(fetchCustomer.mock.calls.some(([u]) => String(u).includes('/driver/'))).toBe(false);
   });
 

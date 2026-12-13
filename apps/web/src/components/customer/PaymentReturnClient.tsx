@@ -91,7 +91,7 @@ export function PaymentReturnClient() {
         rightSlot={
           <Link
             href={`/bookings/${bookingId}`}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-control px-3 text-sm font-medium text-secondary hover:bg-raised hover:text-primary"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-control px-3 text-sm font-medium text-[#CBD5E1] hover:bg-white/10 hover:text-white"
           >
             <DirectionalIcon icon={ArrowLeft} directional size={16} />
             <span>تفاصيل الحجز</span>

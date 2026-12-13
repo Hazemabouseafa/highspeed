@@ -191,8 +191,8 @@ export function CustomerBookingsListClient() {
         onRetryConnection={realtime.reconnect}
         rightSlot={
           <Link
-            href="/book"
-            className="inline-flex min-h-[44px] items-center rounded-control bg-accent-primary px-3.5 text-sm font-medium text-accent-primary-fg hover:bg-accent-primary-hover"
+            href="/#quick-book"
+            className="inline-flex min-h-[44px] items-center rounded-control bg-[#EA580C] px-3.5 text-sm font-bold text-white hover:bg-[#C2410C]"
           >
             حجز رحلة جديدة
           </Link>
@@ -201,7 +201,7 @@ export function CustomerBookingsListClient() {
 
       <main id="main-content" className="mx-auto max-w-4xl px-4 py-6 sm:px-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h1 className="text-2xl font-semibold leading-[1.3] text-primary">
+          <h1 className="font-display text-2xl font-extrabold leading-[1.3] text-primary">
             حجوزاتي
           </h1>
           <Link
@@ -232,10 +232,10 @@ export function CustomerBookingsListClient() {
                 تسجيل الدخول
               </Link>
               <Link
-                href="/book"
+                href="/#quick-book"
                 className="inline-flex min-h-[44px] items-center rounded-control border border-hairline bg-raised px-4 text-sm font-medium text-primary hover:bg-card"
               >
-                العودة للحجز
+                العودة للرئيسية
               </Link>
             </div>
           </section>
@@ -291,9 +291,9 @@ export function CustomerBookingsListClient() {
                       <EmptyState
                         title="لا توجد حجوزات في هذا التصنيف"
                         description="ابحث عن رحلتك القادمة واحجز مقعدك في دقائق."
-                        actionLabel="حجز رحلة الآن"
+                        actionLabel="احجز الآن"
                         onAction={() => {
-                          router.push('/book');
+                          router.push('/#quick-book');
                         }}
                       />
                     ) : (

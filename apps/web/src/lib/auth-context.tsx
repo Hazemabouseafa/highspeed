@@ -97,7 +97,7 @@ export function getDefaultRedirectPathForRole(role?: UserRole | null): string {
       return '/driver';
     case UserRole.CUSTOMER:
     default:
-      return '/book';
+      return '/';
   }
 }
 

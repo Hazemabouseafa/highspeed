@@ -4,12 +4,14 @@ import {
   BookingType,
   formatCairoDateTime,
   formatEgpCurrency,
-  TripKind,
-  TripStatus,
+  PaymentMethod,
 } from '@smart-fleet/shared';
 import {
+  AlertCircle,
+  ArrowLeft,
   ArrowLeftRight,
   ArrowRight,
+  Banknote,
   Bus,
   CalendarClock,
   Check,
@@ -31,6 +33,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -49,11 +52,19 @@ import { BrandMark } from '@/components/ui';
 import { useAuth } from '@/lib/auth-context';
 import { cn } from '@/lib/cn';
 import {
+  createFixedBooking,
+  createIdempotencyKey,
   fetchPublicRoutes,
   fetchPublicTrips,
+  getCairoTodayDateString,
+  isBookableFixedTrip,
+  requestBookingQuote,
+  resolveCustomerErrorMessage,
+  type BookingQuoteResponseDto,
   type PublicRouteDto,
   type PublicTripDto,
 } from '@/lib/customer-api';
+import { usePersistentDraft } from '@/lib/draft-storage';
 import { useLandingMotion } from './useLandingMotion';
 
 interface FleetTierSpec {
@@ -62,6 +73,17 @@ interface FleetTierSpec {
   capacitySeats: number;
   summary: string;
   bookingType: BookingType;
+}
+
+interface DirectBookingDraft extends Record<string, unknown> {
+  pickupId: string;
+  destinationId: string;
+  travelDate: string;
+  bookingType: BookingType;
+  seatCount: number;
+  selectedTripId: string | null;
+  paymentMethod: PaymentMethod;
+  notes: string;
 }
 
 const FLEET_TIERS: readonly FleetTierSpec[] = [
@@ -108,17 +130,38 @@ const DEFAULT_PICKUP_NODE =
 const DEFAULT_DEST_NODE =
   CAIRO_PRESETS.find((node) => node.code === 'FIFTH_SETTLEMENT') ?? CAIRO_PRESETS[1]!;
 
-function getCairoTodayDateString(): string {
-  try {
-    return new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'Africa/Cairo',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(new Date());
-  } catch {
-    return new Date().toISOString().slice(0, 10);
-  }
+function computeLocalTotalEgp(
+  trip: PublicTripDto,
+  bookingType: BookingType,
+  seatCount: number,
+): string {
+  const unitPrice = Number(
+    bookingType === BookingType.FULL_VEHICLE ? trip.fullVehiclePrice : trip.seatPrice,
+  );
+  if (!Number.isFinite(unitPrice)) return '0.00';
+  const multiplier = bookingType === BookingType.FULL_VEHICLE ? 1 : Math.max(1, seatCount);
+  return (unitPrice * multiplier).toFixed(2);
+}
+
+function sanitizeDirectDraft(raw: DirectBookingDraft): DirectBookingDraft {
+  return {
+    pickupId: typeof raw.pickupId === 'string' && raw.pickupId ? raw.pickupId : DEFAULT_PICKUP_NODE.id,
+    destinationId:
+      typeof raw.destinationId === 'string' && raw.destinationId
+        ? raw.destinationId
+        : DEFAULT_DEST_NODE.id,
+    travelDate: typeof raw.travelDate === 'string' && raw.travelDate ? raw.travelDate : getCairoTodayDateString(),
+    bookingType:
+      raw.bookingType === BookingType.FULL_VEHICLE ? BookingType.FULL_VEHICLE : BookingType.SEAT,
+    seatCount:
+      typeof raw.seatCount === 'number' && Number.isFinite(raw.seatCount)
+        ? Math.max(1, Math.min(14, Math.round(raw.seatCount)))
+        : 1,
+    selectedTripId: typeof raw.selectedTripId === 'string' ? raw.selectedTripId : null,
+    paymentMethod:
+      raw.paymentMethod === PaymentMethod.ONLINE ? PaymentMethod.ONLINE : PaymentMethod.CASH,
+    notes: typeof raw.notes === 'string' ? raw.notes.slice(0, 500) : '',
+  };
 }
 
 export function LandingPageClient() {
@@ -132,17 +175,73 @@ export function LandingPageClient() {
 
   const todayCairo = useMemo(() => getCairoTodayDateString(), []);
 
-  const [pickupId, setPickupId] = useState<string>(DEFAULT_PICKUP_NODE.id);
-  const [destinationId, setDestinationId] = useState<string>(DEFAULT_DEST_NODE.id);
-  const [travelDate, setTravelDate] = useState<string>(todayCairo);
-  const [bookingType, setBookingType] = useState<BookingType>(BookingType.SEAT);
-  const [seatCount, setSeatCount] = useState<number>(1);
+  const initialDraft = useMemo<DirectBookingDraft>(
+    () => ({
+      pickupId: DEFAULT_PICKUP_NODE.id,
+      destinationId: DEFAULT_DEST_NODE.id,
+      travelDate: todayCairo,
+      bookingType: BookingType.SEAT,
+      seatCount: 1,
+      selectedTripId: null,
+      paymentMethod: PaymentMethod.CASH,
+      notes: '',
+    }),
+    [todayCairo],
+  );
+
+  const {
+    draft,
+    updateDraft,
+    clearDraft,
+    restoredFromDraft,
+  } = usePersistentDraft<DirectBookingDraft>('customer-booking', initialDraft, {
+    sanitize: sanitizeDirectDraft,
+  });
+
   const [activeTierId, setActiveTierId] = useState<FleetTierSpec['id']>('microbus');
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
+  const [searchApplied, setSearchApplied] = useState<boolean>(false);
 
   const [routes, setRoutes] = useState<PublicRouteDto[]>([]);
   const [trips, setTrips] = useState<PublicTripDto[]>([]);
   const [scheduleLoaded, setScheduleLoaded] = useState<boolean>(false);
+
+  const [quote, setQuote] = useState<BookingQuoteResponseDto | null>(null);
+  const [settledQuoteKey, setSettledQuoteKey] = useState<string | null>(null);
+  const [bookingSubmitting, setBookingSubmitting] = useState<boolean>(false);
+  const [bookingError, setBookingError] = useState<string | null>(null);
+
+  const idempotencyKeyRef = useRef<string>(createIdempotencyKey());
+  const urlHydratedRef = useRef(false);
+
+  useEffect(() => {
+    idempotencyKeyRef.current = createIdempotencyKey();
+  }, [draft.selectedTripId, draft.bookingType, draft.seatCount, draft.paymentMethod]);
+
+  useEffect(() => {
+    if (urlHydratedRef.current || typeof window === 'undefined') return;
+    urlHydratedRef.current = true;
+    const params = new URLSearchParams(window.location.search);
+    const paramTripId = params.get('tripId');
+    const paramType = params.get('bookingType');
+    const paramPickup = params.get('pickupId');
+    const paramDest = params.get('destinationId');
+
+    const patch: Partial<DirectBookingDraft> = {};
+    if (paramTripId) patch.selectedTripId = paramTripId;
+    if (paramType === BookingType.FULL_VEHICLE || paramType === BookingType.SEAT) {
+      patch.bookingType = paramType;
+    }
+    if (paramPickup && CAIRO_PRESETS.some((p) => p.id === paramPickup)) {
+      patch.pickupId = paramPickup;
+    }
+    if (paramDest && CAIRO_PRESETS.some((p) => p.id === paramDest)) {
+      patch.destinationId = paramDest;
+    }
+    if (Object.keys(patch).length > 0) {
+      updateDraft(patch);
+    }
+  }, [updateDraft]);
 
   useEffect(() => {
     if (!mobileMenuOpen) return;
@@ -165,7 +264,7 @@ export function LandingPageClient() {
     async function hydrateCatalog() {
       const [routesRes, tripsRes] = await Promise.allSettled([
         fetchPublicRoutes({ limit: 12 }, controller.signal),
-        fetchPublicTrips({ limit: 12 }, controller.signal),
+        fetchPublicTrips({ limit: 20 }, controller.signal),
       ]);
 
       if (!active) return;
@@ -183,31 +282,160 @@ export function LandingPageClient() {
     };
   }, []);
 
+  const selectedPickupNode = useMemo(
+    () => CAIRO_PRESETS.find((node) => node.id === draft.pickupId) ?? DEFAULT_PICKUP_NODE,
+    [draft.pickupId],
+  );
+  const selectedDestNode = useMemo(
+    () => CAIRO_PRESETS.find((node) => node.id === draft.destinationId) ?? DEFAULT_DEST_NODE,
+    [draft.destinationId],
+  );
+
+  const selectedTrip = useMemo(
+    () => trips.find((t) => t.id === draft.selectedTripId) ?? null,
+    [draft.selectedTripId, trips],
+  );
+
+  const currentQuoteKey =
+    selectedTrip && isAuthenticated
+      ? `${selectedTrip.id}:${draft.bookingType}:${draft.seatCount}`
+      : null;
+  const isQuoteLoading = Boolean(currentQuoteKey && settledQuoteKey !== currentQuoteKey);
+
+  // Sync verified backend quote asynchronously without synchronous setState in effect body
+  useEffect(() => {
+    if (!selectedTrip || !isAuthenticated || !currentQuoteKey) {
+      return;
+    }
+
+    const controller = new AbortController();
+    let active = true;
+
+    requestBookingQuote(
+      {
+        tripId: selectedTrip.id,
+        bookingType: draft.bookingType,
+        ...(draft.bookingType === BookingType.SEAT ? { seatCount: draft.seatCount } : {}),
+      },
+      controller.signal,
+    )
+      .then((res) => {
+        if (!active) return;
+        setQuote(res);
+      })
+      .catch(() => {
+        if (!active || controller.signal.aborted) return;
+        setQuote(null);
+      })
+      .finally(() => {
+        if (active) setSettledQuoteKey(currentQuoteKey);
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [currentQuoteKey, draft.bookingType, draft.seatCount, isAuthenticated, selectedTrip]);
+
+  // Prioritize trips matching the customer's chosen origin/destination while preserving visibility
+  const orderedTrips = useMemo(() => {
+    const pickupKeyword = selectedPickupNode.nameAr.split(' - ')[0] ?? selectedPickupNode.nameAr;
+    const destKeyword = selectedDestNode.nameAr.split(' - ')[0] ?? selectedDestNode.nameAr;
+
+    const scored = trips.map((trip) => {
+      const routeTitle = trip.route?.nameAr ?? `${trip.originNameAr} ${trip.destinationNameAr}`;
+      const matchesOrigin =
+        trip.originNameAr.includes(pickupKeyword) || routeTitle.includes(pickupKeyword);
+      const matchesDest =
+        trip.destinationNameAr.includes(destKeyword) || routeTitle.includes(destKeyword);
+      const exactScore = (matchesOrigin ? 2 : 0) + (matchesDest ? 2 : 0);
+      return { trip, exactScore };
+    });
+
+    scored.sort((a, b) => b.exactScore - a.exactScore);
+    return scored.map((entry) => entry.trip);
+  }, [selectedDestNode.nameAr, selectedPickupNode.nameAr, trips]);
+
   const activeTier = useMemo(
     () => FLEET_TIERS.find((tier) => tier.id === activeTierId) ?? FLEET_TIERS[1]!,
     [activeTierId],
   );
 
   const handleSwapEndpoints = () => {
-    setPickupId(destinationId);
-    setDestinationId(pickupId);
+    updateDraft({
+      pickupId: draft.destinationId,
+      destinationId: draft.pickupId,
+    });
   };
+
+  const scrollToSection = useCallback((id: string) => {
+    const el = document.getElementById(id);
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, []);
 
   const handleQuickSearch = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const params = new URLSearchParams({
-      mode: TripKind.FIXED_ROUTE,
-      pickupId,
-      destinationId,
-      bookingType,
-    });
-    if (travelDate) {
-      params.set('date', travelDate);
+    setSearchApplied(true);
+    // If exactly one open bookable trip matches cleanly and none selected yet, open checkout immediately
+    const bookableMatches = orderedTrips.filter((t) =>
+      isBookableFixedTrip(t, draft.bookingType, draft.seatCount),
+    );
+    if (bookableMatches.length === 1) {
+      updateDraft({ selectedTripId: bookableMatches[0]!.id });
+    } else {
+      updateDraft({ selectedTripId: null });
     }
-    if (bookingType === BookingType.SEAT) {
-      params.set('seatCount', String(Math.max(1, Math.min(14, seatCount))));
+    scrollToSection('fixed-routes-runway');
+  };
+
+  const handleSelectTripForDirectBooking = (trip: PublicTripDto) => {
+    setBookingError(null);
+    updateDraft({ selectedTripId: trip.id });
+    scrollToSection('fixed-routes-runway');
+  };
+
+  const handleConfirmDirectBooking = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!selectedTrip) return;
+
+    setBookingError(null);
+
+    if (!isAuthenticated) {
+      router.push('/login?redirect=%2F');
+      return;
     }
-    router.push(`/book?${params.toString()}`);
+
+    if (!isBookableFixedTrip(selectedTrip, draft.bookingType, draft.seatCount)) {
+      setBookingError('هذه الرحلة لم تعد متاحة بالسعة المطلوبة، يرجى اختيار رحلة أخرى.');
+      return;
+    }
+
+    setBookingSubmitting(true);
+    try {
+      const created = await createFixedBooking(
+        {
+          tripId: selectedTrip.id,
+          bookingType: draft.bookingType,
+          ...(draft.bookingType === BookingType.SEAT ? { seatCount: draft.seatCount } : {}),
+          paymentMethod: draft.paymentMethod,
+          ...(draft.notes.trim() ? { notes: draft.notes.trim() } : {}),
+        },
+        idempotencyKeyRef.current,
+      );
+      idempotencyKeyRef.current = createIdempotencyKey();
+      clearDraft();
+      router.push(
+        draft.paymentMethod === PaymentMethod.ONLINE
+          ? `/bookings/${created.id}?pay=1`
+          : `/bookings/${created.id}`,
+      );
+    } catch (err) {
+      setBookingError(resolveCustomerErrorMessage(err, 'تعذر تأكيد الحجز، يرجى المحاولة مرة أخرى'));
+    } finally {
+      setBookingSubmitting(false);
+    }
   };
 
   const handleTierKeyDown = (event: KeyboardEvent<HTMLButtonElement>, currentIndex: number) => {
@@ -231,6 +459,14 @@ export function LandingPageClient() {
       }
     }
   };
+
+  const computedDirectPrice = useMemo(() => {
+    if (!selectedTrip) return '0.00';
+    if (quote && quote.tripId === selectedTrip.id && quote.bookingType === draft.bookingType) {
+      return quote.totalAmount;
+    }
+    return computeLocalTotalEgp(selectedTrip, draft.bookingType, draft.seatCount);
+  }, [draft.bookingType, draft.seatCount, quote, selectedTrip]);
 
   return (
     <div ref={rootRef} className="min-h-screen bg-[#F8FAFC] text-[#0B1F3A]">
@@ -298,12 +534,12 @@ export function LandingPageClient() {
 
           <div className="flex items-center gap-2">
             <div className="hidden items-center gap-2 md:flex">
-              <Link
-                href="/book"
+              <a
+                href="#quick-book"
                 className="inline-flex min-h-[44px] items-center whitespace-nowrap rounded-control bg-[#EA580C] px-4 text-sm font-bold text-white hover:bg-[#C2410C]"
               >
-                حجز رحلة
-              </Link>
+                احجز الآن
+              </a>
               {isAuthenticated && user ? (
                 <>
                   <Link
@@ -392,13 +628,13 @@ export function LandingPageClient() {
           >
             الرحلات
           </Link>
-          <Link
-            href="/book"
+          <a
+            href="#quick-book"
             onClick={() => setMobileMenuOpen(false)}
             className="inline-flex min-h-[48px] items-center font-display text-2xl font-bold text-white hover:text-[#38BDF8]"
           >
             احجز الآن
-          </Link>
+          </a>
           <Link
             href="/bookings"
             onClick={() => setMobileMenuOpen(false)}
@@ -473,13 +709,13 @@ export function LandingPageClient() {
                 احجز رحلتك بسهولة بين محافظات مصر بمقاعد مريحة وأسعار مناسبة.
               </p>
               <div className="pt-2">
-                <Link
-                  href="/book"
+                <a
+                  href="#quick-book"
                   className="inline-flex min-h-[50px] items-center gap-2 rounded-control bg-[#EA580C] px-7 text-base font-bold text-white shadow-floating hover:bg-[#C2410C]"
                 >
                   <span>احجز رحلتك الآن</span>
                   <DirectionalIcon icon={ArrowRight} directional size={18} />
-                </Link>
+                </a>
               </div>
             </div>
 
@@ -503,14 +739,15 @@ export function LandingPageClient() {
           </div>
         </section>
 
-        {/* FLOATING OVERLAPPING WHITE BOOKING BAR */}
+        {/* FLOATING OVERLAPPING WHITE DIRECT BOOKING SEARCH BAR */}
         <div
-          data-corridor-pickup={pickupId}
-          data-corridor-destination={destinationId}
-          className="relative z-20 mx-auto -mt-10 max-w-6xl px-4 sm:-mt-12 sm:px-6"
+          id="quick-book"
+          data-corridor-pickup={draft.pickupId}
+          data-corridor-destination={draft.destinationId}
+          className="relative z-20 mx-auto -mt-10 max-w-6xl scroll-mt-20 px-4 sm:-mt-12 sm:px-6"
         >
           <section
-            aria-label="البحث السريع عن رحلة"
+            aria-label="البحث المباشر عن رحلة"
             className="rounded-panel border border-[#0B1F3A]/12 bg-white shadow-floating"
           >
             <search className="block">
@@ -521,7 +758,7 @@ export function LandingPageClient() {
                   <label
                     className={cn(
                       'inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-control border px-5 text-sm font-bold transition-colors duration-fast ease-standard',
-                      bookingType === BookingType.SEAT
+                      draft.bookingType === BookingType.SEAT
                         ? 'border-[#1653A8] bg-[#1653A8] text-white'
                         : 'border-[#0B1F3A]/15 bg-white text-[#0B1F3A] hover:border-[#1653A8]',
                     )}
@@ -530,8 +767,8 @@ export function LandingPageClient() {
                       type="radio"
                       name="landing-booking-type"
                       value={BookingType.SEAT}
-                      checked={bookingType === BookingType.SEAT}
-                      onChange={() => setBookingType(BookingType.SEAT)}
+                      checked={draft.bookingType === BookingType.SEAT}
+                      onChange={() => updateDraft({ bookingType: BookingType.SEAT })}
                       className="sr-only"
                     />
                     <Ticket size={16} strokeWidth={2} aria-hidden="true" />
@@ -541,7 +778,7 @@ export function LandingPageClient() {
                   <label
                     className={cn(
                       'inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-control border px-5 text-sm font-bold transition-colors duration-fast ease-standard',
-                      bookingType === BookingType.FULL_VEHICLE
+                      draft.bookingType === BookingType.FULL_VEHICLE
                         ? 'border-[#0B1F3A] bg-[#0B1F3A] text-white'
                         : 'border-[#0B1F3A]/15 bg-white text-[#0B1F3A] hover:border-[#0B1F3A]',
                     )}
@@ -550,8 +787,8 @@ export function LandingPageClient() {
                       type="radio"
                       name="landing-booking-type"
                       value={BookingType.FULL_VEHICLE}
-                      checked={bookingType === BookingType.FULL_VEHICLE}
-                      onChange={() => setBookingType(BookingType.FULL_VEHICLE)}
+                      checked={draft.bookingType === BookingType.FULL_VEHICLE}
+                      onChange={() => updateDraft({ bookingType: BookingType.FULL_VEHICLE })}
                       className="sr-only"
                     />
                     <Users size={16} strokeWidth={2} aria-hidden="true" />
@@ -567,8 +804,8 @@ export function LandingPageClient() {
                     </label>
                     <select
                       id="landing-pickup"
-                      value={pickupId}
-                      onChange={(event) => setPickupId(event.target.value)}
+                      value={draft.pickupId}
+                      onChange={(event) => updateDraft({ pickupId: event.target.value })}
                       className="min-h-[44px] w-full rounded-input border border-[#0B1F3A]/20 bg-[#F8FAFC] px-3 text-sm font-semibold text-[#0B1F3A] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1653A8]"
                     >
                       {CAIRO_PRESETS.map((preset) => (
@@ -596,8 +833,8 @@ export function LandingPageClient() {
                     </label>
                     <select
                       id="landing-destination"
-                      value={destinationId}
-                      onChange={(event) => setDestinationId(event.target.value)}
+                      value={draft.destinationId}
+                      onChange={(event) => updateDraft({ destinationId: event.target.value })}
                       className="min-h-[44px] w-full rounded-input border border-[#0B1F3A]/20 bg-[#F8FAFC] px-3 text-sm font-semibold text-[#0B1F3A] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1653A8]"
                     >
                       {CAIRO_PRESETS.map((preset) => (
@@ -616,8 +853,8 @@ export function LandingPageClient() {
                       id="landing-travel-date"
                       type="date"
                       min={todayCairo}
-                      value={travelDate}
-                      onChange={(event) => setTravelDate(event.target.value)}
+                      value={draft.travelDate}
+                      onChange={(event) => updateDraft({ travelDate: event.target.value })}
                       className="min-h-[44px] w-full rounded-input border border-[#0B1F3A]/20 bg-[#F8FAFC] px-3 font-mono text-sm font-semibold text-[#0B1F3A] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1653A8]"
                     />
                   </div>
@@ -631,11 +868,13 @@ export function LandingPageClient() {
                       type="number"
                       min={1}
                       max={14}
-                      disabled={bookingType === BookingType.FULL_VEHICLE}
-                      value={seatCount}
+                      disabled={draft.bookingType === BookingType.FULL_VEHICLE}
+                      value={draft.seatCount}
                       onChange={(event) => {
                         const nextVal = Number(event.target.value);
-                        setSeatCount(Number.isFinite(nextVal) ? Math.max(1, Math.min(14, nextVal)) : 1);
+                        updateDraft({
+                          seatCount: Number.isFinite(nextVal) ? Math.max(1, Math.min(14, nextVal)) : 1,
+                        });
                       }}
                       className="min-h-[44px] w-full rounded-input border border-[#0B1F3A]/20 bg-[#F8FAFC] px-3 font-mono text-sm font-bold tabular-nums text-[#0B1F3A] disabled:opacity-50"
                     />
@@ -657,44 +896,203 @@ export function LandingPageClient() {
           </section>
         </div>
 
-        {/* SECTION 2 — Map-Free Live Schedule + Bold Fleet Showcase */}
+        {/* SECTION 2 — Direct Inline Booking & Today's Trips + Brand Spotlight */}
         <section className="mx-auto grid max-w-6xl items-start gap-6 px-4 py-10 sm:px-6 sm:py-12 lg:grid-cols-12">
-          {/* Today's Available Trips (Primary Wide Column) */}
+          {/* Direct Booking & Available Departures */}
           <section
             id="fixed-routes-runway"
             aria-labelledby="fixed-routes-heading"
-            className="rounded-panel border border-[#0B1F3A]/12 bg-white p-5 shadow-card sm:p-6 lg:col-span-7"
+            className="scroll-mt-20 rounded-panel border border-[#0B1F3A]/12 bg-white p-5 shadow-card sm:p-6 lg:col-span-7"
           >
-            <div className="mb-4 flex items-center justify-between gap-2">
-              <h2
-                id="fixed-routes-heading"
-                className="font-display text-xl font-extrabold text-[#0B1F3A]"
-              >
-                المواعيد المتاحة اليوم
-              </h2>
-              <Link
-                href="/trips"
-                className="inline-flex min-h-[44px] items-center gap-1 text-sm font-bold text-[#1653A8] hover:underline"
-              >
-                <span>عرض الكل</span>
-                <DirectionalIcon icon={ArrowRight} directional size={15} />
-              </Link>
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <h2
+                  id="fixed-routes-heading"
+                  className="font-display text-xl font-extrabold text-[#0B1F3A]"
+                >
+                  {selectedTrip ? 'تأكيد الحجز المباشر' : 'المواعيد المتاحة اليوم'}
+                </h2>
+                {searchApplied && !selectedTrip ? (
+                  <p className="text-xs font-semibold text-[#1653A8]">
+                    نتائج البحث لمسار {selectedPickupNode.nameAr} ← {selectedDestNode.nameAr}
+                  </p>
+                ) : null}
+              </div>
+
+              {selectedTrip ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBookingError(null);
+                    updateDraft({ selectedTripId: null });
+                  }}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-control border border-[#0B1F3A]/15 bg-[#EFF4FA] px-3.5 text-sm font-bold text-[#0B1F3A] hover:bg-[#DBEAFE]"
+                >
+                  <DirectionalIcon icon={ArrowLeft} directional size={15} />
+                  <span>تغيير الرحلة</span>
+                </button>
+              ) : (
+                <Link
+                  href="/trips"
+                  className="inline-flex min-h-[44px] items-center gap-1 text-sm font-bold text-[#1653A8] hover:underline"
+                >
+                  <span>عرض الكل</span>
+                  <DirectionalIcon icon={ArrowRight} directional size={15} />
+                </Link>
+              )}
             </div>
 
-            {!scheduleLoaded ? (
+            {selectedTrip ? (
+              <form
+                data-testid="direct-booking-checkout"
+                onSubmit={handleConfirmDirectBooking}
+                className="flex flex-col gap-4"
+              >
+                {restoredFromDraft ? (
+                  <p className="rounded-control border border-[#1653A8]/20 bg-[#EFF4FA] px-3 py-2 text-xs font-semibold text-[#1653A8]">
+                    تم استعادة اختيارك لإتمام الحجز مباشرة.
+                  </p>
+                ) : null}
+
+                {/* Selected Trip Summary Banner */}
+                <div className="rounded-card border border-[#0B1F3A]/12 bg-[#F8FAFC] p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h3 className="font-display text-lg font-extrabold text-[#0B1F3A]">
+                        <Bdi>
+                          {selectedTrip.route?.nameAr ??
+                            `${selectedTrip.originNameAr} — ${selectedTrip.destinationNameAr}`}
+                        </Bdi>
+                      </h3>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-3 text-sm font-medium text-[#334155]">
+                        <span className="inline-flex items-center gap-1.5">
+                          <CalendarClock size={15} aria-hidden="true" />
+                          <Bdi ltr mono className="tabular-nums font-semibold">
+                            {formatCairoDateTime(selectedTrip.scheduledDepartureAt)}
+                          </Bdi>
+                        </span>
+                        <span className="rounded-tag bg-[#E8F0FC] px-2 py-0.5 text-xs font-bold text-[#1653A8]">
+                          {draft.bookingType === BookingType.FULL_VEHICLE
+                            ? 'العربية بالكامل'
+                            : `${draft.seatCount} ${draft.seatCount > 2 ? 'مقاعد' : draft.seatCount === 2 ? 'مقعدان' : 'مقعد'}`}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="text-end">
+                      <span className="block text-xs font-semibold text-[#64748B]">الإجمالي</span>
+                      <Bdi mono ltr className="font-display text-xl font-black text-[#1653A8] tabular-nums">
+                        {formatEgpCurrency(computedDirectPrice)}
+                      </Bdi>
+                      {isQuoteLoading ? (
+                        <span className="block text-[11px] font-medium text-[#64748B]">
+                          جارٍ مراجعة السعر
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Simple 2-Button Payment Method */}
+                <fieldset className="space-y-2">
+                  <legend className="text-sm font-bold text-[#0B1F3A]">طريقة الدفع</legend>
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <label
+                      className={cn(
+                        'flex min-h-[52px] cursor-pointer items-center gap-3 rounded-card border px-4 py-2.5 transition-colors duration-fast ease-standard',
+                        draft.paymentMethod === PaymentMethod.CASH
+                          ? 'border-[#1653A8] bg-[#EFF4FA] text-[#0B1F3A]'
+                          : 'border-[#0B1F3A]/15 bg-white text-[#334155] hover:border-[#1653A8]',
+                      )}
+                    >
+                      <input
+                        type="radio"
+                        name="direct-payment-method"
+                        value={PaymentMethod.CASH}
+                        checked={draft.paymentMethod === PaymentMethod.CASH}
+                        onChange={() => updateDraft({ paymentMethod: PaymentMethod.CASH })}
+                      />
+                      <Banknote size={18} className="shrink-0 text-[#1653A8]" aria-hidden="true" />
+                      <span className="text-sm font-bold">نقدي (عند الركوب)</span>
+                    </label>
+
+                    <label
+                      className={cn(
+                        'flex min-h-[52px] cursor-pointer items-center gap-3 rounded-card border px-4 py-2.5 transition-colors duration-fast ease-standard',
+                        draft.paymentMethod === PaymentMethod.ONLINE
+                          ? 'border-[#EA580C] bg-[#FFF7ED] text-[#0B1F3A]'
+                          : 'border-[#0B1F3A]/15 bg-white text-[#334155] hover:border-[#EA580C]',
+                      )}
+                    >
+                      <input
+                        type="radio"
+                        name="direct-payment-method"
+                        value={PaymentMethod.ONLINE}
+                        checked={draft.paymentMethod === PaymentMethod.ONLINE}
+                        onChange={() => updateDraft({ paymentMethod: PaymentMethod.ONLINE })}
+                      />
+                      <CreditCard size={18} className="shrink-0 text-[#EA580C]" aria-hidden="true" />
+                      <span className="text-sm font-bold">دفع إلكتروني</span>
+                    </label>
+                  </div>
+                </fieldset>
+
+                <div className="flex flex-col gap-1.5">
+                  <label htmlFor="direct-booking-notes" className="text-sm font-bold text-[#0B1F3A]">
+                    ملاحظات (اختياري)
+                  </label>
+                  <input
+                    id="direct-booking-notes"
+                    type="text"
+                    maxLength={500}
+                    placeholder="أي نقطة تجمع أو ملاحظة للسائق"
+                    value={draft.notes}
+                    onChange={(event) => updateDraft({ notes: event.target.value })}
+                    className="min-h-[44px] w-full rounded-input border border-[#0B1F3A]/20 bg-[#F8FAFC] px-3 text-sm text-[#0B1F3A] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1653A8]"
+                  />
+                </div>
+
+                {bookingError ? (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 rounded-control border border-[#B91C1C]/20 bg-[#FEE2E2] px-3.5 py-2.5 text-sm font-semibold text-[#B91C1C]"
+                  >
+                    <AlertCircle size={17} className="mt-0.5 shrink-0" aria-hidden="true" />
+                    <span>{bookingError}</span>
+                  </div>
+                ) : null}
+
+                <Button
+                  type="submit"
+                  size="lg"
+                  disabled={bookingSubmitting}
+                  className="min-h-[50px] w-full bg-[#EA580C] text-base font-bold text-white hover:bg-[#C2410C]"
+                >
+                  {bookingSubmitting
+                    ? 'جارٍ تأكيد الحجز...'
+                    : isAuthenticated
+                      ? 'تأكيد الحجز الآن'
+                      : 'تسجيل الدخول وتأكيد الحجز'}
+                </Button>
+              </form>
+            ) : !scheduleLoaded ? (
               <div className="space-y-2.5" aria-busy="true" aria-label="جارٍ التحميل">
                 <SkeletonBlock className="h-16 w-full" />
                 <SkeletonBlock className="h-16 w-full" />
               </div>
-            ) : trips.length > 0 ? (
+            ) : orderedTrips.length > 0 ? (
               <div className="flex flex-col gap-3">
-                {trips.slice(0, 4).map((trip) => {
-                  const isOpenForBooking =
-                    trip.availableSeats > 0 &&
-                    (trip.status === TripStatus.SCHEDULED ||
-                      trip.status === TripStatus.ACCEPTING_REQUESTS ||
-                      trip.status === TripStatus.DRIVER_ASSIGNED ||
-                      trip.status === TripStatus.READY);
+                {orderedTrips.slice(0, 5).map((trip) => {
+                  const isOpenForBooking = isBookableFixedTrip(
+                    trip,
+                    draft.bookingType,
+                    draft.seatCount,
+                  );
+                  const estimatedTripTotal = computeLocalTotalEgp(
+                    trip,
+                    draft.bookingType,
+                    draft.seatCount,
+                  );
 
                   return (
                     <article
@@ -713,7 +1111,7 @@ export function LandingPageClient() {
                             </Bdi>
                           </span>
                           <Bdi mono ltr className="font-bold text-[#1653A8] tabular-nums">
-                            {formatEgpCurrency(trip.seatPrice)}
+                            {formatEgpCurrency(estimatedTripTotal)}
                           </Bdi>
                           <span className="font-semibold text-[#0B1F3A]">
                             {trip.availableSeats > 0
@@ -724,14 +1122,15 @@ export function LandingPageClient() {
                       </div>
 
                       {isOpenForBooking ? (
-                        <Link
-                          href={`/book?mode=FIXED_ROUTE&routeId=${trip.routeId ?? ''}&tripId=${trip.id}`}
+                        <button
+                          type="button"
+                          onClick={() => handleSelectTripForDirectBooking(trip)}
                           aria-label={`احجز ${trip.route?.nameAr ?? trip.originNameAr}`}
                           className="inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-control bg-[#EA580C] px-4 text-sm font-bold text-white hover:bg-[#C2410C]"
                         >
-                          <span>احجز</span>
+                          <span>احجز الآن</span>
                           <DirectionalIcon icon={ArrowRight} directional size={15} />
-                        </Link>
+                        </button>
                       ) : (
                         <span className="inline-flex min-h-[44px] items-center rounded-control border border-[#0B1F3A]/15 px-3 text-xs font-semibold text-[#64748B]">
                           مكتملة
@@ -774,7 +1173,7 @@ export function LandingPageClient() {
             )}
           </section>
 
-          {/* Company Typography Spotlight Card (Replaces Map Box) */}
+          {/* Company Typography Spotlight Card */}
           <aside className="rounded-panel border border-[#0B1F3A]/15 bg-[#0B1F3A] p-6 text-white shadow-panel lg:col-span-5">
             <div className="flex items-center gap-3">
               <BrandMark size="md" surface="graphite" />
@@ -795,7 +1194,7 @@ export function LandingPageClient() {
             <ul className="mt-5 space-y-2.5 text-sm font-medium text-[#CBD5E1]">
               <li className="flex items-center gap-2.5">
                 <Check size={16} strokeWidth={2.5} className="shrink-0 text-[#EA580C]" aria-hidden="true" />
-                <span>حجز فوري للمقاعد أو العربية بالكامل</span>
+                <span>حجز فوري مباشر من الرئيسية بدون خطوات معقدة</span>
               </li>
               <li className="flex items-center gap-2.5">
                 <Check size={16} strokeWidth={2.5} className="shrink-0 text-[#38BDF8]" aria-hidden="true" />
@@ -808,13 +1207,13 @@ export function LandingPageClient() {
             </ul>
 
             <div className="mt-6 flex flex-wrap gap-2.5">
-              <Link
-                href="/book"
+              <a
+                href="#quick-book"
                 className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-control bg-[#EA580C] px-4 text-sm font-bold text-white hover:bg-[#C2410C]"
               >
                 <span>ابدأ الحجز</span>
                 <DirectionalIcon icon={ArrowRight} directional size={16} />
-              </Link>
+              </a>
               <Link
                 href="/bookings"
                 className="inline-flex min-h-[44px] items-center justify-center whitespace-nowrap rounded-control border border-white/25 bg-white/10 px-4 text-sm font-semibold text-white hover:bg-white/20"
@@ -897,13 +1296,17 @@ export function LandingPageClient() {
                 <p className="text-sm font-medium text-[#475569]">{activeTier.summary}</p>
               </div>
 
-              <Link
-                href={`/book?mode=FIXED_ROUTE&bookingType=${activeTier.bookingType}`}
+              <button
+                type="button"
+                onClick={() => {
+                  updateDraft({ bookingType: activeTier.bookingType });
+                  scrollToSection('quick-book');
+                }}
                 className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-control bg-[#EA580C] px-6 text-sm font-bold text-white hover:bg-[#C2410C]"
               >
-                <span>احجز الآن</span>
+                <span>اختر هذه الفئة</span>
                 <DirectionalIcon icon={ArrowRight} directional size={16} />
-              </Link>
+              </button>
             </div>
 
             {/* Bottom 5 Capabilities Strip */}
@@ -963,9 +1366,9 @@ export function LandingPageClient() {
           </div>
 
           <nav aria-label="روابط الركاب" className="flex flex-wrap items-center gap-4 md:col-span-4">
-            <Link href="/book" className="inline-flex min-h-[44px] items-center font-semibold text-[#CBD5E1] hover:text-white">
+            <a href="#quick-book" className="inline-flex min-h-[44px] items-center font-semibold text-[#CBD5E1] hover:text-white">
               احجز رحلة
-            </Link>
+            </a>
             <Link href="/trips" className="inline-flex min-h-[44px] items-center font-semibold text-[#CBD5E1] hover:text-white">
               الخطوط
             </Link>
@@ -1011,13 +1414,13 @@ export function LandingPageClient() {
           <Bus size={18} strokeWidth={1.75} aria-hidden="true" />
           <span>الرحلات</span>
         </Link>
-        <Link
-          href="/book"
+        <a
+          href="#quick-book"
           className="flex min-h-[52px] flex-col items-center justify-center gap-0.5 text-xs font-bold text-[#EA580C]"
         >
           <Ticket size={18} strokeWidth={2} aria-hidden="true" />
           <span>احجز</span>
-        </Link>
+        </a>
         <Link
           href="/bookings"
           className="flex min-h-[52px] flex-col items-center justify-center gap-0.5 text-xs font-semibold text-[#475569] hover:text-[#1653A8]"

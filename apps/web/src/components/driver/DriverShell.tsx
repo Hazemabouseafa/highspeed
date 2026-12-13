@@ -310,10 +310,13 @@ export function DriverShell({ children }: Readonly<{ children: ReactNode }>) {
   if (authLoading) {
     return (
       <div data-surface="driver" className="min-h-screen bg-canvas text-primary">
-        <header className="border-b border-hairline bg-card">
+        <header className="border-b border-white/10 bg-[#0B1F3A] text-white">
           <div className="mx-auto flex min-h-[56px] max-w-3xl items-center justify-between px-4 sm:px-6">
-            <span className="text-base font-semibold text-primary">{branding.companyName}</span>
-            <span className="rounded-tag bg-raised px-2.5 py-1 text-[13px] font-medium text-secondary">
+            <span className="inline-flex items-center gap-2 font-display text-base font-extrabold text-white">
+              <BrandMark size="sm" surface="graphite" />
+              <span>{branding.companyName}</span>
+            </span>
+            <span className="rounded-tag border border-white/15 bg-white/10 px-2.5 py-1 text-[13px] font-semibold text-[#38BDF8]">
               بوابة السائق
             </span>
           </div>
@@ -331,16 +334,16 @@ export function DriverShell({ children }: Readonly<{ children: ReactNode }>) {
     const loginHref = `/login?redirect=${encodeURIComponent(pathname)}`;
     return (
       <div data-surface="driver" className="min-h-screen bg-canvas text-primary">
-        <header className="border-b border-hairline bg-card">
+        <header className="border-b border-white/10 bg-[#0B1F3A] text-white">
           <div className="mx-auto flex min-h-[56px] max-w-3xl items-center justify-between px-4 sm:px-6">
             <Link
               href="/"
-              className="inline-flex min-h-[44px] items-center gap-2 text-base font-semibold text-primary"
+              className="inline-flex min-h-[44px] items-center gap-2 font-display text-base font-extrabold text-white"
             >
-              <BrandMark size="sm" />
+              <BrandMark size="sm" surface="graphite" />
               <span>{branding.companyName}</span>
             </Link>
-            <span className="rounded-tag bg-raised px-2.5 py-1 text-[13px] font-medium text-secondary">
+            <span className="rounded-tag border border-white/15 bg-white/10 px-2.5 py-1 text-[13px] font-semibold text-[#38BDF8]">
               بوابة السائق
             </span>
           </div>
@@ -369,15 +372,16 @@ export function DriverShell({ children }: Readonly<{ children: ReactNode }>) {
     const safeRoleHref = getDefaultRedirectPath(user.primaryRole);
     return (
       <div data-surface="driver" className="min-h-screen bg-canvas text-primary">
-        <header className="border-b border-hairline bg-card">
+        <header className="border-b border-white/10 bg-[#0B1F3A] text-white">
           <div className="mx-auto flex min-h-[56px] max-w-3xl items-center justify-between px-4 sm:px-6">
             <Link
               href="/"
-              className="inline-flex min-h-[44px] items-center gap-2 text-base font-semibold text-primary"
+              className="inline-flex min-h-[44px] items-center gap-2 font-display text-base font-extrabold text-white"
             >
+              <BrandMark size="sm" surface="graphite" />
               <span>{branding.companyName}</span>
             </Link>
-            <span className="rounded-tag bg-raised px-2.5 py-1 text-[13px] font-medium text-secondary">
+            <span className="rounded-tag border border-white/15 bg-white/10 px-2.5 py-1 text-[13px] font-semibold text-[#38BDF8]">
               بوابة السائق
             </span>
           </div>
@@ -432,25 +436,25 @@ export function DriverShell({ children }: Readonly<{ children: ReactNode }>) {
   return (
     <DriverPortalContext.Provider value={contextValue}>
       <div data-surface="driver" className="min-h-screen bg-canvas text-primary">
-        <header className="sticky top-0 z-20 border-b border-hairline bg-card shadow-control">
-          <div className="mx-auto flex min-h-[56px] max-w-3xl items-center justify-between gap-3 px-4 py-1.5 sm:px-6">
+        <header className="sticky top-0 z-20 border-b border-white/10 bg-[#0B1F3A] text-white shadow-control">
+          <div className="mx-auto flex min-h-[60px] max-w-3xl items-center justify-between gap-3 px-4 py-1.5 sm:px-6">
             <div className="flex min-w-0 items-center gap-2.5">
               {branding.logoUrl ? (
                 <Image
                   src={branding.logoUrl}
                   alt={branding.companyName}
-                  width={34}
-                  height={34}
-                  className="h-8 w-8 shrink-0 rounded-control border border-hairline object-cover"
+                  width={36}
+                  height={36}
+                  className="h-9 w-9 shrink-0 rounded-full border border-white/20 bg-white p-0.5 object-contain"
                 />
               ) : (
-                <BrandMark size="sm" />
+                <BrandMark size="sm" surface="graphite" />
               )}
               <div className="min-w-0">
-                <div className="truncate text-sm font-semibold text-primary">
+                <div className="truncate font-display text-sm font-extrabold text-white">
                   {branding.companyName}
                 </div>
-                <div className="truncate text-[13px] text-secondary">
+                <div className="truncate text-[13px] font-medium text-[#38BDF8]">
                   مقصورة السائق — <Bdi>{user.fullName}</Bdi>
                 </div>
               </div>
@@ -464,11 +468,11 @@ export function DriverShell({ children }: Readonly<{ children: ReactNode }>) {
                     ? `الإشعارات (${unreadNotificationsCount} غير مقروءة)`
                     : 'الإشعارات والملف الشخصي'
                 }
-                className="relative inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-control border border-hairline bg-raised px-2.5 text-primary hover:bg-card"
+                className="relative inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-control border border-white/20 bg-white/10 px-2.5 text-white hover:bg-white/20"
               >
                 <DirectionalIcon icon={Bell} size={18} />
                 {unreadNotificationsCount > 0 ? (
-                  <span className="ms-1.5 inline-flex min-w-[20px] items-center justify-center rounded-tag bg-accent-signal px-1.5 py-0.5 text-[12px] font-semibold leading-none text-accent-signal-fg">
+                  <span className="ms-1.5 inline-flex min-w-[20px] items-center justify-center rounded-tag bg-[#EA580C] px-1.5 py-0.5 text-[12px] font-bold leading-none text-white">
                     <Bdi mono>{unreadNotificationsCount}</Bdi>
                   </span>
                 ) : null}

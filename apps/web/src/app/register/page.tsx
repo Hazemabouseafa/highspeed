@@ -153,7 +153,7 @@ export default function RegisterPage() {
           className="rounded-card-lg border border-hairline bg-card p-6 shadow-card"
         >
           <div className="flex flex-col gap-1.5">
-            <h1 id="register-heading" className="text-2xl font-semibold leading-[1.3] text-primary">
+            <h1 id="register-heading" className="font-display text-2xl font-extrabold leading-[1.3] text-primary">
               إنشاء حساب عميل
             </h1>
             <p className="text-sm text-secondary">
@@ -377,7 +377,13 @@ export default function RegisterPage() {
               ) : null}
             </div>
 
-            <Button type="submit" size="lg" fullWidth disabled={submitting} className="mt-2">
+            <Button
+              type="submit"
+              size="lg"
+              fullWidth
+              disabled={submitting}
+              className="mt-2 bg-[#EA580C] font-bold text-white hover:bg-[#C2410C]"
+            >
               {submitting ? 'جارٍ إنشاء الحساب' : 'إنشاء حساب'}
             </Button>
           </form>
