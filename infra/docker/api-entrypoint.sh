@@ -12,12 +12,17 @@ fi
 
 API_ENV="/run/fleet-api-secrets/jwt.env"
 if [ -d "/run/fleet-api-secrets" ] && [ -w "/run/fleet-api-secrets" ] && [ ! -s "${API_ENV}" ]; then
-  A1="$(cat /proc/sys/kernel/random/uuid)"
-  A2="$(cat /proc/sys/kernel/random/uuid)"
-  R1="$(cat /proc/sys/kernel/random/uuid)"
-  R2="$(cat /proc/sys/kernel/random/uuid)"
-  RAND_ACCESS="$(printf '%s%s' "${A1}" "${A2}" | tr -d '-\r\n')"
-  RAND_REFRESH="$(printf '%s%s' "${R1}" "${R2}" | tr -d '-\r\n')"
+  if [ -r /proc/sys/kernel/random/uuid ]; then
+    A1="$(cat /proc/sys/kernel/random/uuid)"
+    A2="$(cat /proc/sys/kernel/random/uuid)"
+    R1="$(cat /proc/sys/kernel/random/uuid)"
+    R2="$(cat /proc/sys/kernel/random/uuid)"
+    RAND_ACCESS="$(printf '%s%s' "${A1}" "${A2}" | tr -d '-\r\n')"
+    RAND_REFRESH="$(printf '%s%s' "${R1}" "${R2}" | tr -d '-\r\n')"
+  else
+    RAND_ACCESS="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n\r')"
+    RAND_REFRESH="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n\r')"
+  fi
   TMP_ENV="${API_ENV}.tmp.$$"
   {
     printf 'FLEET_AUTO_JWT_ACCESS=%s\n' "${RAND_ACCESS}"
@@ -57,11 +62,28 @@ fi
 if [ -z "${CORS_ORIGINS:-}" ]; then
   COOLIFY_CANDIDATE="${COOLIFY_URL:-${SERVICE_URL_NGINX:-${SERVICE_FQDN_NGINX:-}}}"
   if [ -n "${COOLIFY_CANDIDATE}" ]; then
-    FIRST_CANDIDATE="$(printf '%s' "${COOLIFY_CANDIDATE}" | awk -F',' '{print $1}' | tr -d '[:space:]')"
-    case "${FIRST_CANDIDATE}" in
-      http://*|https://*) export CORS_ORIGINS="${FIRST_CANDIDATE}" ;;
-      *) export CORS_ORIGINS="https://${FIRST_CANDIDATE},http://${FIRST_CANDIDATE}" ;;
-    esac
+    RESOLVED_ORIGINS=""
+    OLD_IFS="${IFS}"
+    IFS=','
+    for RAW_ENTRY in ${COOLIFY_CANDIDATE}; do
+      ENTRY="$(printf '%s' "${RAW_ENTRY}" | tr -d '[:space:]')"
+      [ -z "${ENTRY}" ] && continue
+      case "${ENTRY}" in
+        http://*|https://*)
+          ADD_ITEM="${ENTRY}"
+          ;;
+        *)
+          ADD_ITEM="https://${ENTRY},http://${ENTRY}"
+          ;;
+      esac
+      if [ -z "${RESOLVED_ORIGINS}" ]; then
+        RESOLVED_ORIGINS="${ADD_ITEM}"
+      else
+        RESOLVED_ORIGINS="${RESOLVED_ORIGINS},${ADD_ITEM}"
+      fi
+    done
+    IFS="${OLD_IFS}"
+    export CORS_ORIGINS="${RESOLVED_ORIGINS:-http://localhost:3000}"
   else
     export CORS_ORIGINS="http://localhost:3000"
   fi

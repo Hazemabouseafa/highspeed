@@ -6,7 +6,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-fleet_prod}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-${SERVICE_PASSWORD_POSTGRES:-}}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-${SERVICE_PASSWORD_POSTGRES}}
       POSTGRES_DB: ${POSTGRES_DB:-smart_fleet_prod}
     volumes:
       - postgres_data:/var/lib/postgresql/data
@@ -24,9 +24,8 @@ services:
       context: .
       dockerfile: infra/docker/redis.Dockerfile
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:-${SERVICE_PASSWORD_REDIS:-}}"]
     environment:
-      REDISCLI_AUTH: ${REDIS_PASSWORD:-${SERVICE_PASSWORD_REDIS:-}}
+      REDISCLI_AUTH: ${REDIS_PASSWORD:-${SERVICE_PASSWORD_REDIS}}
     volumes:
       - redis_data:/data
     networks:
@@ -55,17 +54,17 @@ services:
       DEFAULT_CURRENCY: ${DEFAULT_CURRENCY:-EGP}
       DEFAULT_LOCALE: ${DEFAULT_LOCALE:-ar}
       POSTGRES_USER: ${POSTGRES_USER:-fleet_prod}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-${SERVICE_PASSWORD_POSTGRES:-}}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-${SERVICE_PASSWORD_POSTGRES}}
       POSTGRES_DB: ${POSTGRES_DB:-smart_fleet_prod}
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-${SERVICE_PASSWORD_REDIS:-}}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-${SERVICE_PASSWORD_REDIS}}
       DATABASE_URL: ${DATABASE_URL:-}
       REDIS_URL: ${REDIS_URL:-}
       CORS_ORIGINS: ${CORS_ORIGINS:-}
       COOLIFY_URL: ${COOLIFY_URL:-}
       SERVICE_URL_NGINX: ${SERVICE_URL_NGINX:-}
       SERVICE_FQDN_NGINX: ${SERVICE_FQDN_NGINX:-}
-      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-${SERVICE_PASSWORD_64_JWTACCESS:-}}
-      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-${SERVICE_PASSWORD_64_JWTREFRESH:-}}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-${SERVICE_PASSWORD_64_JWTACCESS}}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-${SERVICE_PASSWORD_64_JWTREFRESH}}
       JWT_ACCESS_TTL: ${JWT_ACCESS_TTL:-15m}
       JWT_REFRESH_TTL: ${JWT_REFRESH_TTL:-30d}
       COOKIE_DOMAIN: ${COOKIE_DOMAIN:-}
@@ -105,8 +104,8 @@ services:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/api/v1/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 15s
       timeout: 5s
-      retries: 5
-      start_period: 35s
+      retries: 10
+      start_period: 60s
 
   worker:
     build:
@@ -124,9 +123,9 @@ services:
       DEFAULT_CURRENCY: ${DEFAULT_CURRENCY:-EGP}
       DEFAULT_LOCALE: ${DEFAULT_LOCALE:-ar}
       POSTGRES_USER: ${POSTGRES_USER:-fleet_prod}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-${SERVICE_PASSWORD_POSTGRES:-}}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-${SERVICE_PASSWORD_POSTGRES}}
       POSTGRES_DB: ${POSTGRES_DB:-smart_fleet_prod}
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-${SERVICE_PASSWORD_REDIS:-}}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-${SERVICE_PASSWORD_REDIS}}
       DATABASE_URL: ${DATABASE_URL:-}
       REDIS_URL: ${REDIS_URL:-}
       GPS_PROVIDER: ${GPS_PROVIDER:-manual}
@@ -152,8 +151,8 @@ services:
       test: ["CMD", "node", "-e", "const fs=require('node:fs');const f=process.env.WORKER_HEARTBEAT_FILE||'/tmp/worker-heartbeat';if(fs.existsSync(f)&&(Date.now()-fs.statSync(f).mtimeMs)<90000)process.exit(0);fetch('http://127.0.0.1:4001/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1));"]
       interval: 20s
       timeout: 5s
-      retries: 5
-      start_period: 30s
+      retries: 10
+      start_period: 45s
 
   web:
     build:
@@ -186,8 +185,8 @@ services:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 15s
       timeout: 5s
-      retries: 5
-      start_period: 25s
+      retries: 10
+      start_period: 45s
 
   nginx:
     build:
